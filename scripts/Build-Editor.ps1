@@ -58,8 +58,12 @@ $out=if($SpendMyResources){Join-Path $project 'artifacts/SpendMyResources'}elsei
     Join-Path $project 'artifacts\UnbalancePass'
 }else{Join-Path $project 'artifacts/editor/hellforge-editor'}
 New-Item -ItemType Directory $out -Force|Out-Null
-if($SpendMyResources -and (Test-Path -LiteralPath (Join-Path $out 'modded-content.json'))){
-    throw 'Move the existing modded-content.json out of the output folder before building; it must not be distributed.'
+$moddedContent=Join-Path $out 'modded-content.json'
+if($SpendMyResources -and (Test-Path -LiteralPath $moddedContent)){
+    # The mod recreates an empty placeholder beside its DLL whenever the overlay tests load it from the output
+    # folder; that is safe to remove. Only a file someone has edited needs a person to move it out.
+    if(([IO.File]::ReadAllText($moddedContent)).Trim() -eq '{}'){Remove-Item -LiteralPath $moddedContent}
+    else{throw 'Move the existing modded-content.json out of the output folder before building; it must not be distributed.'}
 }
 $sources=@('imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_demo.cpp','backends/imgui_impl_win32.cpp','backends/imgui_impl_dx11.cpp','backends/imgui_impl_dx12.cpp')|ForEach-Object {Join-Path $imgui $_}
 $common=@('-target','x86_64-windows-gnu','-O2','-std=c++17','-fno-exceptions','-fno-rtti','-I',(Join-Path $project 'native/mod-sdk'),'-I',$imgui,'-I',(Join-Path $imgui 'backends'),'-DIMGUI_DISABLE_OBSOLETE_FUNCTIONS',('-ffile-prefix-map='+$project+'=.')) # source paths in the DLL are relative: it ships
@@ -318,6 +322,10 @@ if($SpendMyResources){
         } finally {
             $env:HELLFORGE_EDITOR_TEST_D3D11=$oldD3D11
             $env:HELLFORGE_OVERLAY_TEST_SHOP=$oldShop
+        }
+        # The overlay tests load the DLL from the output folder, so its init recreates the placeholder there.
+        if((Test-Path -LiteralPath $moddedContent) -and ([IO.File]::ReadAllText($moddedContent)).Trim() -eq '{}'){
+            Remove-Item -LiteralPath $moddedContent
         }
     }
     return

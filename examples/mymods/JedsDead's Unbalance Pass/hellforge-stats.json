@@ -157,8 +157,15 @@
       "damage.primary.ap_direct": 5,
       "damage.primary.ap_extreme": 2,
       "damage.primary.ap_large": 3,
-      "damage.primary.durable_damage": 325,
+      "damage.primary.durable_damage": 450,
+      "damage.primary.standard_damage": 275,
       "projectile.programmable.lifetime": 2,
+      "explosion.primary_impact.inner_radius": 1,
+      "explosion.primary_impact.outer_radius": 2,
+      "explosion.primary_impact.shockwave_radius": 3,
+      "explosion.primary_impact.damage.durable_damage": 50,
+      "explosion.primary_impact.damage.standard_damage": 50,
+      "explosion.primary_impact.damage.ap_direct": 2,
       "rounds.rounds_from_supply": 10,
       "rounds.spare_rounds": 5,
       "weapon.recoil_climb_vertical": 75,
@@ -173,7 +180,7 @@
       "presentation.traits.1": 3085090887
     },
     "APW-1 Anti-Materiel Rifle": {
-      "damage.primary.durable_damage": 300,
+      "damage.primary.durable_damage": 350,
       "damage.primary.standard_damage": 600,
       "magazine.spare_magazines": 6,
       "magazine.starting_magazines": 4,
@@ -899,9 +906,9 @@
     },
     "LIFT-850 Jump Pack": {
       "jump.launch_duration": 0.75,
-      "jump.takeoff_forward_speed": 0.75,
-      "jump.takeoff_speed": 3,
-      "jump.vertical_launch_velocity": 45
+      "jump.vertical_launch_velocity": 40,
+      "jump.takeoff_forward_speed": 0.725,
+      "jump.takeoff_speed": 2.813
     },
     "LIFT-860 Hover Pack": {
       "hover.max_horizontal_speed": 8
@@ -943,7 +950,7 @@
       "difficulty.guardforce_points": 600
     },
     "7": {
-      "difficulty.encounter_points": 350,
+      "difficulty.encounter_points": 380,
       "difficulty.guardforce_points": 380,
       "difficulty.shared_spawner_cooldown": 4
     },
