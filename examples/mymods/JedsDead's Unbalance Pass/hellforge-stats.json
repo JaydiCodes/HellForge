@@ -1140,7 +1140,7 @@
     },
     "Orbital Napalm Barrage": {
       "orbital.salvo_interval": 10,
-      "orbital.salvos": 2,
+      "orbital.salvos": 1,
       "orbital.shell_interval": 0.28,
       "orbital.shell_interval_random": 0.28,
       "stratagem.cooldown": 210
