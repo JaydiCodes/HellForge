@@ -877,9 +877,8 @@ static ImGuiWindow* PanelWindow()
     return window->DC.ChildWindows[0];
 }
 
-static ImRect PressModalButton(const char* label, bool inPanel = false, int tier = -1)
+static ImRect PressModalButton(ImGuiWindow* window, const char* label, int tier = -1)
 {
-    ImGuiWindow* window = inPanel ? PanelWindow() : CheckoutWindow();
     ImGui::GetIO().DeltaTime = 1.0f / 60;
     ImGui::NewFrame();
     GImGui->NavWindow = window;
@@ -889,6 +888,18 @@ static ImRect PressModalButton(const char* label, bool inPanel = false, int tier
     editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
     ImGui::Render();
     return window->NavRectRel[ImGuiNavLayer_Main];
+}
+
+static ImRect PressModalButton(const char* label, bool inPanel = false, int tier = -1)
+{
+    return PressModalButton(inPanel ? PanelWindow() : CheckoutWindow(), label, tier);
+}
+
+static void ToggleUpgradeStats(int equipmentTier = -1)
+{
+    ImGuiWindow* panel = PanelWindow();
+    CHECK(equipmentTier >= 0 || panel->DC.ChildWindows.Size == 1);
+    PressModalButton(equipmentTier >= 0 ? panel : panel->DC.ChildWindows[0], "###UpgradeStats", equipmentTier);
 }
 
 static ImRect PressExchangeButton(const char* label, const char* scope = nullptr)
@@ -1102,7 +1113,8 @@ static ImRect PressHelldiverPerk(SmrHelldiverTier tier, SmrHelldiverPerk perk)
     return rect;
 }
 
-static void CheckModalText(const char* text, const char* second = nullptr, const char* third = nullptr);
+static void CheckModalText(const char* text, const char* second = nullptr, const char* third = nullptr,
+    const char* absent = nullptr);
 
 static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
 {
@@ -1111,14 +1123,9 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
     PressModalButton("Helldiver");
     CHECK(editorapp::checkoutPanel == editorapp::CheckoutPanel::Helldiver);
     Draw(0.20f);
-    ImGui::NewFrame();
-    ImGui::LogToBuffer();
-    editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
-    const char* text = GImGui->LogBuffer.c_str();
-    CHECK(strstr(text, "Primary Ammo Trade-off") && strstr(text, "Primary ammo: -50%") &&
-        strstr(text, "Secondary ammo: +50%") && !strstr(text, "Deploy without") && !strstr(text, "Stim heal duration"));
-    ImGui::LogFinish();
-    ImGui::Render();
+    CheckModalText("Primary Ammo Trade-off", "Show Stats", "Cost:", "Primary ammo: -50%");
+    ToggleUpgradeStats();
+    CheckModalText("Primary ammo: -50%", "Secondary ammo: +50%", "Hide Stats");
     const ImRect primary = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_PRIMARY_TRADEOFF);
     const ImRect secondary = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_SECONDARY_TRADEOFF);
     const ImRect grenade = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_GRENADE_KIT);
@@ -1126,7 +1133,7 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
         primary.Max.y == secondary.Max.y && secondary.Max.y == grenade.Max.y);
     const ImRect armored = PressHelldiverPerk(SMR_TIER_ELITE, SMR_PERK_ARMORED);
     PressHelldiverPerk(SMR_TIER_SUPER, SMR_PERK_AUTO_STIM);
-    CheckModalText("Super: Auto-Stim", "Heals all limbs.");
+    CheckModalText("Super: Auto-Stim", "Auto-heal at");
     CHECK(PanelWindow()->ScrollMax.y == 0);
     const ImRect medic = PressHelldiverPerk(SMR_TIER_SUPER, SMR_PERK_FIELD_MEDIC);
     CHECK(helldiver.selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT && helldiver.selected[SMR_TIER_SUPER] == SMR_PERK_FIELD_MEDIC &&
@@ -1152,6 +1159,8 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
         editorapp::helldiverSelection == SMR_PERK_FIELD_MEDIC);
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     CheckModalText("Super: Field Medic", "Movement speed: -10%");
+    ToggleUpgradeStats();
+    CheckModalText("Super: Field Medic", "Show Stats", "Cost:", "Movement speed: -10%");
     if (screenshot)
     {
         GImGui->NavId = 0;
@@ -1200,6 +1209,9 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
     CHECK(!helldiver.selected[SMR_TIER_SUPER] && editorapp::checkoutPanel == editorapp::CheckoutPanel::Helldiver);
     PressModalButton("Destroyer");
     Draw(0.20f);
+    CheckModalText("Orbital Upgrade", "Show Stats", "Cost:", "Equipped orbital cooldowns:");
+    ToggleUpgradeStats();
+    CheckModalText("Equipped orbital cooldowns:", "Hide Stats", "Cost:");
     ImRect eagle = PressModalButton("##Eagle Upgrade", true);
     eagle.Translate(PanelWindow()->Pos);
     PressModalButton("##Support Upgrade", true);
@@ -1208,10 +1220,12 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
     CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT && editorapp::destroyerSelection == 3);
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     CheckModalText("Equipped support stratagems: -62.5% to cooldowns and unlimited uses.");
+    ToggleUpgradeStats();
+    CheckModalText("Support Upgrade", "Show Stats", "Cost:", "Equipped support stratagems:");
     PressModalButton(" X ##Clear destroyer", true);
 }
 
-static void CheckModalText(const char* text, const char* second, const char* third)
+static void CheckModalText(const char* text, const char* second, const char* third, const char* absent)
 {
     Draw();
     ImGui::NewFrame();
@@ -1224,6 +1238,7 @@ static void CheckModalText(const char* text, const char* second, const char* thi
             printf("Missing text: %s\nDisplayed:\n%s\n", expected, GImGui->LogBuffer.c_str());
         CHECK(strstr(GImGui->LogBuffer.c_str(), expected));
     }
+    if (absent) CHECK(!strstr(GImGui->LogBuffer.c_str(), absent));
     ImGui::LogFinish();
     ImGui::Render();
 }
@@ -1236,13 +1251,17 @@ static void CheckEquipmentTab()
         "damage.durable_damage", "Durable damage", 654}};
     static EquipmentEdit api[] = {{HF_DAMAGE_R4_HYENA, HF_FIELD_AT(DamageInfo, armor_penetration, 0),
         "damage.ap_direct", "Direct penetration", 5}};
-    static const SmrEquipmentChoice choices[] = {{"FDI", fdi, 1}, {"API", api, 1}};
+    static const SmrEquipmentChoice choices[] = {
+        {"FDI", "FDI fixture description.", fdi, 1}, {"API", "API fixture description.", api, 1}
+    };
     static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "R-4 Hyena", SMR_TIER_SUPER, choices, 2};
     static const unsigned price[CURRENCY_COUNT] = {0, 0, 0, 5};
     auto& row = equipment.tiers[SMR_TIER_SUPER];
     row = {&group, price, 0, 0, 1};
     CheckModalText("R-4 Hyena", "FDI", "API");
-    CheckModalText("Durable damage: 654");
+    CheckModalText("FDI fixture description.", "Show Stats", "Cost:", "Durable damage: 654");
+    ToggleUpgradeStats(SMR_TIER_SUPER);
+    CheckModalText("Durable damage: 654", "Hide Stats", "Cost:", "FDI fixture description.");
     PressModalButton("FDI", true, SMR_TIER_SUPER);
     PressModalButton("API", true, SMR_TIER_SUPER);
     CheckModalText("Selected for purchase: API", "Direct penetration: 5");
@@ -1251,12 +1270,13 @@ static void CheckEquipmentTab()
     PressModalButton("Equipment");
     PressModalButton("API", true, SMR_TIER_SUPER);
     CHECK(!row.selected);
+    ToggleUpgradeStats(SMR_TIER_SUPER);
     static EquipmentEdit aphe[] = {{HF_DAMAGE_R36_ERUPTOR, HF_FIELD(DamageInfo, standard_damage),
         "damage.standard_damage", "Direct damage", 225}};
-    static const SmrEquipmentChoice eruptorChoices[] = {{"APHE", aphe, 1}};
+    static const SmrEquipmentChoice eruptorChoices[] = {{"APHE", "APHE fixture description.", aphe, 1}};
     static const SmrEquipmentGroup eruptor = {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", SMR_TIER_SUPER, eruptorChoices, 1};
     row = {&eruptor, price, 0, 0, 1};
-    CheckModalText("R-36 Eruptor", "APHE", "Direct damage: 225");
+    CheckModalText("R-36 Eruptor", "APHE fixture description.", "Show Stats", "Direct damage: 225");
     PressModalButton("APHE", true, SMR_TIER_SUPER);
     CheckModalText("Selected for purchase: APHE");
     PressModalButton("Review purchase");
@@ -1375,6 +1395,7 @@ int main(int argc, char** argv)
     CheckModalText("Extra stratagem: Eagle 500kg Bomb");
     PressModalButton("Destroyer");
     PressModalButton("##Defensive Upgrade", true);
+    ToggleUpgradeStats();
     CheckModalText("Equipped defensive stratagems: -66% to cooldowns and unlimited uses.", "and Eagle rearm: +50%",
         "10 / 50");
     PressModalButton("##Support Upgrade", true);
@@ -1419,6 +1440,7 @@ int main(int argc, char** argv)
     requested = true;
     editorapp::Tick();
     PressModalButton("##Support Upgrade", true);
+    CheckModalText("Support Upgrade", "Show Stats", "Cost:", "Equipped support stratagems:");
     PressModalButton("Review purchase");
     CheckModalText("After purchase, you will ready automatically.", "Total due:", "7");
     ImGui::NewFrame();

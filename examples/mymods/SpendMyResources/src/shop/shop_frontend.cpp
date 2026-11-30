@@ -87,6 +87,7 @@ void Tick()
         }
         checkoutPanel = CheckoutPanel::Destroyer;
         tabIndicator = 0.0f;
+        upgradeDetailViews = {};
         destroyerSelection = 0;
         destroyerExtra = 0;
         helldiverSelection = SMR_PERK_PRIMARY_TRADEOFF;

@@ -125,6 +125,7 @@ typedef struct EquipmentEdit {
 } EquipmentEdit;
 typedef struct SmrEquipmentChoice {
     const char* title;
+    const char* description;
     EquipmentEdit* edits;
     size_t edit_count;
 } SmrEquipmentChoice;

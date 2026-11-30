@@ -88,6 +88,13 @@ bool ShopButton(const char* label, bool enabled, bool primary)
     return enabled && pressed;
 }
 
+bool UpgradeStatsToggle(bool& showStats)
+{
+    if (ShopButton(showStats ? "Hide Stats###UpgradeStats" : "Show Stats###UpgradeStats", true))
+        showStats = !showStats;
+    return showStats;
+}
+
 bool UpgradeTile(const char* label, float side, bool selected)
 {
     if (selected)

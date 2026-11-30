@@ -34,8 +34,8 @@
   "super": {
     "super_samples": 5,
     "auto_stim": {
-      "health_percent": 33,
-      "cooldown_seconds": 30,
+      "health_percent": 35,
+      "cooldown_seconds": 60,
       "armor_percent": -5
     },
     "field_medic": {

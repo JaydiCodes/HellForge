@@ -48,8 +48,12 @@ void EquipmentPanel(bool pending)
         }
         const auto& choice = group.choices[(hovered ? hovered : preview) - 1];
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", choice.title);
-        for (size_t i = 0; i < choice.edit_count; ++i)
-            ImGui::BulletText("%s: %.6g", choice.edits[i].label, choice.edits[i].value);
+        if (UpgradeStatsToggle(upgradeDetailViews.equipment[group.tier]))
+        {
+            for (size_t i = 0; i < choice.edit_count; ++i)
+                ImGui::BulletText("%s: %.6g", choice.edits[i].label, choice.edits[i].value);
+        }
+        else ImGui::TextWrapped("%s", choice.description);
         if (row.purchased) ImGui::TextWrapped("Already purchased: %s", group.choices[row.purchased - 1].title);
         else
         {

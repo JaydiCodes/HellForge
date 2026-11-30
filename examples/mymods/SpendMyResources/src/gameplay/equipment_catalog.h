@@ -35,10 +35,11 @@ static EquipmentEdit kAphe[] = {ERUPTOR_DIRECT, ERUPTOR_BLAST};
 
 #define WITH_COUNT(array) array, sizeof(array) / sizeof((array)[0])
 static const SmrEquipmentChoice kHyenaSuper[] = {
-    {"FDI", WITH_COUNT(kFdi)}, {"API", WITH_COUNT(kApi)},
+    {"FDI", "Load rounds that deal more damage to durable parts but struggle against armor.", WITH_COUNT(kFdi)},
+    {"API", "Load armor-piercing rounds that trade damage to durable parts for stronger direct hits.", WITH_COUNT(kApi)},
 };
 static const SmrEquipmentChoice kEruptorSuper[] = {
-    {"APHE", WITH_COUNT(kAphe)},
+    {"APHE", "Trade shrapnel and blast radius for a stronger armor-piercing hit.", WITH_COUNT(kAphe)},
 };
 static SmrEquipmentGroup kEquipmentGroups[] = {
     {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", SMR_TIER_SUPER, WITH_COUNT(kEruptorSuper)},

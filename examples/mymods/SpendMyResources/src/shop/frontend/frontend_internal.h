@@ -69,6 +69,7 @@ struct ShopTheme
 void HoverHighlight(const char* label, bool enabled = true);
 bool ShopButton(const char* label, bool enabled, bool primary = false);
 bool UpgradeTile(const char* label, float side, bool selected);
+bool UpgradeStatsToggle(bool& showStats);
 std::string Amount(unsigned amount, const char* name);
 void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float size);
 void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float cooldownProgress, float alpha);
@@ -80,6 +81,11 @@ void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned bala
 enum class CheckoutPanel { Destroyer, Helldiver, Equipment, Purchase };
 extern CheckoutPanel checkoutPanel;
 extern float tabIndicator;
+struct UpgradeDetailViews
+{
+    bool destroyer, helldiver, equipment[SMR_TIER_COUNT];
+};
+extern UpgradeDetailViews upgradeDetailViews;
 extern size_t destroyerSelection;
 extern uint32_t destroyerExtra;
 extern SmrHelldiverPerk helldiverSelection;

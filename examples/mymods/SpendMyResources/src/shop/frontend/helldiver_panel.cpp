@@ -5,15 +5,26 @@ namespace editorapp
 {
 SmrHelldiverPerk helldiverSelection = SMR_PERK_PRIMARY_TRADEOFF;
 const char* const kHelldiverTiers[SMR_TIER_COUNT] = {"Plus", "Elite", "Super"};
-static constexpr const char* kPerkNames[SMR_PERK_COUNT] = {
-    "None", "Primary Ammo Trade-off", "Secondary Ammo Trade-off", "Grenade Kit", "Armored", "Sprinter", "Endurance",
-    "Auto-Stim", "Field Medic", "Hellnaut"
+static constexpr struct {
+    const char* name;
+    const char* description;
+} kPerks[SMR_PERK_COUNT] = {
+    {"None", ""},
+    {"Primary Ammo Trade-off", "Sacrifice primary magazine puches for more sidearm pouches."},
+    {"Secondary Ammo Trade-off", "Sacrifice sidearm magazine pouches for more primary pouches."},
+    {"Grenade Kit", "Sacrifice primary and sidearm ammo for more throwable slots."},
+    {"Armored", "More armor padding is inserted into the helldiver's armor, reducing mobility and stamina."},
+    {"Sprinter", "Helldiver armor assists muscle flexing but causes lactic acid buildup to increase faster."},
+    {"Endurance", "Experimental aerosol injected into air filtration system to increase oxygen distribution. Side effects include weakness of muscles."},
+    {"Auto-Stim", "An emergency stim injection is administered to attempt to keep the Helldiver alive. Components reduce overall armor effectiveness."},
+    {"Field Medic", "Prototype FMS (Field Medic System) installed to provide automated healing support. Components reduce overall armor and mobility."},
+    {"Hellnaut", "Armor material is replaced with much tougher plating, significantly increasing protection at the cost of mobility and stamina."},
 };
 const PerkIcon kPerkIcons[SMR_PERK_COUNT] = {
     {icons::WEAPON, nullptr, ""},
     {icons::WEAPON, "P-2 Peacemaker", "PA"},
     {icons::WEAPON, "AR-23 Liberator", "SA"},
-    {icons::PASSIVE, "G-6 Frag", "GK"},
+    {icons::WEAPON, "G-6 Frag", "GK"},
     {icons::PASSIVE, "EXTRA PADDING", "AR"},
     {icons::BOOSTER, "Dead Sprint", "SP"},
     {icons::BOOSTER, "Stamina Enhancement", "EN"},
@@ -24,16 +35,15 @@ const PerkIcon kPerkIcons[SMR_PERK_COUNT] = {
 
 const char* PerkName(SmrHelldiverPerk perk)
 {
-    return perk > SMR_PERK_NONE && perk < SMR_PERK_COUNT ? kPerkNames[perk] : "Helldiver Upgrade";
+    return perk > SMR_PERK_NONE && perk < SMR_PERK_COUNT ? kPerks[perk].name : "Helldiver Upgrade";
 }
 
-static void DescribePerk(SmrHelldiverPerk perk, const SmrHelldiverTuning& tuning)
+static void DrawPerkStats(SmrHelldiverPerk perk, const SmrHelldiverTuning& tuning)
 {
     if (perk == SMR_PERK_AUTO_STIM)
     {
         ImGui::BulletText("Auto-heal at %.6g%% health or lower, once every %.6g s.", tuning.health_percent,
             tuning.cooldown_seconds);
-        ImGui::BulletText("Heals all limbs.");
     }
     if (perk == SMR_PERK_FIELD_MEDIC)
         ImGui::BulletText("Regenerate %.6g HP every second.", tuning.heal_per_second);
@@ -139,7 +149,11 @@ void HelldiverPanel(const SmrHelldiverStatus& status, bool pending)
             ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY))
     {
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s: %s", kHelldiverTiers[tier], PerkName(preview));
-        if (tuning) DescribePerk(preview, *tuning);
+        if (tuning)
+        {
+            if (UpgradeStatsToggle(upgradeDetailViews.helldiver)) DrawPerkStats(preview, *tuning);
+            else ImGui::TextWrapped("%s", kPerks[preview].description);
+        }
         else ImGui::TextWrapped("Helldiver upgrades disabled: check helldiver-upgrades.json and the mod log.");
         if (current.purchased[tier])
             ImGui::TextWrapped("%s already purchased for your next mission.", PerkName(current.purchased[tier]));

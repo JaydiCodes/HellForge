@@ -476,12 +476,6 @@ static void HelldiverTick(HfMod* mod, float dt)
             AcquireSRWLockExclusive(&auto_stim_lock);
             auto_stim_timer = (AutoStimTimer){auto_stim_clock(), helldiver_effects.cooldown_seconds, 1};
             ReleaseSRWLockExclusive(&auto_stim_lock);
-            if (!api->heal_limb)
-                api->log(mod, "Auto-stim: limb healing unavailable.");
-            else
-                for (uint32_t limb = HF_LIMB_HEAD; limb <= HF_LIMB_RIGHT_LEG; ++limb)
-                    if (!api->heal_limb(mod, limb))
-                        api->log(mod, "Auto-stim: limb %u healing refused.", limb);
             api->log(mod, "Auto-stim: health %d/%d.", health, max);
         }
     }

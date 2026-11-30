@@ -5,6 +5,7 @@ namespace editorapp
 {
 CheckoutPanel checkoutPanel;
 float tabIndicator;
+UpgradeDetailViews upgradeDetailViews;
 
 static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_COUNT])
 {

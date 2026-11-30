@@ -13,24 +13,25 @@ static constexpr ImU32 kSupportTint = IM_COL32(74, 172, 232, 255);
 static constexpr ImU32 kDefensiveTint = IM_COL32(122, 188, 94, 255);
 static constexpr struct {
     const char* name;
+    const char* description;
     UpgradeIcon icon;
     const char* sprite;
     ImU32 tint;
     SmrUpgrade upgrade;
 } kDestroyerUpgrades[] = {
-    {"Orbital Upgrade",
+    {"Orbital Upgrade", "Majority of Destroyer personnel is reassigned to orbital operations, increasing its efficiency, but sacrificing efficiency in other sectors.",
         UpgradeIcon::Orbital, "Orbital Precision Strike", kOffensiveTint, SMR_UPGRADE_ORBITAL},
-    {"Eagle Upgrade",
+    {"Eagle Upgrade", "Majority of Destroyer personnel is reassigned to the Eagle bay allowing quicker rearms and coordination with other Eagles in the airspace. All other sectors suffer delays.",
         UpgradeIcon::Eagle, "Eagle Airstrike", kOffensiveTint, SMR_UPGRADE_EAGLE},
-    {"Defensive Upgrade",
+    {"Defensive Upgrade", "Majority of Destroyer personnel is reassigned to defense stratagem preparation, allowing rapid deployment of defenses. All other sectors suffer delays.",
         UpgradeIcon::Defensive, "A/G-16 Gatling Sentry", kDefensiveTint, SMR_UPGRADE_DEFENSIVE},
-    {"Support Upgrade",
+    {"Support Upgrade", "Majority of Destroyer personnel is reassigned to support stratagem preparation, increasing their deployment rate. All other sectors suffer delays.",
         UpgradeIcon::Support, "B-1 Supply Pack", kSupportTint, SMR_UPGRADE_SUPPORT},
-    {"Extra Stratagem Slot",
+    {"Extra Stratagem Slot", "Non essential personnel from the Destroyer sectors are reassigned to manage an additional stratagem assignment. All sectors suffer a slight delay in efficiency.",
         UpgradeIcon::Slot, nullptr, 0, SMR_UPGRADE_EXTRA_SLOT},
 };
 
-static void DescribeUpgrade(SmrUpgrade upgrade, const SmrUpgradeTuning& tuning)
+static void DrawUpgradeStats(SmrUpgrade upgrade, const SmrUpgradeTuning& tuning)
 {
     if (upgrade == SMR_UPGRADE_ORBITAL)
         ImGui::TextWrapped("Equipped orbital cooldowns: %+.6g%%.", tuning.cooldown_percent);
@@ -273,7 +274,11 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
     const SmrUpgradeTuning* tuning = SmrGetUpgradeTuning(choice.upgrade);
     const bool extraSlot = choice.upgrade == SMR_UPGRADE_EXTRA_SLOT;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", choice.name);
-    if (tuning) DescribeUpgrade(choice.upgrade, *tuning);
+    if (tuning)
+    {
+        if (UpgradeStatsToggle(upgradeDetailViews.destroyer)) DrawUpgradeStats(choice.upgrade, *tuning);
+        else ImGui::TextWrapped("%s", choice.description);
+    }
     else if (extraSlot)
         ImGui::TextWrapped("Extra slot disabled: check the extra_slot section in destroyer-upgrades.json and the mod log.");
     else ImGui::TextWrapped("Upgrades disabled: check destroyer-upgrades.json and the mod log.");
