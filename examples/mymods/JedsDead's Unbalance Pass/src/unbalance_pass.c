@@ -11,12 +11,10 @@ static const struct { HfRef entity; uint32_t projectile; } primarySwaps[] = {
     {HF_ENTITY_AR11_ARBITRATOR, 276},
     {HF_ENTITY_AR61_TENDERIZER, 135},
     {HF_ENTITY_ARGL21_ONETWO, 135},
-    {HF_ENTITY_JAR5_DOMINATOR, 202},
     {HF_ENTITY_M7S_SMG, 215},
     {HF_ENTITY_MA5C_ASSAULT_RIFLE, 135},
     {HF_ENTITY_R2_AMENDMENT, 305},
     {HF_ENTITY_SMG203_GALLANT, 276},
-    {HF_ENTITY_SMG37_DEFENDER, 215},
     {HF_ENTITY_GATLING_SENTRY, 275},
     {HF_ENTITY_AMG43_MACHINE_GUN_SENTRY, 135},
     {0xA32621E3BDE13379ull, 276}, /* AX/AR-23 Guard Dog / gun */
@@ -30,10 +28,17 @@ static const struct { HfRef entity; uint32_t projectile; } primarySwaps[] = {
     {HF_ENTITY_RL77_AIRBURST_ROCKET_LAUNCHER, 36},
 };
 
+/* The standard-ammo delta overrides the Dominator's ProjectileWeapon field when the game builds the weapon. */
+static const HfStat dominatorProjectile = {
+    "EntityDelta", "321:0", 0xA103FE63AC6F7614ull, 91, 164784, HF_TYPE_U32
+};
+
 static atomic_int requested = UNBALANCE_DEFAULT_MITIGATION;
 static atomic_int mitigationState = UNBALANCE_WAITING;
 static atomic_int swapsRequested = 1;
 static int swapsApplied; /* what UpdateSwaps last wrote; nothing is applied before the first tick */
+static int dominatorApplied, dominatorNeedsRelease, dominatorPackage, dominatorFailed, dominatorWaitNoted;
+static float dominatorDelay, dominatorWait;
 static int overrideActive;
 
 void UnbalanceRequestMitigation(int percent)
@@ -84,13 +89,58 @@ static void UpdateMitigation(HfMod* mod, const HfPassives* passives, int readabl
     atomic_store(&mitigationState, state);
 }
 
-/* Live edits rather than deferred ones: the F7 menu turns the swaps off and on while the game runs, and a NULL value
- * puts the vanilla projectile back. */
-static void UpdateSwaps(HfMod* mod)
+static void UpdateDominator(HfMod* mod, int wanted, float dt)
+{
+    const HfApi* api = HF_API(mod);
+    if (dominatorFailed || (wanted ? dominatorApplied : !dominatorNeedsRelease)) return;
+    dominatorWait += dt;
+    if (dominatorDelay > 0)
+    {
+        dominatorDelay -= dt;
+        if (dominatorDelay > 0) return;
+    }
+    if (wanted && !dominatorPackage)
+    {
+        int state = api->load_package(mod, 0x9514615D563612F1ull);
+        if (!state)
+        {
+            dominatorFailed = 1;
+            api->log(mod, "Dominator projectile: Bolt Pistol package refused; toggle projectile swaps to retry");
+            return;
+        }
+        if (state == HF_PACKAGE_RESIDENT) dominatorPackage = 1;
+    }
+    HfLiveValue current;
+    if ((wanted && !dominatorPackage) || !api->get_stat(mod, &dominatorProjectile, &current))
+    {
+        if (dominatorWait >= 30 && !dominatorWaitNoted)
+        {
+            api->log(mod, "Dominator projectile: still waiting for the ammunition data or Bolt Pistol package");
+            dominatorWaitNoted = 1;
+        }
+        dominatorDelay = 2.0f;
+        return;
+    }
+    const HfValue value = HF_U32(HF_PROJECTILE_P40K_BOLT_PISTOL);
+    int result = api->set_stat(mod, &dominatorProjectile, wanted ? &value : NULL, 0);
+    dominatorApplied = result && wanted;
+    dominatorNeedsRelease = !result || wanted;
+    if (!result)
+    {
+        dominatorDelay = 5.0f;
+        return;
+    }
+    api->log(mod, "Dominator projectile swap %s; expected after re-equipping or respawning", wanted ? "on" : "off");
+}
+
+/* Live edits let the F7 menu release the swaps without changing other mods' values. */
+static void UpdateSwaps(HfMod* mod, float dt)
 {
     int wanted = atomic_load(&swapsRequested);
-    if (wanted == swapsApplied) return;
     const HfApi* api = HF_API(mod);
+    if (wanted == swapsApplied) { UpdateDominator(mod, wanted, dt); return; }
+    dominatorFailed = dominatorWaitNoted = 0;
+    dominatorDelay = dominatorWait = 0;
     const HfField projectile = HF_FIELD(ProjectileWeapon, projectile);
     const HfField rounds = HF_FIELD(WeaponRounds, primary_projectile);
     const HfValue constitution = HF_U32(305);
@@ -103,8 +153,10 @@ static void UpdateSwaps(HfMod* mod)
     }
     if (!api->set_live(mod, HF_ENTITY_R2124_CONSTITUTION, &rounds, wanted ? &constitution : NULL, 0)) refused++;
     swapsApplied = wanted;
+    const size_t editCount = primaryCount + 1;
     api->log(mod, "Projectile swaps %s: %zu %s, %zu refused", wanted ? "on" : "off",
-        primaryCount + 1 - refused, wanted ? "applied" : "released", refused);
+        editCount - refused, wanted ? "applied" : "released", refused);
+    UpdateDominator(mod, wanted, dt);
 }
 
 static void CheckPassives(HfMod* mod, float dt, void* user)
@@ -117,9 +169,9 @@ static void CheckPassives(HfMod* mod, float dt, void* user)
 
     elapsed += dt;
     if (elapsed < 0.25f) return;
+    UpdateSwaps(mod, elapsed);
     elapsed = 0.0f;
 
-    UpdateSwaps(mod);
     int readable = api->get_passives(mod, &passives);
     UpdateMitigation(mod, &passives, readable);
     if (passives.want_armor != HF_PASSIVE_KIT || passives.want_second != BLUNT_FORCE_MITIGATION)
@@ -137,10 +189,11 @@ static void CheckPassives(HfMod* mod, float dt, void* user)
 
 int UnbalanceInit(const HfApi* api, HfMod* mod)
 {
-    if (api->version < 6 || api->size < offsetof(HfApi, on_game_thread) + sizeof api->on_game_thread ||
+    if (api->version < 9 || api->size < offsetof(HfApi, set_stat) + sizeof api->set_stat || !api->set_stat ||
+        !api->get_stat || !api->load_package ||
         !api->set_passives || !api->get_passives || !api->set_live || !api->get_live || !api->on_game_thread)
     {
-        api->log(mod, "UnBalance Pass requires the SDK 6 passive, game-thread and live edit APIs");
+        api->log(mod, "UnBalance Pass requires the SDK 9 passive, game-thread and live stats APIs");
         return 1;
     }
     if (!api->set_passives(mod, HF_PASSIVE_KIT, BLUNT_FORCE_MITIGATION))

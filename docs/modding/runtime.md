@@ -315,6 +315,8 @@ which is another mod's (named in `out.mod`), else the game's.
 
 - `set_stat` (SDK 9) and `get_stat` (SDK 6) reach attachments' and default magazines' entity deltas, and boosters'
   status multipliers.
+- Spend My Resources applies ammo bonuses and penalties to starting and spare magazines, loose rounds and heatsinks.
+  A heatsink attachment can override those counts, so the mod also edits its deltas.
 - `copy_row` (SDK 9) replaces a settings row with a listed donor's (`mappings/references.json`, `rowCopies`).
 - References (a weapon's projectile, a projectile's impact explosion, a damage type's statuses) take rows the reference
   catalogue knows (`mappings/references.json`), and wait until the packages they need are loaded.

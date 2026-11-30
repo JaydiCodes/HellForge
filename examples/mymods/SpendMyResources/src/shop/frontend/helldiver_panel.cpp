@@ -7,18 +7,19 @@ SmrHelldiverPerk helldiverSelection = SMR_PERK_PRIMARY_TRADEOFF;
 const char* const kHelldiverTiers[SMR_TIER_COUNT] = {"Plus", "Elite", "Super"};
 static constexpr const char* kPerkNames[SMR_PERK_COUNT] = {
     "None", "Primary Ammo Trade-off", "Secondary Ammo Trade-off", "Grenade Kit", "Armored", "Sprinter", "Endurance",
-    "Auto-Stim", "Field Medic",
+    "Auto-Stim", "Field Medic", "Hellnaut"
 };
 const PerkIcon kPerkIcons[SMR_PERK_COUNT] = {
     {icons::WEAPON, nullptr, ""},
     {icons::WEAPON, "P-2 Peacemaker", "PA"},
     {icons::WEAPON, "AR-23 Liberator", "SA"},
-    {icons::PASSIVE, nullptr, "GK"},
+    {icons::PASSIVE, "G-6 Frag", "GK"},
     {icons::PASSIVE, "EXTRA PADDING", "AR"},
     {icons::BOOSTER, "Dead Sprint", "SP"},
     {icons::BOOSTER, "Stamina Enhancement", "EN"},
     {icons::BOOSTER, "Experimental Infusion", "AS"},
     {icons::PASSIVE, "MED-KIT", "FM"},
+    {icons::PASSIVE, "FORTIFIED", "HN"},
 };
 
 const char* PerkName(SmrHelldiverPerk perk)
@@ -29,12 +30,17 @@ const char* PerkName(SmrHelldiverPerk perk)
 static void DescribePerk(SmrHelldiverPerk perk, const SmrHelldiverTuning& tuning)
 {
     if (perk == SMR_PERK_AUTO_STIM)
+    {
         ImGui::BulletText("Auto-heal at %.6g%% health or lower, once every %.6g s.", tuning.health_percent,
             tuning.cooldown_seconds);
+        ImGui::BulletText("Heals all limbs.");
+    }
     if (perk == SMR_PERK_FIELD_MEDIC)
         ImGui::BulletText("Regenerate %.6g HP every second.", tuning.heal_per_second);
+    if (tuning.has_armor_level)
+        ImGui::BulletText("Armor level: %.0f.", tuning.armor_level);
     const struct { const char* label; double value; } effects[] = {
-        {"Primary magazines", tuning.primary_ammo_percent}, {"Secondary magazines", tuning.secondary_ammo_percent},
+        {"Primary ammo", tuning.primary_ammo_percent}, {"Secondary ammo", tuning.secondary_ammo_percent},
         {"Throwables", tuning.throwables_percent},
         {"Armor rating", tuning.armor_percent}, {"Sprint speed", tuning.sprint_percent},
         {"Stamina", tuning.stamina_percent}, {"Movement speed", tuning.movement_percent},

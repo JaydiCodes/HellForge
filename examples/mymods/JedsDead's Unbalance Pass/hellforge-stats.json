@@ -101,6 +101,27 @@
     "illuminate_war_machine": {
       "entity::entity.health": 10000,
       "entity::entity.armor": 3
+    },
+    "bug_spawner_shrieker": {
+      "entity::entity.health": 8000,
+      "entity::spawner.batch_size": 4,
+      "entity::spawner.minimum_batch_size": 2,
+      "entity::spawner.queue_limit": 8,
+      "entity::spawner.refill_delay": 10,
+      "entity::spawner.release_delay": 10,
+      "entity::entity.durable_resistance": 2,
+      "damage_zone:zone_0:zone.durable_resistance": 2,
+      "entity::entity.constitution_rate": 100
+    },
+    "bug_fog_generator_large": {
+      "entity::entity.health": 8000,
+      "entity::entity.durable_resistance": 2,
+      "entity::entity.constitution_rate": 100
+    },
+    "bug_fog_generator": {
+      "entity::entity.constitution_rate": 100,
+      "entity::entity.durable_resistance": 2,
+      "entity::entity.health": 8000
     }
   },
   "weapons": {
@@ -1170,6 +1191,18 @@
     },
     "Eagle Napalm Airstrike": {
       "explosion.inner_radius": 10
+    },
+    "MD-17 Anti-Tank Mines": {
+      "stratagem.cooldown": 60
+    },
+    "MD-6 Anti-Personnel Minefield": {
+      "stratagem.cooldown": 60
+    },
+    "MD-8 Gas Mines": {
+      "stratagem.cooldown": 60
+    },
+    "MD-I4 Incendiary Mines": {
+      "stratagem.cooldown": 60
     }
   },
   "throwables": {

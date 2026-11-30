@@ -33,6 +33,7 @@ static double eagle_cooldown = 8, second_eagle_cooldown = 10, eagle_call_in = 3,
 static double sentry_cooldown = 90, rearm_cooldown = 120, sentry_uses = 4, support_uses = 3;
 static const HfField* refused_field;
 static int live_sets;
+static int stim_limb_refused_logs, stim_limb_unavailable_logs;
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 static size_t PriceIndex(const char* name)
@@ -72,7 +73,9 @@ static const HfField fixture_stim_duration = HF_FIELD(StatusEffectSettings, dura
 static int HelldiverFixtureField(const HfField* field)
 {
     if (field == &kStartingMagazines || field == &kMaxMagazines || field == &kThrowableStart || field == &kThrowableMax ||
-        field == &kThrowableSupply || field == &kSprint || field == &kStamina) return 1;
+        field == &kThrowableSupply || field == &kSprint || field == &kStamina || field == &kArmorLevel ||
+        field == &kStartingRounds || field == &kSpareRounds || field == &kStartingHeatsinks || field == &kSpareHeatsinks)
+        return 1;
     for (size_t i = 0; i < sizeof kMovement / sizeof kMovement[0]; ++i)
         if (field == &kMovement[i]) return 1;
     return 0;
@@ -81,6 +84,10 @@ static double HelldiverBase(const HelldiverValue* key)
 {
     if (key->stat || key->field == &kStartingMagazines || key->field == &kMaxMagazines) return 6;
     if (key->field == &kThrowableStart || key->field == &kThrowableMax || key->field == &kThrowableSupply) return 4;
+    if (key->field == &kStartingRounds) return 72;
+    if (key->field == &kSpareRounds) return 86;
+    if (key->field == &kStartingHeatsinks) return 4;
+    if (key->field == &kSpareHeatsinks) return 6;
     return 10;
 }
 static HelldiverValue* HelldiverFixtureValue(int stat, uint64_t target, const HfField* field, int64_t record, uint32_t offset)
@@ -140,6 +147,7 @@ static int GetLive(HfMod* mod, HfRef type, const HfField* field, HfLiveValue* ou
     if (HelldiverFixtureField(field))
     {
         out->now.number = HelldiverNow(type, field);
+        out->now.type = field->type;
         return HF_APPLIES_RESPAWN;
     }
     double* cooldown = Cooldown((uint32_t)type);
@@ -172,7 +180,7 @@ static int SetLive(HfMod* mod, HfRef type, const HfField* field, const HfValue* 
     if (HelldiverFixtureField(field))
     {
         HelldiverValue* v = HelldiverFixtureValue(0, type, field, 0, 0);
-        CHECK(type != HELLDIVER_RESOURCE || flags == HF_LIVE_SHARED);
+        CHECK(type != HELLDIVER_RESOURCE || flags == (field == &kArmorLevel ? 0 : HF_LIVE_SHARED));
         if (value && type == refused_type) return 0;
         if (value) CHECK(value->type == field->type);
         v->now = value ? value->number : HelldiverBase(v);
@@ -246,6 +254,8 @@ static void MissionOutcome(const char* outcome) { telemetry_detour(0, (const uin
 static const char* Logs(HfMod* unused) { return "fixture"; }
 static void Log(HfMod* unused, const char* format, ...)
 {
+    if (!strcmp(format, "Auto-stim: limb %u healing refused.")) ++stim_limb_refused_logs;
+    if (!strcmp(format, "Auto-stim: limb healing unavailable.")) ++stim_limb_unavailable_logs;
     va_list arguments;
     va_start(arguments, format);
     vprintf(format, arguments);
@@ -327,10 +337,8 @@ int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* resul
 }
 int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size)
 {
-    const double values[][14] = {
-        {100, 100, 2, 500, 1000, 0, 0, 0, 40, 40, 4, 8, 8, 0},
-        {225, 1000, 5, 100, 100, 0, 0, 0, 40, 20, 1, 2, 2, 0},
-        {1000, 225, 6, 50, 50, 0, 0, 0, 40, 10, 1, 1, 1, 0},
+    const double values[][16] = {
+        {225, 1000, 5, 4, 3, 100, 100, 0, 0, 0, 40, 20, 1, 2, 2, 0},
         {225, 450, 2, 2}, {450, 225, 4, 4}
     };
     size_t next = 0;
@@ -376,6 +384,13 @@ int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT], char* resu
     tuning[SMR_PERK_FIELD_MEDIC].movement_percent = -10;
     tuning[SMR_PERK_FIELD_MEDIC].armor_percent = -10;
     tuning[SMR_PERK_FIELD_MEDIC].heal_per_second = 1;
+    tuning[SMR_PERK_HELLNAUT] = super;
+    tuning[SMR_PERK_HELLNAUT].armor_percent = 33;
+    tuning[SMR_PERK_HELLNAUT].movement_percent = -5;
+    tuning[SMR_PERK_HELLNAUT].sprint_percent = -5;
+    tuning[SMR_PERK_HELLNAUT].stamina_percent = -5;
+    tuning[SMR_PERK_HELLNAUT].armor_level = 2;
+    tuning[SMR_PERK_HELLNAUT].has_armor_level = 1;
     return 1;
 }
 
@@ -983,10 +998,12 @@ static void TestUpgradeEffects(void)
 
 static unsigned char health_buckets[32], health_descriptor[24], health_record[0x1B8], health_ext[0x1C];
 static void* health_descriptors[1];
-static int heal_calls;
+static int heal_calls, refuse_heal, refused_limb = -1;
+static int limb_heal_calls[HF_LIMB_RIGHT_LEG + 1];
 static float last_heal_amount;
 static int Heal(HfMod* unused, float amount)
 {
+    if (refuse_heal) return 0;
     heal_calls++;
     last_heal_amount = amount;
     int32_t health, max;
@@ -995,18 +1012,88 @@ static int Heal(HfMod* unused, float amount)
     Put32(health_record + 0x14, (uint32_t)fminf((float)max, health + amount));
     return HF_ACT_DONE;
 }
+static int HealLimb(HfMod* unused, uint32_t limb)
+{
+    CHECK(limb <= HF_LIMB_RIGHT_LEG && *(int32_t*)(health_record + 0x14) == 500);
+    ++limb_heal_calls[limb];
+    if ((int)limb == refused_limb) return 0;
+    uint32_t injuries;
+    memcpy(&injuries, health_record + 0x20, sizeof injuries);
+    Put32(health_record + 0x20, injuries & ~(3u << (2 * limb)));
+    return HF_ACT_DONE;
+}
+static const HelldiverItem* HelldiverItemFor(uint32_t id, uint8_t slot)
+{
+    for (size_t i = 0; i < sizeof kHelldiverItems / sizeof kHelldiverItems[0]; ++i)
+        if (kHelldiverItems[i].id == id && kHelldiverItems[i].slot == slot) return &kHelldiverItems[i];
+    return NULL;
+}
+
 static double ItemCount(uint32_t id, uint8_t slot, int f)
 {
     const HelldiverItem* item = HelldiverItemFor(id, slot);
     CHECK(item && f < item->count);
     return item->delta ? HelldiverStatNow(item, f) :
-        HelldiverNow(item->resource, HelldiverComponentField(slot, item->fields[f].offset));
+        HelldiverNow(item->resource, HelldiverComponentField(&item->fields[f]));
 }
 static int Near(double a, double b) { return a > b - 1e-6 && a < b + 1e-6; }
 static uint32_t Weapon(int slot) { return *(uint32_t*)(history + LOADOUT + slot * WEAPON_STRIDE); }
+static ULONGLONG stim_clock_now;
+static ULONGLONG WINAPI StimClock(void) { return stim_clock_now; }
+
+static void TestHelldiverAmmo(void)
+{
+    size_t before = helldiver_value_count;
+    unsigned char loadout[3 * WEAPON_STRIDE] = {0};
+    Put32(loadout, HF_ITEM_SG8_PUNISHER);
+    Put32(loadout + WEAPON_STRIDE, HF_ITEM_LAS58);
+    helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_PRIMARY_TRADEOFF;
+    ApplyHelldiver(&mod, (uintptr_t)loadout);
+    CHECK(helldiver_applied && helldiver_edit_count == 4);
+    CHECK(HelldiverNow(HF_ENTITY_SG8_PUNISHER, &kStartingRounds) == 36 &&
+        HelldiverNow(HF_ENTITY_SG8_PUNISHER, &kSpareRounds) == 43 &&
+        HelldiverNow(HF_ENTITY_LAS58, &kStartingHeatsinks) == 6 &&
+        HelldiverNow(HF_ENTITY_LAS58, &kSpareHeatsinks) == 9);
+    CHECK(FinishHelldiver(&mod) && HelldiverNow(HF_ENTITY_SG8_PUNISHER, &kStartingRounds) == 72 &&
+        HelldiverNow(HF_ENTITY_SG8_PUNISHER, &kSpareRounds) == 86);
+
+    helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_SECONDARY_TRADEOFF;
+    ApplyHelldiver(&mod, (uintptr_t)loadout);
+    CHECK(helldiver_applied && helldiver_edit_count == 4);
+    CHECK(HelldiverNow(HF_ENTITY_LAS58, &kStartingHeatsinks) == 2 &&
+        HelldiverNow(HF_ENTITY_LAS58, &kSpareHeatsinks) == 3 &&
+        HelldiverNow(HF_ENTITY_SG8_PUNISHER, &kStartingRounds) == 108 &&
+        HelldiverNow(HF_ENTITY_SG8_PUNISHER, &kSpareRounds) == 129);
+    CHECK(FinishHelldiver(&mod) && HelldiverNow(HF_ENTITY_LAS58, &kStartingHeatsinks) == 4 &&
+        HelldiverNow(HF_ENTITY_LAS58, &kSpareHeatsinks) == 6);
+
+    Put32(loadout, HF_ITEM_LAS5_SCYTHE);
+    Put32(loadout + WEAPON_STRIDE, 0);
+    const SmrHelldiverPerk tradeoffs[] = {SMR_PERK_PRIMARY_TRADEOFF, SMR_PERK_SECONDARY_TRADEOFF};
+    const double heatsinks[] = {3, 9};
+    for (size_t perk = 0; perk < sizeof tradeoffs / sizeof tradeoffs[0]; ++perk)
+    {
+        helldiver_purchased[SMR_TIER_PLUS] = tradeoffs[perk];
+        ApplyHelldiver(&mod, (uintptr_t)loadout);
+        CHECK(helldiver_applied && helldiver_edit_count == 6);
+        for (size_t i = 0; i < helldiver_edit_count; ++i)
+        {
+            const HelldiverEdit* edit = &helldiver_edits[i];
+            CHECK(edit->stat && (!strcmp(edit->key.component, "266:84") || !strcmp(edit->key.component, "266:92")));
+            CHECK(HelldiverFixtureValue(1, edit->key.resource, NULL, edit->key.record, edit->key.offset)->now == heatsinks[perk]);
+        }
+        CHECK(FinishHelldiver(&mod));
+    }
+    for (size_t i = before; i < helldiver_value_count; ++i)
+        CHECK(helldiver_values[i].now == HelldiverBase(&helldiver_values[i]));
+    helldiver_value_count = before;
+    helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_NONE;
+}
 
 static void TestHelldiver(void)
 {
+    auto_stim_clock = StimClock;
+    stim_clock_now = 10000;
     const uint32_t avatar = 77;
     uintptr_t buckets = (uintptr_t)health_buckets, records = (uintptr_t)health_record, ext = (uintptr_t)health_ext;
     void* descriptors = health_descriptors;
@@ -1104,6 +1191,7 @@ static void TestHelldiver(void)
     MissionStart(&mod, NULL, NULL);
     CHECK(helldiver_applied && !waiting_for_spawn && Weapon(0) == HF_ITEM_AR23_LIBERATOR &&
         Weapon(1) == HF_ITEM_P2_PEACEMAKER);
+    CHECK(!SmrGetAutoStimView().visible);
     game_state = HF_STATE_MISSION;
     HfWeaponEvent weapon = {0};
     weapon.avatar = avatar;
@@ -1124,18 +1212,56 @@ static void TestHelldiver(void)
     HelldiverTick(&mod, 0.1f);
     CHECK(!heal_calls);
     Put32(health_record + 0x14, 90);
+    uint32_t all_injured = 0;
+    for (uint32_t limb = HF_LIMB_HEAD; limb <= HF_LIMB_RIGHT_LEG; ++limb)
+        all_injured |= 2u << (2 * limb);
+    Put32(health_record + 0x20, all_injured);
+    refuse_heal = 1;
+    HelldiverTick(&mod, 0.1f);
+    CHECK(!heal_calls && !SmrGetAutoStimView().visible && *(uint32_t*)(health_record + 0x20) == all_injured);
+    for (uint32_t limb = HF_LIMB_HEAD; limb <= HF_LIMB_RIGHT_LEG; ++limb) CHECK(!limb_heal_calls[limb]);
+    refuse_heal = 0;
     HelldiverTick(&mod, 0.1f);
     CHECK(heal_calls == 1 && *(int32_t*)(health_record + 0x14) == 500);
+    CHECK(!*(uint32_t*)(health_record + 0x20));
+    for (uint32_t limb = HF_LIMB_HEAD; limb <= HF_LIMB_RIGHT_LEG; ++limb) CHECK(limb_heal_calls[limb] == 1);
+    SmrAutoStimView stim = SmrGetAutoStimView();
+    CHECK(stim.visible && stim.cooldown_progress == 0 && stim.ready_progress == 0);
     Put32(health_record + 0x14, 90);
-    HelldiverTick(&mod, 10);
+    HelldiverTick(&mod, 40);
     CHECK(heal_calls == 1);
+    stim = SmrGetAutoStimView();
+    CHECK(stim.visible && stim.cooldown_progress == 0 && stim.ready_progress == 0);
+    stim_clock_now += 10000;
+    stim = SmrGetAutoStimView();
+    CHECK(stim.visible && Near(stim.cooldown_progress, 1.0 / 3.0) && stim.ready_progress == 0);
+    stim_clock_now += 19999;
+    HelldiverTick(&mod, 40);
+    CHECK(heal_calls == 1);
+    stim = SmrGetAutoStimView();
+    CHECK(stim.visible && stim.cooldown_progress < 1 && stim.cooldown_progress > 0.99);
     Put32(health_record + 0x19C, 1);
-    HelldiverTick(&mod, 25);
-    CHECK(heal_calls == 1);
+    stim_clock_now += 1;
+    HelldiverTick(&mod, 0.1f);
+    stim = SmrGetAutoStimView();
+    CHECK(stim.visible && stim.cooldown_progress == 1 && stim.ready_progress == 0);
+    stim_clock_now += 500;
+    stim = SmrGetAutoStimView();
+    CHECK(stim.visible && stim.ready_progress > 0.49 && stim.ready_progress < 0.51);
+    stim_clock_now += 500;
+    CHECK(!SmrGetAutoStimView().visible);
     Put32(health_record + 0x19C, 0);
+    Put32(health_record + 0x20, all_injured);
+    refused_limb = HF_LIMB_LEFT_ARM;
     HelldiverTick(&mod, 0.1f);
     CHECK(heal_calls == 2);
+    CHECK(*(uint32_t*)(health_record + 0x20) == (2u << (2 * HF_LIMB_LEFT_ARM)) && stim_limb_refused_logs == 1);
+    for (uint32_t limb = HF_LIMB_HEAD; limb <= HF_LIMB_RIGHT_LEG; ++limb) CHECK(limb_heal_calls[limb] == 2);
+    refused_limb = -1;
+    stim = SmrGetAutoStimView();
+    CHECK(stim.visible && stim.cooldown_progress == 0 && stim.ready_progress == 0);
     MissionEnd(&mod, NULL, NULL);
+    CHECK(!SmrGetAutoStimView().visible);
     CHECK(!helldiver_applied && !helldiver_purchased[SMR_TIER_PLUS] && !helldiver_purchased[SMR_TIER_ELITE] &&
         !helldiver_purchased[SMR_TIER_SUPER] && Weapon(0) == HF_ITEM_AR23_LIBERATOR &&
         Weapon(1) == HF_ITEM_P2_PEACEMAKER && ItemCount(HF_ITEM_AR23_LIBERATOR, 0, 0) == 6 &&
@@ -1196,6 +1322,7 @@ static void TestHelldiver(void)
     HelldiverTick(&mod, 0.25f);
     CHECK(heal_calls == 3 && last_heal_amount == 1 && *(int32_t*)(health_record + 0x14) == 491);
     CHECK(*(uint32_t*)(health_record + 0x20) == injured_word);
+    for (uint32_t limb = HF_LIMB_HEAD; limb <= HF_LIMB_RIGHT_LEG; ++limb) CHECK(limb_heal_calls[limb] == 2);
     HelldiverTick(&mod, 1.5f);
     CHECK(heal_calls == 4 && last_heal_amount == 1 && *(int32_t*)(health_record + 0x14) == 492);
     HelldiverTick(&mod, 0.5f);
@@ -1246,8 +1373,54 @@ static void TestHelldiver(void)
     MissionEnd(&mod, NULL, NULL);
     game_state = HF_STATE_SHIP;
     helldiver_tuning[SMR_PERK_FIELD_MEDIC].heal_per_second = 1;
+    helldiver_purchased[SMR_TIER_SUPER] = SMR_PERK_HELLNAUT;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CHECK(helldiver_applied && Near(HelldiverNow(HELLDIVER_RESOURCE, &kArmorLevel), 2));
+    UpgradeStateChanged(&mod, &abort, NULL);
+    CHECK(!helldiver_applied && Near(HelldiverNow(HELLDIVER_RESOURCE, &kArmorLevel), 10));
+
+    for (int scenario = 0; scenario < 3; ++scenario)
+    {
+        const ULONGLONG cooldown_ms = scenario == 0 ? 30000 : scenario == 1 ? 250 : 0;
+        helldiver_tuning[SMR_PERK_AUTO_STIM].cooldown_seconds = (double)cooldown_ms / 1000;
+        helldiver_purchased[SMR_TIER_SUPER] = SMR_PERK_AUTO_STIM;
+        UpgradeStateChanged(&mod, &prepare, NULL);
+        MissionStart(&mod, NULL, NULL);
+        game_state = HF_STATE_MISSION;
+        HelldiverWeapon(&mod, &weapon, NULL);
+        stim_clock_now = 0;
+        Put32(health_record + 0x14, 90);
+        int before = heal_calls;
+        if (scenario == 0) api.heal_limb = NULL;
+        HelldiverTick(&mod, 0.1f);
+        CHECK(heal_calls == before + 1);
+        if (scenario == 0)
+        {
+            CHECK(stim_limb_unavailable_logs == 1);
+            api.heal_limb = HealLimb;
+        }
+        Put32(health_record + 0x14, 90);
+        if (cooldown_ms)
+        {
+            stim_clock_now = cooldown_ms - 1;
+            HelldiverTick(&mod, 40);
+            stim = SmrGetAutoStimView();
+            CHECK(heal_calls == before + 1 && stim.visible && stim.cooldown_progress < 1);
+            stim_clock_now = cooldown_ms;
+        }
+        stim = SmrGetAutoStimView();
+        CHECK(stim.visible && stim.cooldown_progress == 1 && stim.ready_progress == 0);
+        HelldiverTick(&mod, 0.1f);
+        CHECK(heal_calls == before + 2);
+        MissionEnd(&mod, NULL, NULL);
+        CHECK(!SmrGetAutoStimView().visible);
+        game_state = HF_STATE_SHIP;
+    }
+    helldiver_tuning[SMR_PERK_AUTO_STIM].cooldown_seconds = 30;
+    helldiver_purchased[SMR_TIER_SUPER] = SMR_PERK_NONE;
     ResetExchange();
     session_role = HF_SESSION_SOLO;
+    auto_stim_clock = GetTickCount64;
     puts("PASS helldiver: one stacked perk per tier, combined sample prices, mission apply, ammo trade-offs, "
         "damage scaling, auto-stim, field medic and one-mission use");
 }
@@ -1266,9 +1439,9 @@ static void TestEquipment(void)
     status = SmrEquipment();
     const SmrEquipmentGroup* eruptor = status.tiers[SMR_TIER_SUPER].group;
     CHECK(eruptor && eruptor->primary == HF_ITEM_R36_ERUPTOR && !status.tiers[SMR_TIER_PLUS].group &&
-        !status.tiers[SMR_TIER_ELITE].group && SmrSelectEquipment(&mod, eruptor, 2));
-    CHECK(eruptor->count == 3 && !strcmp(eruptor->choices[0].title, "HE") &&
-        !strcmp(eruptor->choices[1].title, "APHE") && !strcmp(eruptor->choices[2].title, "APFSDS"));
+        !status.tiers[SMR_TIER_ELITE].group && SmrSelectEquipment(&mod, eruptor, 1));
+    CHECK(eruptor->count == 1 && !strcmp(eruptor->choices[0].title, "APHE") &&
+        !SmrSelectEquipment(&mod, eruptor, 2));
     Put32(picker, HF_ITEM_R4_HYENA);
     Tick();
     status = SmrEquipment();
@@ -1304,7 +1477,7 @@ static void TestEquipment(void)
     Put32(picker, HF_ITEM_R36_ERUPTOR);
     Tick();
     CHECK(!SmrCheckoutComplete() && wallet_writes == writes_before && Amount(samples) == 5);
-    CHECK(SmrSelectEquipment(&mod, eruptor, 2) && BuyCheckout());
+    CHECK(SmrSelectEquipment(&mod, eruptor, 1) && BuyCheckout());
     Tick();
     CHECK(SmrCheckoutComplete() && wallet_writes == writes_before + 1 && !Amount(samples));
     SmrFinishCheckout(0);
@@ -1315,24 +1488,28 @@ static void TestEquipment(void)
     MissionEnd(&mod, NULL, NULL);
     Pick(HF_ITEM_R36_ERUPTOR, 0);
     Tick();
-    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 2);
-    refused_field = &kAphe[3].field;
+    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 1);
+    refused_field = &kAphe[5].field;
     MissionStart(&mod, NULL, NULL);
     CHECK(EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, durable_damage))->now == 6);
     MissionEnd(&mod, NULL, NULL);
-    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 2);
+    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 1);
     refused_field = NULL;
     kAphe[1].value = 1234;
-    kAphe[11].value = 2.75;
+    kAphe[13].value = 2.75;
     MissionStart(&mod, NULL, NULL);
     CHECK(EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, durable_damage))->now == 1234);
+    CHECK(EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, armor_penetration) + sizeof(uint32_t))->now == 4);
+    CHECK(EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, armor_penetration) + 2 * sizeof(uint32_t))->now == 3);
     CHECK(EquipmentValue(HF_DAMAGE_R36_ERUPTOR_IMPACT, offsetof(HfDamageInfo, standard_damage))->now == 100);
     CHECK(EquipmentValue(HF_EXPLOSION_R36_ERUPTOR_IMPACT, offsetof(HfExplosionSettings, outer_radius))->now == 2.75);
     MissionEnd(&mod, NULL, NULL);
     CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased &&
+        EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, armor_penetration) + sizeof(uint32_t))->now == 6 &&
+        EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, armor_penetration) + 2 * sizeof(uint32_t))->now == 6 &&
         EquipmentValue(HF_EXPLOSION_R36_ERUPTOR_IMPACT, offsetof(HfExplosionSettings, outer_radius))->now == 6);
     kAphe[1].value = 1000;
-    kAphe[11].value = 2;
+    kAphe[13].value = 2;
 
     ResetExchange();
     Pick(HF_ITEM_R4_HYENA, 0);
@@ -2026,7 +2203,7 @@ int main(void)
     api.logs_folder = Logs;
     api.session = Session; api.get_live = GetLive; api.set_live = SetLive;
     api.get_stat = GetStat; api.set_stat = SetStat;
-    api.heal = Heal;
+    api.heal = Heal; api.heal_limb = HealLimb;
     prices_refused = 1;
     CHECK(SmrInit(&api, &mod) != 0 && !subscription_calls && modded_file_checks == 1);
     prices_refused = 0;
@@ -2069,6 +2246,7 @@ int main(void)
     TestModdedLoadoutItem();
     TestDestroyer();
     TestUpgradeEffects();
+    TestHelldiverAmmo();
     TestHelldiver();
     TestEquipment();
     TestExtraSlot();

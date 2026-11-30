@@ -17,7 +17,7 @@ extern bool shopOpen, exchangeOpen, layoutOpen;
 void SetScreens(bool shop, bool layout);
 void CloseCheckout(bool ready = false);
 
-enum class PositionPanel { Checkout, Exchange, LoadoutCost, KillReward, Count };
+enum class PositionPanel { Checkout, Exchange, LoadoutCost, KillReward, AutoStim, Count };
 constexpr size_t kPanelCount = static_cast<size_t>(PositionPanel::Count);
 struct PanelPosition
 {
@@ -53,6 +53,9 @@ constexpr ImU32 kBorder = IM_COL32(82, 93, 104, 255);
 constexpr float kCurrencyIconSize = 16.0f;
 // The kill reward card's minimum width; it keeps the centered card from jittering as the digits change.
 constexpr float kKillCardMinWidth = 220.0f;
+constexpr float kAutoStimSquareSize = 44.0f;
+constexpr float kAutoStimLayoutWidth = 220.0f;
+constexpr float kAutoStimLayoutHeight = 60.0f;
 inline constexpr size_t kUpgradeCurrencies[] = {
     REQUISITION_SLIPS, FORGE_CREDITS, COMMON_SAMPLES, RARE_SAMPLES, SUPER_SAMPLES
 };
@@ -68,6 +71,7 @@ bool ShopButton(const char* label, bool enabled, bool primary = false);
 bool UpgradeTile(const char* label, float side, bool selected);
 std::string Amount(unsigned amount, const char* name);
 void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float size);
+void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float cooldownProgress, float alpha);
 void DrawCurrencyGraphic(size_t currency, ImVec2 min, float side);
 void DrawCurrencyIcon(size_t currency, const char* detail = "wallet balance / cost");
 void DrawCurrencyAmount(size_t currency, uint64_t amount);

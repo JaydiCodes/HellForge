@@ -3,6 +3,7 @@
 #include "canvas.h"
 #include "local_stats.h"
 #include "sounds.h"
+#include <cmath>
 
 namespace editorapp
 {
@@ -98,13 +99,35 @@ void Tick()
 float PixelScale(float, float) { return 1.0f; }
 bool NoticeShown()
 {
-    return (loadoutOpen || KillCardShowing(killClock())) && !shopOpen && !exchangeOpen && !layoutOpen;
+    return (loadoutOpen || KillCardShowing(killClock()) ||
+        (api->game_state(mod) == HF_STATE_MISSION && SmrGetAutoStimView().visible)) &&
+        !shopOpen && !exchangeOpen && !layoutOpen;
 }
+
+static void AutoStimOverlay(float width, float height)
+{
+    if (layoutOpen || shopOpen || exchangeOpen || api->game_state(mod) != HF_STATE_MISSION) return;
+    const SmrAutoStimView view = SmrGetAutoStimView();
+    if (!view.visible) return;
+
+    ImVec2 position, pivot;
+    PanelPlace(PositionPanel::AutoStim, width, height, &position, &pivot);
+    const float progress = static_cast<float>(std::clamp(view.cooldown_progress, 0.0, 1.0));
+    const float ready = static_cast<float>(std::clamp(view.ready_progress, 0.0, 1.0));
+    const float pulse = progress >= 1.0f ?
+        0.94f + 0.06f * (0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 12.5663706f)) : 1.0f;
+    DrawAutoStimIndicator(ImGui::GetForegroundDrawList(), position, kAutoStimSquareSize, progress,
+        (1.0f - ready) * pulse);
+    panelPositions[PositionIndex(PositionPanel::AutoStim)].size =
+        ImVec2(kAutoStimSquareSize, kAutoStimSquareSize);
+}
+
 void AddModContent() {}
 void ModsChanged() {}
 
 void Overlay(ImDrawList*, float width, float height)
 {
+    AutoStimOverlay(width, height);
     if (!NoticeShown()) return;
     const ShopTheme theme;
     if (!loadoutOpen || KillSummaryShowing(killClock()))

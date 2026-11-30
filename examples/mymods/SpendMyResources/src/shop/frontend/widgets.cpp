@@ -184,7 +184,7 @@ void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned bala
         if (!first) ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x);
         DrawCurrencyIcon(i);
         if (balance[i] < price[i]) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-        ImGui::Text("%u / %u", balance[i], price[i]);
+        ImGui::Text("%u / %u", price[i], balance[i]);
         if (balance[i] < price[i]) ImGui::PopStyleColor();
         first = false;
     }
@@ -197,5 +197,46 @@ void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float si
     ImGui::GetWindowDrawList()->AddImage(icons::Texture(),
         ImVec2(center.x - x, center.y - y), ImVec2(center.x + x, center.y + y),
         icon.uv0, icon.uv1, ImGui::GetColorU32(color));
+}
+
+void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float cooldownProgress, float alpha)
+{
+    if (!draw || side <= 0) return;
+    cooldownProgress = std::clamp(cooldownProgress, 0.0f, 1.0f);
+    alpha = std::clamp(alpha, 0.0f, 1.0f);
+    const ImVec2 max(min.x + side, min.y + side);
+    draw->AddRectFilled(min, max, ImGui::GetColorU32(IM_COL32(13, 17, 22, 238), alpha), side * 0.08f);
+    if (cooldownProgress > 0)
+    {
+        const float interior = side - 4.0f;
+        const float fillTop = max.y - 2.0f - interior * cooldownProgress;
+        draw->AddRectFilled(ImVec2(min.x + 2.0f, fillTop), ImVec2(max.x - 2.0f, max.y - 2.0f),
+            ImGui::GetColorU32(kAccent, alpha * 0.5f));
+    }
+
+    const PerkIcon& perk = kPerkIcons[SMR_PERK_AUTO_STIM];
+    const icons::Icon* icon = perk.sprite && icons::Texture() ? icons::Find(perk.kind, perk.sprite) : nullptr;
+    if (icon)
+    {
+        const float fit = side * 0.66f / std::max(icon->width, icon->height);
+        const float halfWidth = icon->width * fit * 0.5f, halfHeight = icon->height * fit * 0.5f;
+        const ImVec2 center(min.x + side * 0.5f, min.y + side * 0.5f);
+        draw->AddImage(icons::Texture(), ImVec2(center.x - halfWidth, center.y - halfHeight),
+            ImVec2(center.x + halfWidth, center.y + halfHeight), icon->uv0, icon->uv1,
+            ImGui::GetColorU32(IM_COL32_WHITE, alpha));
+    }
+    else
+    {
+        const float scale = side / 40.0f;
+        const auto point = [=](float x, float y) { return ImVec2(min.x + x * scale, min.y + y * scale); };
+        const ImVec2 start = point(13, 27), end = point(27, 13);
+        draw->AddLine(start, end, ImGui::GetColorU32(IM_COL32(13, 17, 22, 255), alpha), 9.0f * scale);
+        draw->AddLine(start, end, ImGui::GetColorU32(kAccentText, alpha), 5.0f * scale);
+        draw->AddLine(point(10, 30), point(14, 26), ImGui::GetColorU32(kAccentText, alpha), 2.0f * scale);
+        draw->AddLine(point(26, 14), point(30, 10), ImGui::GetColorU32(kAccentText, alpha), 2.0f * scale);
+        draw->AddLine(point(19, 21), point(23, 25), ImGui::GetColorU32(kText, alpha), 1.5f * scale);
+    }
+    draw->AddRect(min, max, ImGui::GetColorU32(kAccentText, alpha), side * 0.08f, 0,
+        std::max(1.0f, side / 44.0f * 1.5f));
 }
 }

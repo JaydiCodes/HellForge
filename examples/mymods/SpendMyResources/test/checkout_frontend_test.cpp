@@ -91,9 +91,12 @@ static const SmrHelldiverTuning helldiverTuning[SMR_PERK_COUNT] = {
     {{0, 0, 10}, 0, 0, 0, 0, -10, 25},
     {{0, 0, 0, 5}, 0, 0, 0, -10, 0, 0, 0, 20, 30},
     {{0, 0, 0, 5}, 0, 0, 0, -10, 0, 0, -10, 0, 0, 2.5},
+    {{0, 0, 0, 5}, 0, 0, 0, 33, -5, -5, -5, 0, 0, 0, 2, 1},
 };
 static bool helldiverConfigAvailable = true;
 extern "C" SmrHelldiverStatus SmrHelldiver(HfMod*) { return helldiver; }
+static SmrAutoStimView autoStimView;
+extern "C" SmrAutoStimView SmrGetAutoStimView(void) { return autoStimView; }
 extern "C" int SmrSelectHelldiver(HfMod*, SmrHelldiverTier tier, SmrHelldiverPerk perk)
 {
     helldiver.selected[tier] = perk;
@@ -432,6 +435,65 @@ static void DrawLayout()
     ImGui::Render();
 }
 
+static unsigned DrawOverlayVertices(ImU32* firstColor = nullptr)
+{
+    ImGui::NewFrame();
+    editorapp::Overlay(nullptr, 1280, 720);
+    const unsigned vertices = ImGui::GetForegroundDrawList()->VtxBuffer.Size;
+    if (firstColor && vertices) *firstColor = ImGui::GetForegroundDrawList()->VtxBuffer[0].col;
+    ImGui::Render();
+    return vertices;
+}
+
+static void CheckAutoStimOverlay()
+{
+    fixtureState = HF_STATE_MISSION;
+    pickerOpen = false;
+    fixtureNow += 20000;
+    editorapp::Tick();
+    autoStimView = {};
+    const unsigned hiddenVertices = DrawOverlayVertices();
+    CHECK(!editorapp::NoticeShown());
+    autoStimView = {1, 0.5, 0};
+    CHECK(!editorapp::KillCardShowing(fixtureNow) && editorapp::NoticeShown());
+    ImU32 cooldownColor = 0, killColor = 0;
+    const unsigned cooldownVertices = DrawOverlayVertices(&cooldownColor);
+    CHECK(hiddenVertices == 0 && cooldownVertices > hiddenVertices);
+    killNotice = {killNotice.sequence + 1, 100, 100, 200};
+    editorapp::Tick();
+    CHECK(editorapp::KillCardShowing(fixtureNow) && editorapp::NoticeShown());
+    CHECK(DrawOverlayVertices(&killColor) == cooldownVertices && killColor == cooldownColor);
+    autoStimView = {};
+    CHECK(editorapp::NoticeShown());
+    autoStimView = {1, 0.5, 0};
+    fixtureNow += 5250;
+    CHECK(editorapp::KillCardAlpha(fixtureNow) == 0.5f);
+    CHECK(DrawOverlayVertices(&killColor) == cooldownVertices && killColor == cooldownColor);
+    fixtureNow += 250;
+    CHECK(!editorapp::KillCardShowing(fixtureNow) && editorapp::NoticeShown());
+    CHECK(DrawOverlayVertices(&killColor) == cooldownVertices && killColor == cooldownColor);
+    autoStimView = {1, 1, 0.5};
+    CHECK(editorapp::NoticeShown() && DrawOverlayVertices() > hiddenVertices);
+    editorapp::shopOpen = true;
+    CHECK(!editorapp::NoticeShown());
+    editorapp::shopOpen = false;
+    editorapp::exchangeOpen = true;
+    CHECK(!editorapp::NoticeShown());
+    editorapp::exchangeOpen = false;
+    editorapp::layoutOpen = true;
+    CHECK(!editorapp::NoticeShown());
+    editorapp::layoutOpen = false;
+    fixtureState = HF_STATE_SHIP;
+    editorapp::Tick();
+    CHECK(!editorapp::NoticeShown() && DrawOverlayVertices() == hiddenVertices);
+    fixtureState = HF_STATE_MISSION;
+    editorapp::Tick();
+    autoStimView = {};
+    CHECK(!editorapp::NoticeShown() && DrawOverlayVertices() == hiddenVertices);
+    fixtureState = HF_STATE_SHIP;
+    editorapp::Tick();
+}
+
 static void CheckLayoutScreen()
 {
     using editorapp::PositionIndex;
@@ -474,7 +536,10 @@ static void CheckLayoutScreen()
     CHECK(editorapp::layoutOpen && modalShown && !editorapp::NoticeShown());
     DrawLayout();
     DrawLayout();
-    const char* previews[] = {"###layout-checkout", "###layout-exchange", "###layout-loadout-cost", "###layout-kill-reward"};
+    const char* previews[] = {
+        "###layout-checkout", "###layout-exchange", "###layout-loadout-cost", "###layout-kill-reward",
+        "###layout-auto-stim"
+    };
     for (const char* name : previews)
     {
         const ImGuiWindow* preview = ImGui::FindWindowByName(name);
@@ -483,12 +548,27 @@ static void CheckLayoutScreen()
     }
     const ImGuiWindow* killPreview = ImGui::FindWindowByName("###layout-kill-reward");
     CHECK(killPreview->Pos.x == 1060 && killPreview->Pos.y == 27); /* its default, kept fully on screen */
+    ImGuiWindow* stimPreview = ImGui::FindWindowByName("###layout-auto-stim");
+    CHECK(stimPreview->Pos.x == 1060 && stimPreview->Pos.y == 100);
+
+    /* The Auto-Stim preview remains independently movable beside the kill reward card. */
+    const ImVec2 stimFrom = stimPreview->Pos;
+    const ImVec2 stimGrab(stimFrom.x + 24, stimFrom.y + 24);
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(stimGrab.x, stimGrab.y);
+    DrawLayout();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    DrawLayout();
+    io.AddMousePosEvent(stimGrab.x - 100, stimGrab.y + 60);
+    DrawLayout();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    DrawLayout();
+    CHECK(stimPreview->Pos.x == stimFrom.x - 100 && stimPreview->Pos.y == stimFrom.y + 60);
 
     /* Drag the exchange preview by its body. */
     ImGuiWindow* exchange = ImGui::FindWindowByName("###layout-exchange");
     const ImVec2 from = exchange->Pos;
     const ImVec2 grab(from.x + 24, from.y + exchange->Size.y - 12);
-    auto& io = ImGui::GetIO();
     io.AddMousePosEvent(grab.x, grab.y);
     DrawLayout();
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
@@ -508,6 +588,9 @@ static void CheckLayoutScreen()
     editorapp::LoadPanelPositions();
     const auto& saved = positions[PositionIndex(PositionPanel::Exchange)];
     CHECK(saved.hasPosition && saved.position.x == from.x - 200 && saved.position.y == from.y + 60);
+    const auto& stimSaved = positions[PositionIndex(PositionPanel::AutoStim)];
+    CHECK(stimSaved.hasPosition && stimSaved.position.x == stimFrom.x - 100 &&
+        stimSaved.position.y == stimFrom.y + 60);
     /* Panels left at their default spot keep it. */
     CHECK(!positions[PositionIndex(PositionPanel::Checkout)].hasPosition &&
         !positions[PositionIndex(PositionPanel::KillReward)].hasPosition &&
@@ -1032,8 +1115,8 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
     ImGui::LogToBuffer();
     editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
     const char* text = GImGui->LogBuffer.c_str();
-    CHECK(strstr(text, "Primary Ammo Trade-off") && strstr(text, "Primary magazines: -50%") &&
-        strstr(text, "Secondary magazines: +50%") && !strstr(text, "Deploy without") && !strstr(text, "Stim heal duration"));
+    CHECK(strstr(text, "Primary Ammo Trade-off") && strstr(text, "Primary ammo: -50%") &&
+        strstr(text, "Secondary ammo: +50%") && !strstr(text, "Deploy without") && !strstr(text, "Stim heal duration"));
     ImGui::LogFinish();
     ImGui::Render();
     const ImRect primary = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_PRIMARY_TRADEOFF);
@@ -1042,6 +1125,9 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
     CHECK(primary.Min.y == secondary.Min.y && secondary.Min.y == grenade.Min.y &&
         primary.Max.y == secondary.Max.y && secondary.Max.y == grenade.Max.y);
     const ImRect armored = PressHelldiverPerk(SMR_TIER_ELITE, SMR_PERK_ARMORED);
+    PressHelldiverPerk(SMR_TIER_SUPER, SMR_PERK_AUTO_STIM);
+    CheckModalText("Super: Auto-Stim", "Heals all limbs.");
+    CHECK(PanelWindow()->ScrollMax.y == 0);
     const ImRect medic = PressHelldiverPerk(SMR_TIER_SUPER, SMR_PERK_FIELD_MEDIC);
     CHECK(helldiver.selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT && helldiver.selected[SMR_TIER_SUPER] == SMR_PERK_FIELD_MEDIC &&
         helldiver.selected[SMR_TIER_ELITE] == SMR_PERK_ARMORED);
@@ -1054,6 +1140,11 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
     Draw();
     CHECK(description->Pos.y > medic.Max.y && panel->ScrollMax.y == 0);
     CheckModalText("Super: Field Medic", "Regenerate 2.5 HP every second.", "Armor rating: -10%");
+    PressHelldiverPerk(SMR_TIER_SUPER, SMR_PERK_HELLNAUT);
+    CHECK(helldiver.selected[SMR_TIER_SUPER] == SMR_PERK_HELLNAUT);
+    CheckModalText("Super: Hellnaut", "Armor level: 2");
+    PressHelldiverPerk(SMR_TIER_SUPER, SMR_PERK_FIELD_MEDIC);
+    CHECK(helldiver.selected[SMR_TIER_SUPER] == SMR_PERK_FIELD_MEDIC);
     auto& io = ImGui::GetIO();
     io.AddMousePosEvent(grenade.GetCenter().x, grenade.GetCenter().y);
     CheckModalText("Plus: Grenade Kit", "Throwables: -50%", "Cost:");
@@ -1160,6 +1251,20 @@ static void CheckEquipmentTab()
     PressModalButton("Equipment");
     PressModalButton("API", true, SMR_TIER_SUPER);
     CHECK(!row.selected);
+    static EquipmentEdit aphe[] = {{HF_DAMAGE_R36_ERUPTOR, HF_FIELD(DamageInfo, standard_damage),
+        "damage.standard_damage", "Direct damage", 225}};
+    static const SmrEquipmentChoice eruptorChoices[] = {{"APHE", aphe, 1}};
+    static const SmrEquipmentGroup eruptor = {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", SMR_TIER_SUPER, eruptorChoices, 1};
+    row = {&eruptor, price, 0, 0, 1};
+    CheckModalText("R-36 Eruptor", "APHE", "Direct damage: 225");
+    PressModalButton("APHE", true, SMR_TIER_SUPER);
+    CheckModalText("Selected for purchase: APHE");
+    PressModalButton("Review purchase");
+    CheckModalText("R-36 Eruptor - Super: APHE");
+    PressModalButton("Equipment");
+    PressModalButton("APHE", true, SMR_TIER_SUPER);
+    CHECK(!row.selected);
+    row = {&group, price, 0, 0, 1};
     equipment.configured = 0;
     CheckModalText("Equipment upgrades disabled: check equipment-upgrades.json and the mod log.");
     PressModalButton("FDI", true, SMR_TIER_SUPER);
@@ -1242,8 +1347,8 @@ int main(int argc, char** argv)
     CHECK(!editorapp::destroyerSelection && !editorapp::destroyerExtra && !upgrade.selected);
     PressModalButton("##Extra Stratagem Slot", true);
     CheckModalText("Choose an extra stratagem", "Cost:", "Selected: None");
-    CheckModalText("50 / 50", "40 / 10", "3 / 1");
-    CheckModalText("20 / 5", "5000 / 2000");
+    CheckModalText("50 / 50", "10 / 40", "1 / 3");
+    CheckModalText("5 / 20", "2000 / 5000");
     CheckModalText("Offensive", "Support", "Defensive");
     const ImRect first = PressExtraTile(HF_STRATAGEM_EAGLE_500KG_BOMB);
     CHECK(upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra == HF_STRATAGEM_EAGLE_500KG_BOMB);
@@ -1271,10 +1376,10 @@ int main(int argc, char** argv)
     PressModalButton("Destroyer");
     PressModalButton("##Defensive Upgrade", true);
     CheckModalText("Equipped defensive stratagems: -66% to cooldowns and unlimited uses.", "and Eagle rearm: +50%",
-        "50 / 10");
+        "10 / 50");
     PressModalButton("##Support Upgrade", true);
     CheckModalText("Equipped support stratagems: -62.5% to cooldowns and unlimited uses.", "and Eagle rearm: -25%",
-        "50 / 7");
+        "7 / 50");
     CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT && !upgrade.extra && !purchaseCalls);
     PressModalButton("##Support Upgrade", true);
     CHECK(!upgrade.selected);
@@ -1282,14 +1387,14 @@ int main(int argc, char** argv)
     CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT);
     PressModalButton("Review purchase");
     CheckModalText("Total due:", "4750", "7");
-    CheckModalText("40 / 2", "3 / 1");
+    CheckModalText("2 / 40", "1 / 3");
     upgrade.balance[REQUISITION_SLIPS] = 4749;
-    CheckModalText("Not enough requisition for this purchase.", "4749 / 2000");
+    CheckModalText("Not enough requisition for this purchase.", "2000 / 4749");
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
     upgrade.balance[REQUISITION_SLIPS] = 5000;
     upgrade.balance[SUPER_SAMPLES] = 0;
-    CheckModalText("0 / 1");
+    CheckModalText("1 / 0");
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
     upgrade.balance[SUPER_SAMPLES] = 3;
@@ -1428,8 +1533,9 @@ int main(int argc, char** argv)
     CHECK(!automaticReady);
     CheckKillCard();
     CheckKillSummary();
+    CheckAutoStimOverlay();
     CheckLayoutScreen();
     ImGui::DestroyContext();
     DeleteFileW(editorapp::panelPositionsPath.c_str());
-    puts("PASS frontend: hover fades and sliding underline, live costs, F3 panel layout, checkout, and F2 exchange.");
+    puts("PASS frontend: animated controls, Auto-Stim indicator, F3 panel layout, checkout, and F2 exchange.");
 }

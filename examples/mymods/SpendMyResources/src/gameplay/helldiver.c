@@ -11,11 +11,11 @@ enum {
     HEALTH_EXT_STRIDE = 0x1C
 };
 
-/* Default magazine and throwable counts by loadout id, generated from the stats schema at build time. */
+enum { AMMO_MAGAZINES, AMMO_RESERVE, AMMO_THROWABLES };
 typedef struct HelldiverItemField { const char* component; uint32_t offset; } HelldiverItemField;
 typedef struct HelldiverItem {
     uint32_t id;
-    uint8_t slot, delta, shared, count;
+    uint8_t slot, delta, shared, count, kind;
     uint64_t resource;
     int64_t record;
     HelldiverItemField fields[3];
@@ -26,11 +26,16 @@ static const HelldiverItem kHelldiverItems[] = {
 
 static const HfField kStartingMagazines = HF_FIELD(WeaponMagazine, starting_magazines);
 static const HfField kMaxMagazines = HF_FIELD(WeaponMagazine, max_magazines);
+static const HfField kStartingRounds = HF_FIELD(WeaponRounds, starting_rounds);
+static const HfField kSpareRounds = HF_FIELD(WeaponRounds, spare_rounds);
+static const HfField kStartingHeatsinks = HF_FIELD(WeaponHeat, starting);
+static const HfField kSpareHeatsinks = HF_FIELD(WeaponHeat, spare);
 static const HfField kThrowableStart = HF_FIELD(Throwable, starting_count);
 static const HfField kThrowableMax = HF_FIELD(Throwable, max_count);
 static const HfField kThrowableSupply = HF_FIELD(Throwable, count_from_supply);
 static const HfField kSprint = HF_FIELD(Avatar, sprint);
 static const HfField kStamina = HF_FIELD(Avatar, sprint_duration);
+static const HfField kArmorLevel = HF_FIELD(Health, armor_118);
 static const HfField kMovement[] = {
     HF_FIELD(Avatar, walk), HF_FIELD(Avatar, jog), HF_FIELD(Avatar, sprint_exhausted), HF_FIELD(Avatar, crouch_aim),
     HF_FIELD(Avatar, crouch_walk), HF_FIELD(Avatar, crouch_jog), HF_FIELD(Avatar, crouch_sprint), HF_FIELD(Avatar, prone),
@@ -49,6 +54,8 @@ typedef struct HelldiverEffects {
     double primary, secondary, throwables, armor, damage, sprint, stamina, movement;
     int auto_stim, field_medic;
     double health_percent, cooldown_seconds, heal_per_second;
+    double armor_level;
+    int has_armor_level;
 } HelldiverEffects;
 
 static SmrHelldiverTuning helldiver_tuning[SMR_PERK_COUNT];
@@ -59,12 +66,55 @@ static int helldiver_applied, helldiver_refused;
 static HelldiverEffects helldiver_effects;
 static struct {
     uint32_t avatar;
-    float poll, since_stim, since_heal;
+    float poll, since_heal;
 } helldiver_runtime;
+typedef struct AutoStimTimer {
+    ULONGLONG started_at;
+    double cooldown_seconds;
+    int used;
+} AutoStimTimer;
+static SRWLOCK auto_stim_lock = SRWLOCK_INIT;
+static AutoStimTimer auto_stim_timer;
+static ULONGLONG (WINAPI* auto_stim_clock)(void) = GetTickCount64;
+
+static AutoStimTimer AutoStimSnapshot(void)
+{
+    AcquireSRWLockShared(&auto_stim_lock);
+    AutoStimTimer timer = auto_stim_timer;
+    ReleaseSRWLockShared(&auto_stim_lock);
+    return timer;
+}
+
+static double AutoStimElapsed(const AutoStimTimer* timer)
+{
+    return (double)(auto_stim_clock() - timer->started_at) / 1000.0;
+}
 
 const SmrHelldiverTuning* SmrGetHelldiverTuning(SmrHelldiverPerk perk)
 {
     return helldiver_config_loaded && perk > SMR_PERK_NONE && perk < SMR_PERK_COUNT ? &helldiver_tuning[perk] : NULL;
+}
+
+SmrAutoStimView SmrGetAutoStimView(void)
+{
+    SmrAutoStimView view = {0};
+    AutoStimTimer timer = AutoStimSnapshot();
+    if (!timer.used) return view;
+
+    const double elapsed = AutoStimElapsed(&timer);
+    if (elapsed < timer.cooldown_seconds)
+    {
+        view.visible = 1;
+        view.cooldown_progress = elapsed / timer.cooldown_seconds;
+        return view;
+    }
+
+    const double ready = elapsed - timer.cooldown_seconds;
+    if (ready >= 1.0) return view;
+    view.visible = 1;
+    view.cooldown_progress = 1;
+    view.ready_progress = ready;
+    return view;
 }
 
 /* The summed tier prices of the given perks; returns whether any perk is priced. */
@@ -140,23 +190,23 @@ static HelldiverEffects HelldiverPlanEffects(const SmrHelldiverPerk perks[SMR_TI
             fx.field_medic = 1;
             fx.heal_per_second = t->heal_per_second;
         }
+        if (t->has_armor_level)
+        {
+            fx.armor_level = t->armor_level;
+            fx.has_armor_level = 1;
+        }
     }
     fx.damage = 1 / fx.armor;
     return fx;
 }
 
-static const HelldiverItem* HelldiverItemFor(uint32_t id, uint8_t slot)
+static const HfField* HelldiverComponentField(const HelldiverItemField* item_field)
 {
-    for (size_t i = 0; id && i < sizeof kHelldiverItems / sizeof kHelldiverItems[0]; ++i)
-        if (kHelldiverItems[i].id == id && kHelldiverItems[i].slot == slot) return &kHelldiverItems[i];
-    return NULL;
-}
-
-static const HfField* HelldiverComponentField(uint8_t slot, uint32_t offset)
-{
-    const HfField* fields[] = {&kStartingMagazines, &kMaxMagazines, &kThrowableStart, &kThrowableMax, &kThrowableSupply};
-    for (size_t i = slot == 2 ? 2 : 0; i < (slot == 2 ? 5u : 2u); ++i)
-        if (fields[i]->offset == offset) return fields[i];
+    const HfField* fields[] = {&kStartingMagazines, &kMaxMagazines, &kStartingRounds, &kSpareRounds,
+        &kStartingHeatsinks, &kSpareHeatsinks, &kThrowableStart, &kThrowableMax, &kThrowableSupply};
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i)
+        if (fields[i]->offset == item_field->offset && !strcmp(fields[i]->component, item_field->component))
+            return fields[i];
     return NULL;
 }
 
@@ -194,7 +244,7 @@ static int AddCountEdits(HfMod* mod, const HelldiverItem* item, double factor, u
         {
             edit.target = item->resource;
             edit.flags = item->shared ? HF_LIVE_SHARED : 0;
-            if (!(edit.field = HelldiverComponentField(item->slot, item->fields[f].offset)) ||
+            if (!(edit.field = HelldiverComponentField(&item->fields[f])) ||
                 !api->get_live(mod, edit.target, edit.field, &now)) return 0;
         }
         double base = now.now.number, value = round(base * factor);
@@ -235,10 +285,15 @@ static int PlanHelldiver(HfMod* mod, const uint32_t weapons[3], const HelldiverE
     *count = 0;
     for (uint8_t slot = 0; slot < 3; ++slot)
     {
-        if (ammo[slot] == 1) continue;
-        const HelldiverItem* item = HelldiverItemFor(weapons[slot], slot);
-        if (item && !AddCountEdits(mod, item, ammo[slot], slot == 2 ? MAX_THROWABLES : MAX_MAGAZINES, edits, count))
-            return 0;
+        if (!weapons[slot] || ammo[slot] == 1) continue;
+        for (size_t i = 0; i < sizeof kHelldiverItems / sizeof kHelldiverItems[0]; ++i)
+        {
+            const HelldiverItem* item = &kHelldiverItems[i];
+            if (item->id != weapons[slot] || item->slot != slot) continue;
+            unsigned max = item->kind == AMMO_MAGAZINES ? MAX_MAGAZINES :
+                item->kind == AMMO_THROWABLES ? MAX_THROWABLES : UINT32_MAX;
+            if (!AddCountEdits(mod, item, ammo[slot], max, edits, count)) return 0;
+        }
     }
     if (!AddScaledEdit(mod, HELLDIVER_RESOURCE, &kSprint, HF_LIVE_SHARED, fx->sprint * fx->movement, edits, count) ||
         !AddScaledEdit(mod, HELLDIVER_RESOURCE, &kStamina, HF_LIVE_SHARED, fx->stamina, edits, count))
@@ -246,6 +301,16 @@ static int PlanHelldiver(HfMod* mod, const uint32_t weapons[3], const HelldiverE
     for (size_t i = 0; i < sizeof kMovement / sizeof kMovement[0]; ++i)
         if (!AddScaledEdit(mod, HELLDIVER_RESOURCE, &kMovement[i], HF_LIVE_SHARED, fx->movement, edits, count))
             return 0;
+    if (fx->has_armor_level)
+    {
+        HfLiveValue now;
+        const HfApi* api = HF_API(mod);
+        if (!api->get_live(mod, HELLDIVER_RESOURCE, &kArmorLevel, &now) || now.now.type != HF_TYPE_U32)
+            return 0;
+        HelldiverEdit edit = {0, HELLDIVER_RESOURCE, &kArmorLevel};
+        edit.value = (HfValue)HF_U32((uint32_t)fx->armor_level);
+        if (!AddHelldiverEdit(edits, count, &edit)) return 0;
+    }
     return 1;
 }
 
@@ -264,6 +329,9 @@ static int CanApplyHelldiver(HfMod* mod, const SmrHelldiverPerk perks[SMR_TIER_C
 
 static void ResetHelldiver(HfMod* mod)
 {
+    AcquireSRWLockExclusive(&auto_stim_lock);
+    memset(&auto_stim_timer, 0, sizeof auto_stim_timer);
+    ReleaseSRWLockExclusive(&auto_stim_lock);
     const HfApi* api = HF_API(mod);
     while (helldiver_edit_count)
     {
@@ -303,7 +371,6 @@ static void ApplyHelldiver(HfMod* mod, uintptr_t loadout)
         {
             helldiver_applied = 1;
             helldiver_effects = fx;
-            helldiver_runtime.since_stim = (float)fx.cooldown_seconds;
             api->log(mod, "Helldiver upgrade active: plus=%d elite=%d super=%d; %u fields updated.",
                 perks[SMR_TIER_PLUS], perks[SMR_TIER_ELITE], perks[SMR_TIER_SUPER], (unsigned)count);
             return;
@@ -390,7 +457,6 @@ static void HelldiverTick(HfMod* mod, float dt)
     if (!helldiver_applied || (!helldiver_effects.auto_stim && !helldiver_effects.field_medic) ||
         api->game_state(mod) != HF_STATE_MISSION || dt <= 0)
         return;
-    helldiver_runtime.since_stim += dt;
     helldiver_runtime.poll += dt;
     if (helldiver_runtime.poll < 0.1f) return;
     float elapsed = helldiver_runtime.poll;
@@ -399,13 +465,23 @@ static void HelldiverTick(HfMod* mod, float dt)
     int32_t health, max;
     uint32_t life;
     int alive = HelldiverHealth(mod, avatar, &health, &max, &life) && life == 0 && health > 0;
-    if (helldiver_effects.auto_stim && alive && helldiver_runtime.since_stim >= helldiver_effects.cooldown_seconds &&
+    AutoStimTimer timer = AutoStimSnapshot();
+    /* A monotonic clock keeps the indicator and cooldown in real seconds, regardless of callback cadence. */
+    if (helldiver_effects.auto_stim && alive && (!timer.used || AutoStimElapsed(&timer) >= timer.cooldown_seconds) &&
         health * 100.0 <= max * helldiver_effects.health_percent)
     {
         uint32_t done = api->heal(mod, (float)max);
         if (done)
         {
-            helldiver_runtime.since_stim = 0;
+            AcquireSRWLockExclusive(&auto_stim_lock);
+            auto_stim_timer = (AutoStimTimer){auto_stim_clock(), helldiver_effects.cooldown_seconds, 1};
+            ReleaseSRWLockExclusive(&auto_stim_lock);
+            if (!api->heal_limb)
+                api->log(mod, "Auto-stim: limb healing unavailable.");
+            else
+                for (uint32_t limb = HF_LIMB_HEAD; limb <= HF_LIMB_RIGHT_LEG; ++limb)
+                    if (!api->heal_limb(mod, limb))
+                        api->log(mod, "Auto-stim: limb %u healing refused.", limb);
             api->log(mod, "Auto-stim: health %d/%d.", health, max);
         }
     }

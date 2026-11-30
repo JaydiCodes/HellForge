@@ -102,23 +102,28 @@ static void TestHelldiverConfig(const std::wstring& shippedPath, const std::wstr
         tuning[SMR_PERK_SECONDARY_TRADEOFF].secondary_ammo_percent == -66);
     CHECK(tuning[SMR_PERK_GRENADE_KIT].throwables_percent == 66 && tuning[SMR_PERK_GRENADE_KIT].primary_ammo_percent == -33 &&
         tuning[SMR_PERK_GRENADE_KIT].secondary_ammo_percent == -33);
-    CHECK(tuning[SMR_PERK_GRENADE_KIT].armor_percent == 0 && tuning[SMR_PERK_ARMORED].armor_percent == 25 &&
-        tuning[SMR_PERK_ARMORED].primary_ammo_percent == -10);
-    CHECK(tuning[SMR_PERK_SPRINTER].sprint_percent == 15 && tuning[SMR_PERK_SPRINTER].stamina_percent == -25 &&
-        tuning[SMR_PERK_ENDURANCE].stamina_percent == 25);
+    CHECK(tuning[SMR_PERK_GRENADE_KIT].armor_percent == 0 && tuning[SMR_PERK_ARMORED].armor_percent == 15 &&
+        tuning[SMR_PERK_ARMORED].sprint_percent == -5 && tuning[SMR_PERK_ARMORED].stamina_percent == -5);
+    CHECK(tuning[SMR_PERK_SPRINTER].sprint_percent == 15 && tuning[SMR_PERK_SPRINTER].stamina_percent == -5 &&
+        tuning[SMR_PERK_ENDURANCE].stamina_percent == 15 && tuning[SMR_PERK_ENDURANCE].sprint_percent == -5);
     CHECK(tuning[SMR_PERK_AUTO_STIM].health_percent == 20 && tuning[SMR_PERK_AUTO_STIM].cooldown_seconds == 30 &&
-        tuning[SMR_PERK_AUTO_STIM].armor_percent == -20);
-    CHECK(tuning[SMR_PERK_FIELD_MEDIC].movement_percent == -20 &&
-        tuning[SMR_PERK_FIELD_MEDIC].armor_percent == -10 && tuning[SMR_PERK_FIELD_MEDIC].heal_per_second == 2.5);
+        tuning[SMR_PERK_AUTO_STIM].armor_percent == -5);
+    CHECK(tuning[SMR_PERK_FIELD_MEDIC].movement_percent == -5 &&
+        tuning[SMR_PERK_FIELD_MEDIC].armor_percent == -5 && tuning[SMR_PERK_FIELD_MEDIC].heal_per_second == 2.5);
+    CHECK(tuning[SMR_PERK_HELLNAUT].armor_percent == 33 && tuning[SMR_PERK_HELLNAUT].has_armor_level &&
+        tuning[SMR_PERK_HELLNAUT].armor_level == 2 && tuning[SMR_PERK_HELLNAUT].movement_percent == -5 &&
+        tuning[SMR_PERK_HELLNAUT].sprint_percent == -5 && tuning[SMR_PERK_HELLNAUT].stamina_percent == -5);
     std::string text, why;
     Value valid;
     CHECK(ReadFile(shippedPath, &text) && Parse(text, &valid, &why));
     valid.At("elite").At("requisition") = Value::MakeNumber(1500, true);
     valid.At("super").At("auto_stim").At("health_percent") = Value::MakeNumber(12.5, false);
+    valid.At("super").At("hellnaut").At("armor_level") = Value::MakeNumber(3, true);
     CHECK(WriteAtomically(tempPath, Write(valid)));
     CHECK(ReadHelldiverConfig(tempPath, tuning, result, sizeof result));
     CHECK(tuning[SMR_PERK_SPRINTER].price[REQUISITION_SLIPS] == 1500 && tuning[SMR_PERK_SPRINTER].price[RARE_SAMPLES] == 10 &&
-        tuning[SMR_PERK_AUTO_STIM].health_percent == 12.5);
+        tuning[SMR_PERK_AUTO_STIM].health_percent == 12.5 &&
+        tuning[SMR_PERK_HELLNAUT].has_armor_level && tuning[SMR_PERK_HELLNAUT].armor_level == 3);
     {
         Value document = valid;
         document.At("super").At("auto_stim").At("armor_percent") = Value::MakeNumber(-15.5, false);
@@ -145,13 +150,13 @@ static void TestHelldiverConfig(const std::wstring& shippedPath, const std::wstr
         CHECK(ReadHelldiverConfig(tempPath, tuning, result, sizeof result) && strstr(result, "heal_per_second"));
         CHECK(tuning[SMR_PERK_FIELD_MEDIC].heal_per_second == 1);
     }
-    for (int i = 0; i < 20; ++i)
+    for (int i = 0; i < 24; ++i)
     {
         Value document = valid;
         if (i == 0) document.Erase("super");
         if (i == 1) document.At("plus").Erase("grenade_kit");
         if (i == 2) document.At("elite").At("armored").Erase("armor_percent");
-        if (i == 3) document.At("elite").At("armored").At("sprint_percent") = Value::MakeNumber(5, true);
+        if (i == 3) document.At("elite").At("armored").At("armor_level") = Value::MakeNumber(2, true);
         if (i == 4) document.At("plus").At("armored") = document.At("elite").At("armored");
         if (i == 5) document.At("plus").Erase("common_samples");
         if (i == 6) document.At("super").At("super_samples") = Value::MakeNumber(1.5, false);
@@ -168,6 +173,10 @@ static void TestHelldiverConfig(const std::wstring& shippedPath, const std::wstr
         if (i == 17) document.At("super").At("field_medic").At("armor_percent") = Value::MakeNumber(-91, true);
         if (i == 18) document.At("super").At("field_medic").At("injury_seconds") = Value::MakeNumber(0.5, false);
         if (i == 19) document.At("super").At("field_medic").At("heal_per_second") = Value::MakeNumber(-1, true);
+        if (i == 20) document.At("super").At("hellnaut").At("armor_level") = Value::MakeNumber(2.5, false);
+        if (i == 21) document.At("super").At("hellnaut").At("armor_level") = Value::MakeNumber(11, true);
+        if (i == 22) document.At("super").At("hellnaut").At("armor_level") = Value::MakeNumber(-1, true);
+        if (i == 23) document.At("super").At("hellnaut").Erase("armor_level");
         CHECK(WriteAtomically(tempPath, Write(document)));
         CHECK(!ReadHelldiverConfig(tempPath, tuning, result, sizeof result) && result[0]);
         CHECK(tuning[SMR_PERK_AUTO_STIM].health_percent == 12.5 && tuning[SMR_PERK_SPRINTER].price[REQUISITION_SLIPS] == 1500);
@@ -247,7 +256,7 @@ static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstr
     using namespace hfjson;
     char result[256] = {};
     CHECK(ReadEquipmentConfig(shippedPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result));
-    CHECK(kHe[0].value == 100 && kAphe[1].value == 750 && kApfsds[2].value == 6 &&
+    CHECK(kAphe[0].value == 225 && kAphe[1].value == 750 && kAphe[3].value == 4 && kAphe[4].value == 3 &&
         kFdi[1].value == 450 && kApi[0].value == 450);
     Value valid;
     std::string text, why;
@@ -285,25 +294,30 @@ static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstr
             }
     }
     const auto before = EquipmentSnapshot();
-    for (int i = 0; i < 14; ++i)
+    for (int i = 0; i < 15; ++i)
     {
         Value document = valid;
         auto& tier = document.At("R-36 Eruptor").At("super");
-        auto& choice = tier.At("HE");
+        auto& choice = tier.At("APHE");
         if (i == 0) document.Erase("R-4 Hyena");
         if (i == 1) document.At("Unknown weapon") = document.At("R-4 Hyena");
         if (i == 2) document.members.emplace_back("R-36 Eruptor", document.At("R-36 Eruptor"));
-        if (i == 3) tier.Erase("HE");
+        if (i == 3) tier.Erase("APHE");
         if (i == 4) choice.Erase("damage.standard_damage");
         if (i == 5) choice.At("unknown") = Value::MakeNumber(1, true);
         if (i == 6) choice.members.emplace_back("damage.standard_damage", Value::MakeNumber(1, true));
-        if (i == 7) tier.members.emplace_back("HE", choice);
+        if (i == 7) tier.members.emplace_back("APHE", choice);
         if (i == 8) document.At("R-36 Eruptor").At("elite") = tier;
         if (i == 9) tier.At("super_samples") = Value::MakeNumber(-1, true);
         if (i == 10) choice.At("damage.standard_damage") = Value::MakeNumber(2147483648.0, true);
         if (i == 11) choice.At("damage.ap_direct") = Value::MakeNumber(2.5, false);
         if (i == 12) choice.kind = Value::Array;
         if (i == 13) choice.At("damage.ap_direct") = Value::MakeNumber(4294967296.0, true);
+        if (i == 14)
+        {
+            Value removed = choice;
+            tier.At("HE") = removed;
+        }
         CHECK(WriteAtomically(tempPath, Write(document)));
         const int accepted = ReadEquipmentConfig(tempPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result);
         if (accepted) printf("Accepted invalid equipment case %d\n", i);
@@ -315,7 +329,7 @@ static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstr
         Value document = valid, value;
         CHECK(Parse(bad, &value, &why));
         document.At("R-4 Hyena").At("super").At("super_samples") = Value::MakeNumber(0, true);
-        document.At("R-36 Eruptor").At("super").At("HE").At("explosion.inner_radius") = value;
+        document.At("R-36 Eruptor").At("super").At("APHE").At("explosion.inner_radius") = value;
         CHECK(WriteAtomically(tempPath, Write(document)));
         CHECK(!ReadEquipmentConfig(tempPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result) && result[0]);
         CHECK(EquipmentSnapshot() == before);

@@ -90,7 +90,7 @@ typedef enum SmrHelldiverPerk {
     SMR_PERK_NONE,
     SMR_PERK_PRIMARY_TRADEOFF, SMR_PERK_SECONDARY_TRADEOFF, SMR_PERK_GRENADE_KIT,
     SMR_PERK_ARMORED, SMR_PERK_SPRINTER, SMR_PERK_ENDURANCE,
-    SMR_PERK_AUTO_STIM, SMR_PERK_FIELD_MEDIC,
+    SMR_PERK_AUTO_STIM, SMR_PERK_FIELD_MEDIC, SMR_PERK_HELLNAUT,
     SMR_PERK_COUNT
 } SmrHelldiverPerk;
 static inline SmrHelldiverTier SmrPerkTier(SmrHelldiverPerk perk)
@@ -102,12 +102,19 @@ typedef struct SmrHelldiverTuning {
     double primary_ammo_percent, secondary_ammo_percent, throwables_percent;
     double armor_percent, sprint_percent, stamina_percent, movement_percent;
     double health_percent, cooldown_seconds, heal_per_second;
+    double armor_level;
+    int has_armor_level;
 } SmrHelldiverTuning;
 typedef struct SmrHelldiverStatus {
     unsigned balance[CURRENCY_COUNT];
     int available[SMR_TIER_COUNT];
     SmrHelldiverPerk selected[SMR_TIER_COUNT], purchased[SMR_TIER_COUNT];
 } SmrHelldiverStatus;
+typedef struct SmrAutoStimView {
+    int visible;
+    double cooldown_progress, ready_progress;
+} SmrAutoStimView;
+SmrAutoStimView SmrGetAutoStimView(void);
 
 typedef struct EquipmentEdit {
     HfRef target;

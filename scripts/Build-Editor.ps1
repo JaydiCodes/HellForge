@@ -165,27 +165,49 @@ if($SpendMyResources){
         '    {{UINT64_C(0x{0:X16}), "{1}"}},' -f $enemy.resource, $enemy.label.Replace('\','\\').Replace('"','\"')
     }
     [IO.File]::WriteAllLines((Join-Path $objects 'smr_enemies.inc'), [string[]]$enemyLines)
-    # Helldiver upgrades: each loadout weapon's default magazines and each throwable's counts, by loadout id.
+    # Helldiver upgrades: ammo and throwable counts by loadout id.
     $schema=Get-Content -LiteralPath (Join-Path $project 'src\HellForge.Core\stats-schema.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $attachments=Get-Content -LiteralPath (Join-Path $project 'mappings\attachments.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $itemSlots=@{primary=0;secondary=1;throwable=2}
     function Get-JsonValue($object,[string]$name){ if($null -eq $object){return $null}; $p=$object.PSObject.Properties[$name]; if($p){$p.Value} }
+    function Format-HelldiverItem($id,$slot,$kind,$fields,$resource,$record,[bool]$delta,[bool]$shared){
+        $parts=foreach($field in $fields){'{{"{0}", {1}}}' -f $field.component, $field.offset}
+        '    {{{0}u, {1}, {2}, {3}, {4}, {5}, UINT64_C({6}), {7}, {{{8}}}}},' -f $id, $slot, [int]$delta, [int]$shared,
+            $fields.Count, $kind, $resource, $(if($null -eq $record){0}else{$record}), ($parts -join ', ')
+    }
+    $heatsinkFields=@('heatsink.starting','heatsink.spare')
     $helldiverItems=foreach($group in @(
-        @{targets=$schema.targets.weapons;fields=@('magazine.starting_magazines','magazine.spare_magazines')},
-        @{targets=$schema.targets.throwables;fields=@('throwable.starting_count','throwable.max_count','throwable.count_from_supply')})){
+        @{targets=$schema.targets.weapons;kind='AMMO_MAGAZINES';fields=@('magazine.starting_magazines','magazine.spare_magazines')},
+        @{targets=$schema.targets.weapons;kind='AMMO_RESERVE';fields=@('rounds.starting_rounds','rounds.spare_rounds')},
+        @{targets=$schema.targets.weapons;kind='AMMO_RESERVE';fields=$heatsinkFields},
+        @{targets=$schema.targets.throwables;kind='AMMO_THROWABLES';fields=@('throwable.starting_count','throwable.max_count','throwable.count_from_supply')})){
         foreach($entry in ($group.targets.PSObject.Properties | Sort-Object Name)){
             $slot=$itemSlots[[string](Get-JsonValue $entry.Value 'slot')]
-            $item=Get-JsonValue $catalogue.items $entry.Name
+            $itemName=if($entry.Name -eq 'LAS-58 Talon'){'LAS-58'}else{$entry.Name}
+            $item=Get-JsonValue $catalogue.items $itemName
             if($null -eq $slot -or -not $item -or -not (Get-JsonValue $item 'id')){continue}
             $fields=@(foreach($name in $group.fields){Get-JsonValue (Get-JsonValue $entry.Value 'fields') $name})
-            if(@($fields|Where-Object{$_}).Count -ne $group.fields.Count){continue}
-            $first=$fields[0]
-            $delta=$first.kind -eq 'EntityDelta'
-            if(@($fields|Where-Object{$_.kind -ne $first.kind -or $_.resource -ne $first.resource -or (Get-JsonValue $_ 'record') -ne (Get-JsonValue $first 'record') -or $_.storage -ne 'u32'}).Count){continue}
-            if(-not $delta -and $first.kind -ne 'component'){continue}
-            $parts=foreach($field in $fields){'{{"{0}", {1}}}' -f $(if($delta){$field.component}else{''}), $field.offset}
-            $record=Get-JsonValue $first 'record'
-            '    {{{0}u, {1}, {2}, {3}, {4}, UINT64_C({5}), {6}, {{{7}}}}},' -f $item.id, $slot, [int]$delta, [int][bool](Get-JsonValue $first 'shared'),
-                $fields.Count, $first.resource, $(if($null -eq $record){0}else{$record}), ($parts -join ', ')
+            if(@($fields|Where-Object{$_}).Count -eq $group.fields.Count){
+                $first=$fields[0]
+                $delta=$first.kind -eq 'EntityDelta'
+                $record=Get-JsonValue $first 'record'
+                if(($delta -or $first.kind -eq 'component') -and
+                    -not @($fields|Where-Object{$_.kind -ne $first.kind -or $_.resource -ne $first.resource -or
+                        (Get-JsonValue $_ 'record') -ne $record -or $_.storage -ne 'u32'}).Count){
+                    Format-HelldiverItem $item.id $slot $group.kind $fields $first.resource $record $delta ([bool]$first.shared)
+                }
+            }
+            if($group.fields[0] -ne 'heatsink.starting'){continue}
+            # A fitted heatsink can overwrite the weapon's counts when it spawns.
+            $magazine=Get-JsonValue (Get-JsonValue $attachments.weapons $entry.Name) 'magazine'
+            foreach($key in (Get-JsonValue $magazine 'attachments')){
+                $attachment=Get-JsonValue $attachments.attachments $key
+                if($attachment.kind -ne 'heatsink'){continue}
+                $overrides=@($attachment.fields | Where-Object {$_.id -in $heatsinkFields -and $_.storage -eq 'u32'})
+                if($overrides.Count){
+                    Format-HelldiverItem $item.id $slot $group.kind $overrides $attachment.resource $attachment.record $true $true
+                }
+            }
         }
     }
     if(-not $helldiverItems){throw 'No Helldiver upgrade items were found in the stats schema.'}

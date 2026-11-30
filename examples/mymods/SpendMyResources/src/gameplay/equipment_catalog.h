@@ -8,6 +8,10 @@
 #define HYENA \
     DIRECT(HF_DAMAGE_R4_HYENA), \
     {HF_DAMAGE_R4_HYENA, HF_FIELD_AT(DamageInfo, armor_penetration, 1), "damage.ap_slight", "Slight-angle penetration"}
+#define ERUPTOR_DIRECT \
+    DIRECT(HF_DAMAGE_R36_ERUPTOR), \
+    {HF_DAMAGE_R36_ERUPTOR, HF_FIELD_AT(DamageInfo, armor_penetration, 1), "damage.ap_slight", "Slight-angle penetration"}, \
+    {HF_DAMAGE_R36_ERUPTOR, HF_FIELD_AT(DamageInfo, armor_penetration, 2), "damage.ap_large", "Large-angle penetration"}
 #define ERUPTOR_BLAST \
     {HF_DAMAGE_R36_ERUPTOR_IMPACT, HF_FIELD(DamageInfo, standard_damage), "explosion.damage.standard_damage", "Blast damage"}, \
     {HF_DAMAGE_R36_ERUPTOR_IMPACT, HF_FIELD(DamageInfo, durable_damage), "explosion.damage.durable_damage", "Blast durable damage"}, \
@@ -23,9 +27,8 @@
 
 static EquipmentEdit kFdi[] = {HYENA};
 static EquipmentEdit kApi[] = {HYENA};
-static EquipmentEdit kHe[] = {DIRECT(HF_DAMAGE_R36_ERUPTOR), ERUPTOR_BLAST};
-static EquipmentEdit kAphe[] = {DIRECT(HF_DAMAGE_R36_ERUPTOR), ERUPTOR_BLAST};
-static EquipmentEdit kApfsds[] = {DIRECT(HF_DAMAGE_R36_ERUPTOR), ERUPTOR_BLAST};
+static EquipmentEdit kAphe[] = {ERUPTOR_DIRECT, ERUPTOR_BLAST};
+#undef ERUPTOR_DIRECT
 #undef ERUPTOR_BLAST
 #undef HYENA
 #undef DIRECT
@@ -35,7 +38,7 @@ static const SmrEquipmentChoice kHyenaSuper[] = {
     {"FDI", WITH_COUNT(kFdi)}, {"API", WITH_COUNT(kApi)},
 };
 static const SmrEquipmentChoice kEruptorSuper[] = {
-    {"HE", WITH_COUNT(kHe)}, {"APHE", WITH_COUNT(kAphe)}, {"APFSDS", WITH_COUNT(kApfsds)},
+    {"APHE", WITH_COUNT(kAphe)},
 };
 static SmrEquipmentGroup kEquipmentGroups[] = {
     {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", SMR_TIER_SUPER, WITH_COUNT(kEruptorSuper)},

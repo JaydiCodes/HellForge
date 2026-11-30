@@ -144,7 +144,7 @@ static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuni
     }
     constexpr const char* tiers[SMR_TIER_COUNT] = {"plus", "elite", "super"};
     constexpr const char* perks[SMR_PERK_COUNT] = {"", "primary_tradeoff", "secondary_tradeoff", "grenade_kit",
-        "armored", "sprinter", "endurance", "auto_stim", "field_medic"};
+        "armored", "sprinter", "endurance", "auto_stim", "field_medic", "hellnaut"};
     constexpr struct { const char* name; size_t currency; } currencies[] = {
         {"requisition", REQUISITION_SLIPS}, {"common_samples", COMMON_SAMPLES}, {"rare_samples", RARE_SAMPLES},
         {"super_samples", SUPER_SAMPLES}, {"forge_credits", FORGE_CREDITS},
@@ -155,22 +155,27 @@ static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuni
         unsigned perks;
         double min, max;
         double SmrHelldiverTuning::* number;
+        bool whole = false;
     } fields[] = {
         {"primary_ammo_percent", (1u << SMR_PERK_PRIMARY_TRADEOFF) | (1u << SMR_PERK_SECONDARY_TRADEOFF) |
-            (1u << SMR_PERK_GRENADE_KIT) | (1u << SMR_PERK_ARMORED),
+            (1u << SMR_PERK_GRENADE_KIT),
             -100, 1000, &SmrHelldiverTuning::primary_ammo_percent},
         {"secondary_ammo_percent", (1u << SMR_PERK_PRIMARY_TRADEOFF) | (1u << SMR_PERK_SECONDARY_TRADEOFF) |
-            (1u << SMR_PERK_GRENADE_KIT) | (1u << SMR_PERK_ARMORED),
+            (1u << SMR_PERK_GRENADE_KIT),
             -100, 1000, &SmrHelldiverTuning::secondary_ammo_percent},
         {"throwables_percent", 1u << SMR_PERK_GRENADE_KIT, -100, 1000, &SmrHelldiverTuning::throwables_percent},
-        {"armor_percent", (1u << SMR_PERK_GRENADE_KIT) | (1u << SMR_PERK_ARMORED) |
+        {"armor_percent", (1u << SMR_PERK_ARMORED) | (1u << SMR_PERK_HELLNAUT) |
             (1u << SMR_PERK_AUTO_STIM) | (1u << SMR_PERK_FIELD_MEDIC), -90, 1000,
             &SmrHelldiverTuning::armor_percent},
-        {"sprint_percent", (1u << SMR_PERK_SPRINTER) | (1u << SMR_PERK_ENDURANCE), -90, 1000,
+        {"armor_level", 1u << SMR_PERK_HELLNAUT, 0, 10, &SmrHelldiverTuning::armor_level, true},
+        {"sprint_percent", (1u << SMR_PERK_ARMORED) | (1u << SMR_PERK_SPRINTER) |
+            (1u << SMR_PERK_ENDURANCE) | (1u << SMR_PERK_HELLNAUT), -90, 1000,
             &SmrHelldiverTuning::sprint_percent},
-        {"stamina_percent", (1u << SMR_PERK_SPRINTER) | (1u << SMR_PERK_ENDURANCE), -90, 1000,
+        {"stamina_percent", (1u << SMR_PERK_ARMORED) | (1u << SMR_PERK_SPRINTER) |
+            (1u << SMR_PERK_ENDURANCE) | (1u << SMR_PERK_HELLNAUT), -90, 1000,
             &SmrHelldiverTuning::stamina_percent},
-        {"movement_percent", 1u << SMR_PERK_FIELD_MEDIC, -90, 1000, &SmrHelldiverTuning::movement_percent},
+        {"movement_percent", (1u << SMR_PERK_FIELD_MEDIC) | (1u << SMR_PERK_HELLNAUT), -90, 1000,
+            &SmrHelldiverTuning::movement_percent},
         {"health_percent", 1u << SMR_PERK_AUTO_STIM, 1, 99, &SmrHelldiverTuning::health_percent},
         {"cooldown_seconds", 1u << SMR_PERK_AUTO_STIM, 0, 86400, &SmrHelldiverTuning::cooldown_seconds},
         {"heal_per_second", 1u << SMR_PERK_FIELD_MEDIC, 0, 1000, &SmrHelldiverTuning::heal_per_second},
@@ -233,13 +238,15 @@ static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuni
                     return 0;
                 }
                 double number;
-                if (!ReadConfigNumber(setting.second, fields[i].min, fields[i].max, false, &number))
+                if (!ReadConfigNumber(setting.second, fields[i].min, fields[i].max, fields[i].whole, &number))
                 {
-                    snprintf(result, size, "%s.%s.%s must be a number from %.0f to %.0f.", tiers[tier], perks[perk],
-                        fields[i].name, fields[i].min, fields[i].max);
+                    snprintf(result, size, fields[i].whole ? "%s.%s.%s must be a whole number from %.0f to %.0f." :
+                        "%s.%s.%s must be a number from %.0f to %.0f.", tiers[tier], perks[perk], fields[i].name,
+                        fields[i].min, fields[i].max);
                     return 0;
                 }
                 loaded[perk].*fields[i].number = number;
+                if (fields[i].number == &SmrHelldiverTuning::armor_level) loaded[perk].has_armor_level = 1;
                 seen |= 1u << i;
             }
             for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i)

@@ -281,6 +281,7 @@ void Frame(ImDrawList*, float, float, float)
         ImGui::EndDisabled();
         if (changed) SaveToggles();
         ImGui::TextWrapped("Switches save at once. They reach the running game only with the launcher's live mod changes on; otherwise they apply to the next session.");
+        ImGui::TextWrapped("Dominator projectile changes are expected after re-equipping or respawning.");
         if (statsWriteFailed) ImGui::TextUnformatted("Could not update hellforge-stats.json.");
         if (saveFailed) ImGui::TextUnformatted("Could not save. Previous setting kept.");
     }

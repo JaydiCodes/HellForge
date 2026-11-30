@@ -11,7 +11,6 @@
     },
     "grenade_kit": {
       "throwables_percent": 66,
-      "armor_percent": 0,
       "primary_ammo_percent": -33,
       "secondary_ammo_percent": -33
     }
@@ -19,30 +18,37 @@
   "elite": {
     "rare_samples": 10,
     "armored": {
-      "armor_percent": 25,
-      "primary_ammo_percent": -10,
-      "secondary_ammo_percent": -10
+      "armor_percent": 15,
+      "stamina_percent": -5,
+      "sprint_percent": -5
     },
     "sprinter": {
       "sprint_percent": 15,
-      "stamina_percent": -25
+      "stamina_percent": -5
     },
     "endurance": {
-      "stamina_percent": 25,
-      "sprint_percent": -15
+      "stamina_percent": 15,
+      "sprint_percent": -5
     }
   },
   "super": {
     "super_samples": 5,
     "auto_stim": {
-      "health_percent": 20,
+      "health_percent": 33,
       "cooldown_seconds": 30,
-      "armor_percent": -20
+      "armor_percent": -5
     },
     "field_medic": {
       "heal_per_second": 2.5,
-      "movement_percent": -20,
-      "armor_percent": -10
+      "movement_percent": -5,
+      "armor_percent": -5
+    },
+    "hellnaut": {
+      "armor_percent": 33,
+      "armor_level": 2,
+      "movement_percent": -5,
+      "sprint_percent": -5,
+      "stamina_percent": -5
     }
   }
 }

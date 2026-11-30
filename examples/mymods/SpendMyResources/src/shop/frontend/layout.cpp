@@ -31,7 +31,7 @@ bool (*layoutKeyDown)() = F3Down;
 
 static const char* PositionName(PositionPanel panel)
 {
-    static constexpr const char* names[] = {"checkout", "exchange", "loadout_cost", "kill_reward"};
+    static constexpr const char* names[] = {"checkout", "exchange", "loadout_cost", "kill_reward", "auto_stim"};
     static_assert(static_cast<size_t>(IM_ARRAYSIZE(names)) == kPanelCount, "Each panel needs a position key.");
     return names[PositionIndex(panel)];
 }
@@ -127,22 +127,24 @@ void SavePanelPositions()
         api->log(mod, "Cannot save Spend My Resources UI positions.");
 }
 
-static ImVec2 OnScreen(ImVec2 position, float width, float height)
+static ImVec2 OnScreen(ImVec2 position, float width, float height, float panelWidth = 80.0f, float panelHeight = 40.0f)
 {
-    return ImVec2(std::clamp(position.x, 0.0f, std::max(0.0f, width - 80.0f)),
-        std::clamp(position.y, 0.0f, std::max(0.0f, height - 40.0f)));
+    return ImVec2(std::clamp(position.x, 0.0f, std::max(0.0f, width - panelWidth)),
+        std::clamp(position.y, 0.0f, std::max(0.0f, height - panelHeight)));
 }
 
 static bool SavedPosition(PositionPanel panel, float width, float height, ImVec2* out)
 {
     const PanelPosition& state = panelPositions[PositionIndex(panel)];
     if (!state.hasPosition) return false;
-    *out = OnScreen(state.position, width, height);
+    *out = panel == PositionPanel::AutoStim ?
+        OnScreen(state.position, width, height, kAutoStimLayoutWidth, kAutoStimLayoutHeight) :
+        OnScreen(state.position, width, height);
     return true;
 }
 
-// Checkout, exchange, loadout cost and kill reward spots chosen for a 1080p screen, kept on screen elsewhere.
-static constexpr ImVec2 kDefaultPositions[kPanelCount] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}};
+// Checkout, exchange, loadout cost, kill reward and Auto-Stim spots chosen for a 1080p screen.
+static constexpr ImVec2 kDefaultPositions[kPanelCount] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}, {1660, 100}};
 
 void PanelPlace(PositionPanel panel, float width, float height, ImVec2* position, ImVec2* pivot)
 {
@@ -151,10 +153,12 @@ void PanelPlace(PositionPanel panel, float width, float height, ImVec2* position
     if (SavedPosition(panel, width, height, position)) return;
     *position = OnScreen(kDefaultPositions[PositionIndex(panel)], width, height);
     // Two panels have a known size, so their defaults keep the whole panel on a small screen.
-    if (panel == PositionPanel::Checkout || panel == PositionPanel::KillReward)
+    if (panel == PositionPanel::Checkout || panel == PositionPanel::KillReward || panel == PositionPanel::AutoStim)
     {
         const ImVec2 size =
-            panel == PositionPanel::Checkout ? CheckoutSize(width, height) : ImVec2(kKillCardMinWidth, 40);
+            panel == PositionPanel::Checkout ? CheckoutSize(width, height) :
+            panel == PositionPanel::KillReward ? ImVec2(kKillCardMinWidth, 40) :
+                ImVec2(kAutoStimLayoutWidth, kAutoStimLayoutHeight);
         position->x = std::min(position->x, std::max(0.0f, width - size.x));
         position->y = std::min(position->y, std::max(0.0f, height - size.y));
     }
@@ -217,6 +221,7 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
         {"Spend My Resources - Currency Exchange###layout-exchange", "Currency exchange", "Opens with F2 on the ship."},
         {"###layout-loadout-cost", "Loadout cost", "Shows while the loadout picker is open."},
         {"###layout-kill-reward", "Kill reward", "Shows for 5 seconds after each counted kill."},
+        {"###layout-auto-stim", "Auto-stim indicator", "Shows during cooldown and fades when ready."},
     };
     static_assert(static_cast<size_t>(IM_ARRAYSIZE(kPreviews)) == kPanelCount, "Each panel needs a layout preview.");
     const size_t i = PositionIndex(panel);
@@ -233,6 +238,9 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
     const bool checkout = panel == PositionPanel::Checkout;
     const bool titled = checkout || panel == PositionPanel::Exchange;
     if (checkout) ImGui::SetNextWindowSize(CheckoutSize(width, height), ImGuiCond_Always);
+    else if (panel == PositionPanel::AutoStim)
+        ImGui::SetNextWindowSizeConstraints(ImVec2(kAutoStimLayoutWidth, kAutoStimLayoutHeight),
+            ImVec2(FLT_MAX, FLT_MAX));
     else
     {
         // The preview is as large as the panel was when last shown, so it is placed by its real outline.
@@ -244,8 +252,22 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
         (checkout ? 0 : ImGuiWindowFlags_AlwaysAutoResize) | (titled ? 0 : ImGuiWindowFlags_NoTitleBar);
     if (ImGui::Begin(kPreviews[i].window, nullptr, flags))
     {
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", kPreviews[i].title);
-        ImGui::TextDisabled("%s", kPreviews[i].about);
+        if (panel == PositionPanel::AutoStim)
+        {
+            DrawAutoStimIndicator(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(),
+                kAutoStimSquareSize, 0.6f, 1.0f);
+            ImGui::Dummy(ImVec2(kAutoStimSquareSize, kAutoStimSquareSize));
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", kPreviews[i].title);
+            ImGui::TextDisabled("%s", kPreviews[i].about);
+            ImGui::EndGroup();
+        }
+        else
+        {
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", kPreviews[i].title);
+            ImGui::TextDisabled("%s", kPreviews[i].about);
+        }
     }
     // Only text is inside, so a press on the preview grabs the window.
     if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) preview.grabbed = true;
