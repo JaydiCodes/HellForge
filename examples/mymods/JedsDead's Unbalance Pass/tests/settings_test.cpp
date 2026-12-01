@@ -37,17 +37,17 @@ int main(int argc, char** argv)
     assert(requested == 60 && editorapp::draft == 60 && logs == 0);
     editorapp::draft = 85;
     editorapp::Save();
-    assert(requested == 85 && !editorapp::saveFailed);
+    assert(requested == 85 && std::string(editorapp::changeTiming) == "Applies now.");
     const auto path = editorapp::settingsPath;
     editorapp::Init(host);
     assert(editorapp::draft == 85);
     editorapp::Opened();
-    assert(requested == 85 && editorapp::draft == 85);
+    assert(requested == 85 && editorapp::draft == 85 && editorapp::changeTiming == nullptr);
 
     editorapp::settingsPath = directory + L"\\missing\\settings.json";
     editorapp::draft = 42;
     editorapp::Save();
-    assert(editorapp::saveFailed && editorapp::draft == 85 && requested == 85 && logs == 1);
+    assert(editorapp::changeTiming == nullptr && editorapp::draft == 85 && requested == 85 && logs == 1);
 
     assert(hfjson::WriteAtomically(path, R"({"knockdown_mitigation_percent":100.5})"));
     editorapp::Init(host);
@@ -57,7 +57,7 @@ int main(int argc, char** argv)
         editorapp::draft = percent;
         editorapp::Save();
         editorapp::Init(host);
-        assert(requested == percent && editorapp::draft == percent && !editorapp::saveFailed);
+        assert(requested == percent && editorapp::draft == percent);
     }
     editorapp::draft = 60;
     editorapp::Save();
@@ -80,8 +80,8 @@ int main(int argc, char** argv)
 
     /* One entry off: the file appears without it, everything else kept. */
     eagle->enabled = false;
-    editorapp::SaveToggles();
-    assert(!editorapp::saveFailed && !editorapp::statsWriteFailed);
+    editorapp::SaveToggles(true);
+    assert(std::string(editorapp::changeTiming) == "Applies on restart.");
     std::string text, again;
     hfjson::Value stats;
     assert(hfjson::ReadFile(statsFile, &text) && hfjson::Parse(text, &stats, nullptr));
@@ -95,42 +95,75 @@ int main(int argc, char** argv)
     assert(eagle != nullptr && !eagle->enabled && editorapp::statsEnabled);
     assert(hfjson::ReadFile(statsFile, &again) && again == text);
 
+    /* A projectile-only switch must leave a manually edited or replaced stats file alone. */
+    assert(hfjson::WriteAtomically(statsFile, kUnbalanceMasterStats));
+    editorapp::swapsEnabled = false;
+    editorapp::SaveToggles(false);
+    assert(swapsRequested == 1 && hfjson::ReadFile(statsFile, &again) && again == kUnbalanceMasterStats);
+    assert(std::string(editorapp::changeTiming) == "Applies on restart.");
+    editorapp::Init(host);
+    assert(swapsRequested == 0);
+    editorapp::swapsEnabled = true;
+    editorapp::SaveToggles(false);
+    assert(swapsRequested == 0);
+
     /* A reinstall ships the full file again: Init filters it back to the saved switches. */
     assert(hfjson::WriteAtomically(statsFile, kUnbalanceMasterStats));
     editorapp::Init(host);
+    assert(swapsRequested == 1 && hfjson::ReadFile(statsFile, &again) && again == text);
+
+    editorapp::settingsPath = directory + L"\\missing\\settings.json";
+    editorapp::statsEnabled = false;
+    editorapp::SaveToggles(true);
+    assert(editorapp::changeTiming == nullptr && editorapp::statsEnabled && swapsRequested == 1);
     assert(hfjson::ReadFile(statsFile, &again) && again == text);
+    editorapp::settingsPath = path;
+
+    /* A reader that denies deletion blocks replacement without losing the requested reset. */
+    HANDLE reader = CreateFileW(statsFile.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    assert(reader != INVALID_HANDLE_VALUE);
+    targetNamed("enemies", "eagle_bomb")->enabled = true;
+    const unsigned beforeFailure = logs;
+    editorapp::SaveToggles(true);
+    assert(editorapp::changeTiming == nullptr && logs == beforeFailure + 1);
+    assert(CloseHandle(reader) && hfjson::ReadFile(statsFile, &again) && again == text);
+    editorapp::Init(host);
+    assert(editorapp::TogglesDefault());
+    assert(hfjson::ReadFile(statsFile, &again) && hfjson::Parse(again, &stats, nullptr));
+    assert(stats.Find("enemies")->Find("eagle_bomb") != nullptr);
 
     /* A whole section off. */
     editorapp::SectionNamed("enemies")->enabled = false;
-    editorapp::SaveToggles();
+    editorapp::SaveToggles(true);
     assert(hfjson::ReadFile(statsFile, &text) && hfjson::Parse(text, &stats, nullptr));
     assert(stats.Find("enemies") == nullptr && stats.Find("weapons") != nullptr);
 
-    /* The weapons section and the master switch gate the code's projectile swaps too. */
+    /* The weapons section and the master switch gate the code's projectile swaps on restart. */
     editorapp::SectionNamed("weapons")->enabled = false;
-    editorapp::SaveToggles();
+    editorapp::SaveToggles(true);
+    assert(swapsRequested == 1);
+    editorapp::Init(host);
     assert(swapsRequested == 0);
     editorapp::SectionNamed("weapons")->enabled = true;
-    editorapp::SaveToggles();
-    assert(swapsRequested == 1);
-    editorapp::swapsEnabled = false;
-    editorapp::SaveToggles();
+    editorapp::SaveToggles(true);
     assert(swapsRequested == 0);
-    editorapp::swapsEnabled = true;
+    editorapp::Init(host);
+    assert(swapsRequested == 1);
 
     /* Everything off: the stats file goes; back on, the whole pass is written again. */
     editorapp::statsEnabled = false;
-    editorapp::SaveToggles();
-    assert(swapsRequested == 0 && GetFileAttributesW(statsFile.c_str()) == INVALID_FILE_ATTRIBUTES);
+    editorapp::SaveToggles(true);
+    assert(swapsRequested == 1 && GetFileAttributesW(statsFile.c_str()) == INVALID_FILE_ATTRIBUTES);
+    editorapp::Init(host);
+    assert(swapsRequested == 0);
     editorapp::statsEnabled = true;
     editorapp::SectionNamed("enemies")->enabled = true;
-    targetNamed("enemies", "eagle_bomb")->enabled = true;
-    editorapp::SaveToggles();
-    assert(swapsRequested == 1 && editorapp::TogglesDefault());
+    editorapp::SaveToggles(true);
+    assert(swapsRequested == 0 && editorapp::TogglesDefault());
     assert(hfjson::ReadFile(statsFile, &text) && hfjson::Parse(text, &stats, nullptr));
     assert(stats.Find("enemies") != nullptr && stats.Find("enemies")->Find("eagle_bomb") != nullptr);
     editorapp::Init(host);
-    assert(hfjson::ReadFile(statsFile, &again) && again == text); /* defaults: the shipped file is left alone */
+    assert(swapsRequested == 1 && hfjson::ReadFile(statsFile, &again) && again == text);
     assert(DeleteFileW(statsFile.c_str()));
 
     ImGui::CreateContext();
@@ -156,6 +189,7 @@ int main(int argc, char** argv)
     editorapp::Frame(nullptr, 800, 600, 1);
     ImGui::Render();
     assert(io.MouseDown[0] && editorapp::saved != 60 && requested == editorapp::draft);
+    assert(std::string(editorapp::changeTiming) == "Applies now.");
     const int selected = requested;
     ImGui::DestroyContext();
     editorapp::Init(host);

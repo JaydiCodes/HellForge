@@ -11,8 +11,9 @@ namespace editorapp
 static Host host;
 static std::wstring settingsPath;
 static int saved = UNBALANCE_DEFAULT_MITIGATION, draft = saved;
-static bool saveFailed;
+static const char* changeTiming;
 static constexpr const char* settingKey = "knockdown_mitigation_percent";
+static constexpr const char* pendingKey = "stats_sync_pending";
 
 /* The F7 menu's switches over the balance pass: every section and entry of the built-in stats, each on by default. */
 struct StatsTarget { std::string name; bool enabled; };
@@ -24,7 +25,6 @@ static std::vector<StatsSection> sections;
 static bool statsEnabled = true; /* the "all together" switch */
 static bool swapsEnabled = true; /* the gameplay code's projectile swaps, shown under weapons */
 static std::wstring statsPath;
-static bool statsWriteFailed;
 
 static StatsSection* SectionNamed(const std::string& name)
 {
@@ -65,6 +65,11 @@ static void LoadToggles()
 {
     statsEnabled = settings.GetBool("stats_enabled", true);
     swapsEnabled = settings.GetBool("projectile_swaps_enabled", true);
+    for (StatsSection& section : sections)
+    {
+        section.enabled = true;
+        for (StatsTarget& target : section.targets) target.enabled = true;
+    }
     const hfjson::Value* off = settings.Find("disabled_sections", hfjson::Value::Array);
     if (off != nullptr)
         for (const hfjson::Value& item : off->items)
@@ -117,20 +122,45 @@ static bool DesiredStats(std::string* text)
     return true;
 }
 
-/* Rewrites the mod folder's hellforge-stats.json to the enabled changes (or removes it, everything off). The launcher
- * follows the mods folder: with live mod changes on the new set applies at once, else to the next session. */
-static void SyncStats()
+static bool StoreSettings(hfjson::Value next)
 {
-    statsWriteFailed = false;
-    if (statsPath.empty() || !masterParsed) return;
+    if (settingsPath.empty() || !hfjson::WriteAtomically(settingsPath, hfjson::Write(next))) return false;
+    settings = std::move(next);
+    return true;
+}
+
+/* Keep pending changes across sessions, even when the unsaved change restores every default switch. */
+static bool SyncStats()
+{
+    DWORD error = ERROR_SUCCESS;
     std::string desired, current;
-    if (!DesiredStats(&desired))
-        statsWriteFailed = !DeleteFileW(statsPath.c_str()) &&
-            GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND;
+    if (statsPath.empty()) error = ERROR_PATH_NOT_FOUND;
+    else if (!masterParsed) error = ERROR_INVALID_DATA;
+    else if (!DesiredStats(&desired))
+    {
+        if (!DeleteFileW(statsPath.c_str()))
+        {
+            error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
+        }
+    }
     else if (!hfjson::ReadFile(statsPath, &current) || current != desired)
-        statsWriteFailed = !hfjson::WriteAtomically(statsPath, desired);
-    if (statsWriteFailed)
-        host.api->log(host.mod, "UnBalance Pass: could not update hellforge-stats.json; the game keeps the previous changes.");
+    {
+        if (!hfjson::WriteAtomically(statsPath, desired)) error = GetLastError();
+    }
+    if (error != ERROR_SUCCESS)
+    {
+        host.api->log(host.mod, "UnBalance Pass: could not update hellforge-stats.json (Windows error %lu).", error);
+        return false;
+    }
+    if (settings.GetBool(pendingKey, false))
+    {
+        hfjson::Value next = settings;
+        next.Erase(pendingKey);
+        if (!StoreSettings(std::move(next)))
+            host.api->log(host.mod, "UnBalance Pass: stats file updated, but could not clear the pending save in settings.");
+    }
+    return true;
 }
 
 void Init(const Host& context)
@@ -139,7 +169,7 @@ void Init(const Host& context)
     settingsPath.clear();
     statsPath.clear();
     saved = draft = UNBALANCE_DEFAULT_MITIGATION;
-    saveFailed = statsWriteFailed = false;
+    changeTiming = nullptr;
     statsEnabled = swapsEnabled = true;
     settings = hfjson::Value();
     settings.kind = hfjson::Value::Object;
@@ -177,15 +207,16 @@ void Init(const Host& context)
     else host.api->log(host.mod, "UnBalance Pass: invalid mitigation setting; using the %d%% default.", UNBALANCE_DEFAULT_MITIGATION);
     LoadToggles();
     UnbalanceSetProjectileSwaps(EffectiveSwaps());
-    if (!TogglesDefault()) SyncStats(); /* the defaults leave the shipped file alone (manual tweaks stay) */
+    if (settings.GetBool(pendingKey, false) || !TogglesDefault()) SyncStats();
 }
 
-static bool WriteSettings()
+static bool WriteSettings(bool statsChanged = false)
 {
-    settings.kind = hfjson::Value::Object;
-    settings.At(settingKey) = hfjson::Value::MakeNumber(draft, true);
-    settings.At("stats_enabled") = hfjson::Value::MakeBool(statsEnabled);
-    settings.At("projectile_swaps_enabled") = hfjson::Value::MakeBool(swapsEnabled);
+    hfjson::Value next = settings;
+    next.At(settingKey) = hfjson::Value::MakeNumber(draft, true);
+    next.At("stats_enabled") = hfjson::Value::MakeBool(statsEnabled);
+    next.At("projectile_swaps_enabled") = hfjson::Value::MakeBool(swapsEnabled);
+    if (statsChanged) next.At(pendingKey) = hfjson::Value::MakeBool(true);
     hfjson::Value offSections, offChanges;
     offSections.kind = hfjson::Value::Array;
     offChanges.kind = hfjson::Value::Object;
@@ -198,18 +229,18 @@ static bool WriteSettings()
             if (!target.enabled) targets.items.push_back(hfjson::Value::MakeString(target.name));
         if (!targets.items.empty()) offChanges.At(section.name) = targets;
     }
-    if (offSections.items.empty()) settings.Erase("disabled_sections");
-    else settings.At("disabled_sections") = offSections;
-    if (offChanges.members.empty()) settings.Erase("disabled_changes");
-    else settings.At("disabled_changes") = offChanges;
-    return !settingsPath.empty() && hfjson::WriteAtomically(settingsPath, hfjson::Write(settings));
+    if (offSections.items.empty()) next.Erase("disabled_sections");
+    else next.At("disabled_sections") = std::move(offSections);
+    if (offChanges.members.empty()) next.Erase("disabled_changes");
+    else next.At("disabled_changes") = std::move(offChanges);
+    return StoreSettings(std::move(next));
 }
 
 /* The slider's save: a failure puts the shown value back. */
 static void Save()
 {
-    saveFailed = !WriteSettings();
-    if (saveFailed)
+    changeTiming = nullptr;
+    if (!WriteSettings())
     {
         host.api->log(host.mod, "UnBalance Pass: could not save the mitigation setting. Previous setting kept.");
         draft = saved;
@@ -217,18 +248,22 @@ static void Save()
     }
     saved = draft;
     UnbalanceRequestMitigation(saved);
+    changeTiming = "Applies now.";
 }
 
-/* A switch flipped: saved, the stats file follows, the gameplay side told. */
-static void SaveToggles()
+static void SaveToggles(bool statsChanged)
 {
-    saveFailed = !WriteSettings();
-    if (saveFailed) host.api->log(host.mod, "UnBalance Pass: could not save the mod's settings. Previous settings kept on disk.");
-    SyncStats();
-    UnbalanceSetProjectileSwaps(EffectiveSwaps());
+    changeTiming = nullptr;
+    if (!WriteSettings(statsChanged))
+    {
+        LoadToggles();
+        host.api->log(host.mod, "UnBalance Pass: could not save the mod's settings. Previous settings kept.");
+        return;
+    }
+    if (!statsChanged || SyncStats()) changeTiming = "Applies on restart.";
 }
 
-void Opened() { draft = saved; }
+void Opened() { draft = saved; changeTiming = nullptr; }
 void Closed() {}
 
 void Frame(ImDrawList*, float, float, float)
@@ -259,19 +294,20 @@ void Frame(ImDrawList*, float, float, float)
 
         ImGui::Separator();
         ImGui::TextUnformatted("Balance pass changes");
-        bool changed = ImGui::Checkbox("All changes", &statsEnabled);
+        bool statsChanged = ImGui::Checkbox("All changes", &statsEnabled);
+        bool swapsChanged = false;
         ImGui::BeginDisabled(!statsEnabled);
         if (ImGui::BeginChild("sections", ImVec2(350, 240), ImGuiChildFlags_Borders))
             for (StatsSection& section : sections)
             {
                 ImGui::PushID(section.name.c_str());
-                changed |= ImGui::Checkbox("##section", &section.enabled);
+                statsChanged |= ImGui::Checkbox("##section", &section.enabled);
                 ImGui::SameLine();
                 if (ImGui::TreeNode(section.name.c_str()))
                 {
                     ImGui::BeginDisabled(!section.enabled);
-                    for (StatsTarget& target : section.targets) changed |= ImGui::Checkbox(target.name.c_str(), &target.enabled);
-                    if (section.name == "weapons") changed |= ImGui::Checkbox("projectile swaps (code)", &swapsEnabled);
+                    for (StatsTarget& target : section.targets) statsChanged |= ImGui::Checkbox(target.name.c_str(), &target.enabled);
+                    if (section.name == "weapons") swapsChanged = ImGui::Checkbox("projectile swaps (code)", &swapsEnabled);
                     ImGui::EndDisabled();
                     ImGui::TreePop();
                 }
@@ -279,11 +315,8 @@ void Frame(ImDrawList*, float, float, float)
             }
         ImGui::EndChild();
         ImGui::EndDisabled();
-        if (changed) SaveToggles();
-        ImGui::TextWrapped("Switches save at once. They reach the running game only with the launcher's live mod changes on; otherwise they apply to the next session.");
-        ImGui::TextWrapped("Dominator projectile changes are expected after re-equipping or respawning.");
-        if (statsWriteFailed) ImGui::TextUnformatted("Could not update hellforge-stats.json.");
-        if (saveFailed) ImGui::TextUnformatted("Could not save. Previous setting kept.");
+        if (statsChanged || swapsChanged) SaveToggles(statsChanged);
+        if (changeTiming != nullptr) ImGui::TextUnformatted(changeTiming);
     }
     ImGui::End();
     if (!open) host.close();

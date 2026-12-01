@@ -53,7 +53,8 @@
       "attack:mapped_17:damage.standard_damage": 1125
     },
     "Charger": {
-      "damage_zone:zone_1:zone.health": 1250
+      "damage_zone:zone_1:zone.health": 1250,
+      "attack:mapped_2:damage.stagger": 100
     },
     "charger_bull": {
       "damage_zone:zone_1:zone.health": 2000
@@ -127,6 +128,11 @@
   "weapons": {
     "AR-11 Arbitrator": {
       "presentation.traits.1": 3085090887
+    },
+    "P-33 Missile Pistol": {
+      "magazine.magazines_from_supply": 6,
+      "magazine.spare_magazines": 6,
+      "magazine.starting_magazines": 4
     },
     "AR-61 Tenderizer": {
       "presentation.traits.1": 3085090887
@@ -662,7 +668,9 @@
       "damage.ap_large": 2,
       "damage.ap_slight": 2,
       "damage.durable_damage": 550,
-      "damage.standard_damage": 550
+      "damage.standard_damage": 550,
+      "rounds.rounds_from_supply": 40,
+      "rounds.spare_rounds": 40
     },
     "R-63 Diligence": {
       "damage.ap_direct": 3,
@@ -1139,11 +1147,13 @@
       "orbital.duration": 20
     },
     "Orbital Napalm Barrage": {
-      "orbital.salvo_interval": 10,
+      "orbital.salvo_interval": 5,
+      "orbital.salvo_scatter": 5,
+      "orbital.scatter": 30,
       "orbital.salvos": 1,
       "orbital.shell_interval": 0.28,
       "orbital.shell_interval_random": 0.28,
-      "stratagem.cooldown": 210
+      "stratagem.cooldown": 180
     },
     "Orbital Precision Strike": {
       "orbital.salvo_interval": 0,
@@ -1249,7 +1259,7 @@
       "throwable.starting_count": 5
     },
     "TED-63 Dynamite": {
-      "explosion.inner_radius": 12,
+      "explosion.inner_radius": 7,
       "explosion.damage.durable_damage": 2000,
       "explosion.damage.standard_damage": 2000,
       "throwable.max_count": 2,
