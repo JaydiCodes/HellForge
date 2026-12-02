@@ -30,6 +30,27 @@ void CloseCheckout(bool ready)
     SmrFinishCheckout(ready);
 }
 
+static std::wstring IconCacheFolder(const Host& host)
+{
+    std::wstring folder = hfjson::Wide(host.modFolder);
+    std::wstring mods;
+    while (!folder.empty())
+    {
+        const size_t end = folder.find_last_not_of(L"\\/");
+        if (end == std::wstring::npos) break;
+        folder.resize(end + 1);
+        const size_t slash = folder.find_last_of(L"\\/");
+        const std::wstring name = folder.substr(slash == std::wstring::npos ? 0 : slash + 1);
+        if (mods.empty() && _wcsicmp(name.c_str(), L"mods") == 0) mods = folder;
+        if ((_wcsicmp(name.c_str(), L".unpacked") == 0 || _wcsicmp(name.c_str(), L".synced") == 0) &&
+            slash != std::wstring::npos)
+            return folder.substr(0, slash);
+        if (slash == std::wstring::npos) break;
+        folder.resize(slash);
+    }
+    return mods.empty() ? hfjson::Wide(host.modsFolder) : mods;
+}
+
 void Init(const Host& host)
 {
     api = host.api;
@@ -37,9 +58,9 @@ void Init(const Host& host)
     showModal = host.modal;
     closeWindow = host.close;
     InitPanelPositions();
-    std::wstring atlas;
-    if (!host.modsFolder.empty())
-        atlas = hfjson::Wide(host.modsFolder) + L"\\hellforge-editor\\game-icons.bin";
+    LoadPanelPositions();
+    const std::wstring folder = IconCacheFolder(host);
+    const std::wstring atlas = folder.empty() ? L"" : folder + L"\\hellforge-editor\\game-icons.bin";
     if (!icons::Load(atlas) && api->log)
         api->log(mod, "No local game icon cache available; using fallback icons and named stratagem tiles.");
     const std::wstring images = hfjson::Wide(host.modFolder) + L"\\images\\";

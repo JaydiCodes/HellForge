@@ -1,8 +1,9 @@
 #pragma once
+#include <atomic>
 #include "unbalance_pass.h"
 
-constexpr unsigned hf_overlay_hotkey = VK_F7;
-constexpr const char* hf_overlay_key_label = "F7";
+extern std::atomic<unsigned> hf_overlay_hotkey;
+extern const char* hf_overlay_key_label;
 inline bool CanOpenOverlay(const HfApi* api, HfMod* mod)
 {
     const uint32_t state = api->game_state(mod);

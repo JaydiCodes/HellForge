@@ -6,16 +6,30 @@
 #include "unbalance_frontend.h"
 #include "unbalance_stats.inc"
 
+struct MenuBinding { unsigned key; const char* label; };
+static constexpr MenuBinding defaultMenuBinding{VK_F7, "F7"};
+std::atomic<unsigned> hf_overlay_hotkey{defaultMenuBinding.key};
+const char* hf_overlay_key_label = defaultMenuBinding.label;
+
 namespace editorapp
 {
+// Keep the editor's and SpendMyResources' shortcuts free; F10 uses WM_SYSKEYDOWN.
+static constexpr MenuBinding menuBindings[] = {
+    {VK_F1, "F1"}, {VK_F2, "F2"}, {VK_F3, "F3"}, 
+    {VK_F4, "F4"}, {VK_F5, "F5"},  {VK_F6, "F6"}, 
+    defaultMenuBinding,  {VK_F8, "F8"}, {VK_F9, "F9"}, 
+    {VK_F10, "F10"}, {VK_F11, "F11"}, {VK_F12, "F12"}
+};
 static Host host;
 static std::wstring settingsPath;
 static int saved = UNBALANCE_DEFAULT_MITIGATION, draft = saved;
 static const char* changeTiming;
+static bool menuKeySaveFailed;
 static constexpr const char* settingKey = "knockdown_mitigation_percent";
+static constexpr const char* menuKey = "menu_key";
 static constexpr const char* pendingKey = "stats_sync_pending";
 
-/* The F7 menu's switches over the balance pass: every section and entry of the built-in stats, each on by default. */
+/* The menu's switches over the balance pass: every section and entry of the built-in stats, each on by default. */
 struct StatsTarget { std::string name; bool enabled; };
 struct StatsSection { std::string name; bool enabled; std::vector<StatsTarget> targets; };
 static hfjson::Value settings;   /* the settings file's document, written back with every change */
@@ -129,6 +143,43 @@ static bool StoreSettings(hfjson::Value next)
     return true;
 }
 
+static bool CreateDefaultSettings()
+{
+    hfjson::Value defaults;
+    defaults.kind = hfjson::Value::Object;
+    defaults.At(menuKey) = hfjson::Value::MakeString(defaultMenuBinding.label);
+    defaults.At(settingKey) = hfjson::Value::MakeNumber(UNBALANCE_DEFAULT_MITIGATION, true);
+    defaults.At("stats_enabled") = hfjson::Value::MakeBool(true);
+    defaults.At("projectile_swaps_enabled") = hfjson::Value::MakeBool(true);
+    const std::string text = hfjson::Write(defaults);
+
+    // Another session or an editor may create the file after the first read.
+    HANDLE file = CreateFileW(settingsPath.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        const DWORD error = GetLastError();
+        if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) return true;
+        host.api->log(host.mod, "UnBalance Pass: could not create the mod's settings (Windows error %lu).", error);
+        return false;
+    }
+
+    DWORD written = 0;
+    const bool wrote = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) != 0;
+    if (!wrote || written != text.size())
+    {
+        const DWORD error = wrote ? ERROR_WRITE_FAULT : GetLastError();
+        FILE_DISPOSITION_INFO remove = {TRUE};
+        const bool removed = SetFileInformationByHandle(file, FileDispositionInfo, &remove, sizeof remove) != 0;
+        CloseHandle(file);
+        host.api->log(host.mod, "UnBalance Pass: could not write the mod's default settings (Windows error %lu)%s.",
+            error, removed ? "" : "; incomplete file could not be removed");
+        return false;
+    }
+    if (CloseHandle(file)) return true;
+    host.api->log(host.mod, "UnBalance Pass: could not close the mod's settings (Windows error %lu).", GetLastError());
+    return false;
+}
+
 /* Keep pending changes across sessions, even when the unsaved change restores every default switch. */
 static bool SyncStats()
 {
@@ -163,13 +214,32 @@ static bool SyncStats()
     return true;
 }
 
+static void LoadMenuKey()
+{
+    const hfjson::Value* value = settings.Find(menuKey);
+    if (value == nullptr) return;
+
+    if (value->kind == hfjson::Value::String)
+        for (const MenuBinding& binding : menuBindings)
+            if (value->text == binding.label)
+            {
+                hf_overlay_hotkey = binding.key;
+                hf_overlay_key_label = binding.label;
+                return;
+            }
+    host.api->log(host.mod, "UnBalance Pass: invalid menu_key; choose F1, F4, F7, F11, or F12. Using %s.", defaultMenuBinding.label);
+}
+
 void Init(const Host& context)
 {
     host = context;
+    hf_overlay_hotkey = defaultMenuBinding.key;
+    hf_overlay_key_label = defaultMenuBinding.label;
     settingsPath.clear();
     statsPath.clear();
     saved = draft = UNBALANCE_DEFAULT_MITIGATION;
     changeTiming = nullptr;
+    menuKeySaveFailed = false;
     statsEnabled = swapsEnabled = true;
     settings = hfjson::Value();
     settings.kind = hfjson::Value::Object;
@@ -186,25 +256,35 @@ void Init(const Host& context)
     }
     settingsPath = std::wstring(local, size) + L"\\hellforge-jedsdeads-unbalance-pass.json";
     std::string text, error;
-    if (!hfjson::ReadFile(settingsPath, &text, &error))
+    bool loaded = hfjson::ReadFile(settingsPath, &text, &error);
+    if (!loaded && error == "is missing")
     {
-        if (error != "is missing") host.api->log(host.mod, "UnBalance Pass: cannot read the mod's settings: %s.", error.c_str());
+        if (!CreateDefaultSettings()) return;
+        loaded = hfjson::ReadFile(settingsPath, &text, &error);
+    }
+    if (!loaded)
+    {
+        host.api->log(host.mod, "UnBalance Pass: cannot read the mod's settings: %s.", error.c_str());
         return;
     }
     if (!hfjson::Parse(text, &settings, nullptr) || settings.kind != hfjson::Value::Object)
     {
         settings = hfjson::Value();
         settings.kind = hfjson::Value::Object;
-        host.api->log(host.mod, "UnBalance Pass: invalid mitigation setting; using the %d%% default.", UNBALANCE_DEFAULT_MITIGATION);
+        host.api->log(host.mod, "UnBalance Pass: invalid settings JSON; using defaults.");
         return;
     }
-    double value = settings.GetNumber(settingKey, -1);
-    if (value >= 0 && value <= 100 && value == static_cast<int>(value))
+    LoadMenuKey();
+    if (const hfjson::Value* mitigation = settings.Find(settingKey))
     {
-        saved = draft = static_cast<int>(value);
-        UnbalanceRequestMitigation(saved);
+        const double value = mitigation->AsNumber(-1);
+        if (value >= 0 && value <= 100 && value == static_cast<int>(value))
+        {
+            saved = draft = static_cast<int>(value);
+            UnbalanceRequestMitigation(saved);
+        }
+        else host.api->log(host.mod, "UnBalance Pass: invalid mitigation setting; using the %d%% default.", UNBALANCE_DEFAULT_MITIGATION);
     }
-    else host.api->log(host.mod, "UnBalance Pass: invalid mitigation setting; using the %d%% default.", UNBALANCE_DEFAULT_MITIGATION);
     LoadToggles();
     UnbalanceSetProjectileSwaps(EffectiveSwaps());
     if (settings.GetBool(pendingKey, false) || !TogglesDefault()) SyncStats();
@@ -263,7 +343,22 @@ static void SaveToggles(bool statsChanged)
     if (!statsChanged || SyncStats()) changeTiming = "Applies on restart.";
 }
 
-void Opened() { draft = saved; changeTiming = nullptr; }
+static void SaveMenuKey(const MenuBinding& binding)
+{
+    hfjson::Value next = settings;
+    next.At(menuKey) = hfjson::Value::MakeString(binding.label);
+    if (!StoreSettings(std::move(next)))
+    {
+        menuKeySaveFailed = true;
+        host.api->log(host.mod, "UnBalance Pass: could not save the menu key. Previous key kept.");
+        return;
+    }
+    hf_overlay_key_label = binding.label;
+    hf_overlay_hotkey = binding.key;
+    menuKeySaveFailed = false;
+}
+
+void Opened() { draft = saved; changeTiming = nullptr; menuKeySaveFailed = false; }
 void Closed() {}
 
 void Frame(ImDrawList*, float, float, float)
@@ -317,6 +412,16 @@ void Frame(ImDrawList*, float, float, float)
         ImGui::EndDisabled();
         if (statsChanged || swapsChanged) SaveToggles(statsChanged);
         if (changeTiming != nullptr) ImGui::TextUnformatted(changeTiming);
+        ImGui::Separator();
+        ImGui::SetNextItemWidth(150);
+        if (ImGui::BeginCombo("Menu key", hf_overlay_key_label))
+        {
+            for (const MenuBinding& binding : menuBindings)
+                if (ImGui::Selectable(binding.label, hf_overlay_hotkey == binding.key))
+                    SaveMenuKey(binding);
+            ImGui::EndCombo();
+        }
+        if (menuKeySaveFailed) ImGui::TextUnformatted("Could not save the menu key. Previous key kept.");
     }
     ImGui::End();
     if (!open) host.close();

@@ -1,6 +1,7 @@
 #include "../src/shop/frontend/frontend_internal.h"
 #include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
+#include "json.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -418,7 +419,8 @@ static void CheckKillSummary()
 }
 
 static bool f3Down;
-static bool FixtureF3() { return f3Down; }
+static unsigned polledLayoutKey;
+static bool FixtureF3(unsigned key) { polledLayoutKey = key; return f3Down; }
 
 static void PressF3()
 {
@@ -433,6 +435,72 @@ static void DrawLayout()
     ImGui::NewFrame();
     editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
     ImGui::Render();
+}
+
+static void ActivateLayoutItem(ImGuiWindow* window, const char* label)
+{
+    CHECK(window);
+    ImGui::NewFrame();
+    GImGui->NavWindow = window;
+    GImGui->NavId = GImGui->NavActivateId = GImGui->NavActivateDownId = window->GetID(label);
+    GImGui->NavInputSource = ImGuiInputSource_Keyboard;
+    editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
+    ImGui::Render();
+}
+
+static void CheckShortcuts()
+{
+    using namespace editorapp;
+    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(SetShortcut(true, VK_F4) && SetShortcut(false, VK_F5));
+    CHECK(hf_overlay_hotkey == VK_F4 && layoutHotkey == VK_F5);
+    CHECK(!SetShortcut(true, VK_F5) && !SetShortcut(false, VK_F4));
+    CHECK(!SetShortcut(true, VK_F10));
+    panelPositionsLoaded = false;
+    hf_overlay_hotkey = VK_F2;
+    layoutHotkey = VK_F3;
+    LoadPanelPositions();
+    CHECK(hf_overlay_hotkey == VK_F4 && layoutHotkey == VK_F5);
+    CHECK(strcmp(hf_overlay_key_label, "F4") == 0 && strcmp(LayoutKeyLabel(), "F5") == 0);
+    layoutKeyDown = FixtureF3;
+    PressF3();
+    CHECK(layoutOpen && polledLayoutKey == VK_F5);
+    DrawLayout();
+    ImGuiWindow* settings = ImGui::FindWindowByName("UI panel layout");
+    ActivateLayoutItem(settings, "Exchange key");
+    ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), "F6");
+    CHECK(hf_overlay_hotkey == VK_F6);
+    ActivateLayoutItem(settings, "Layout key");
+    ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), "F7");
+    CHECK(layoutHotkey == VK_F7);
+    PressF3();
+    CHECK(!layoutOpen && polledLayoutKey == VK_F7);
+    hf_overlay_hotkey = VK_F2;
+    layoutHotkey = VK_F3;
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    CHECK(hf_overlay_hotkey == VK_F6 && layoutHotkey == VK_F7);
+
+    const std::wstring path = panelPositionsPath;
+    panelPositionsPath.clear();
+    CHECK(!SetShortcut(true, VK_F4) && hf_overlay_hotkey == VK_F6);
+    panelPositionsPath = path;
+    CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"exchange_key\":\"F4\",\"layout_key\":\"F4\"}"));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"exchange_key\":\"F10\",\"layout_key\":42}"));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"checkout\":{\"x\":20,\"y\":30}}"));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(panelPositions[PositionIndex(PositionPanel::Checkout)].position.x == 20);
+    panelPositions[PositionIndex(PositionPanel::Checkout)] = {};
+    CHECK(DeleteFileW(path.c_str()));
+    panelPositionsLoaded = false;
 }
 
 static unsigned DrawOverlayVertices(ImU32* firstColor = nullptr)
@@ -499,6 +567,16 @@ static void CheckLayoutScreen()
     using editorapp::PositionIndex;
     using editorapp::PositionPanel;
     auto& positions = editorapp::panelPositions;
+    const size_t stimIndex = PositionIndex(PositionPanel::AutoStim);
+    const editorapp::PanelPosition savedStimPosition = positions[stimIndex];
+    const bool positionsWereLoaded = editorapp::panelPositionsLoaded;
+    positions[stimIndex] = {};
+    editorapp::panelPositionsLoaded = true;
+    ImVec2 defaultStimPosition, pivot;
+    editorapp::PanelPlace(PositionPanel::AutoStim, 1920, 1080, &defaultStimPosition, &pivot);
+    CHECK(defaultStimPosition.x == 936 && defaultStimPosition.y == 933);
+    positions[stimIndex] = savedStimPosition;
+    editorapp::panelPositionsLoaded = positionsWereLoaded;
     editorapp::layoutKeyDown = FixtureF3;
     /* F3 covers an open checkout, which waits hidden and returns when the layout screen closes. */
     pickerOpen = requested = true;
@@ -549,9 +627,9 @@ static void CheckLayoutScreen()
     const ImGuiWindow* killPreview = ImGui::FindWindowByName("###layout-kill-reward");
     CHECK(killPreview->Pos.x == 1060 && killPreview->Pos.y == 27); /* its default, kept fully on screen */
     ImGuiWindow* stimPreview = ImGui::FindWindowByName("###layout-auto-stim");
-    CHECK(stimPreview->Pos.x == 1060 && stimPreview->Pos.y == 100);
+    CHECK(stimPreview->Pos.x == 936 && stimPreview->Pos.y == 660);
 
-    /* The Auto-Stim preview remains independently movable beside the kill reward card. */
+    /* The Auto-Stim preview remains independently movable from its default spot. */
     const ImVec2 stimFrom = stimPreview->Pos;
     const ImVec2 stimGrab(stimFrom.x + 24, stimFrom.y + 24);
     auto& io = ImGui::GetIO();
@@ -559,11 +637,11 @@ static void CheckLayoutScreen()
     DrawLayout();
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
     DrawLayout();
-    io.AddMousePosEvent(stimGrab.x - 100, stimGrab.y + 60);
+    io.AddMousePosEvent(stimGrab.x - 100, stimGrab.y - 60);
     DrawLayout();
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     DrawLayout();
-    CHECK(stimPreview->Pos.x == stimFrom.x - 100 && stimPreview->Pos.y == stimFrom.y + 60);
+    CHECK(stimPreview->Pos.x == stimFrom.x - 100 && stimPreview->Pos.y == stimFrom.y - 60);
 
     /* Drag the exchange preview by its body. */
     ImGuiWindow* exchange = ImGui::FindWindowByName("###layout-exchange");
@@ -590,7 +668,7 @@ static void CheckLayoutScreen()
     CHECK(saved.hasPosition && saved.position.x == from.x - 200 && saved.position.y == from.y + 60);
     const auto& stimSaved = positions[PositionIndex(PositionPanel::AutoStim)];
     CHECK(stimSaved.hasPosition && stimSaved.position.x == stimFrom.x - 100 &&
-        stimSaved.position.y == stimFrom.y + 60);
+        stimSaved.position.y == stimFrom.y - 60);
     /* Panels left at their default spot keep it. */
     CHECK(!positions[PositionIndex(PositionPanel::Checkout)].hasPosition &&
         !positions[PositionIndex(PositionPanel::KillReward)].hasPosition &&
@@ -1295,6 +1373,55 @@ static void CheckEquipmentTab()
     Draw(0.20f);
 }
 
+static void CheckIconCachePaths()
+{
+    wchar_t temporary[MAX_PATH];
+    const DWORD length = GetTempPathW(MAX_PATH, temporary);
+    CHECK(length > 0 && length < MAX_PATH);
+    const std::wstring root = std::wstring(temporary) + L"HellForge-SMR-icons-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring mods = root + L"\\mods";
+    const std::wstring editor = mods + L"\\hellforge-editor";
+    CHECK(CreateDirectoryW(root.c_str(), nullptr));
+    CHECK(CreateDirectoryW(mods.c_str(), nullptr));
+    CHECK(CreateDirectoryW(editor.c_str(), nullptr));
+    const std::wstring cache = editor + L"\\game-icons.bin";
+    const char icon[] = {'H', 'F', 'I', 'C', 1, 0, 0, 0, 1, 0, 0, 0,
+        0, 4, 'T', 'e', 's', 't', 1, 0, 1, 0, static_cast<char>(255)};
+    CHECK(hfjson::WriteAtomically(cache, std::string(icon, sizeof icon)));
+
+    editorapp::Host host = {};
+    host.api = &fixtureApi;
+    const std::wstring folders[] = {
+        mods + L"\\SpendMyResources",
+        mods + L"\\.unpacked\\archive-hash\\wrapper\\SpendMyResources",
+        mods + L"\\.UNPACKED\\archive-hash\\mods\\SpendMyResources",
+        mods + L"\\.synced\\mod-hash\\SpendMyResources",
+        mods + L"\\wrapper\\SpendMyResources"
+    };
+    for (const std::wstring& folder : folders)
+    {
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), -1, nullptr, 0, nullptr, nullptr);
+        CHECK(bytes > 0);
+        std::string utf8(static_cast<size_t>(bytes), '\0');
+        CHECK(WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), -1, &utf8[0], bytes, nullptr, nullptr));
+        utf8.pop_back();
+        host.modFolder = utf8;
+        host.modsFolder = utf8.substr(0, utf8.find_last_of("\\/"));
+        fixtureLog.clear();
+        editorapp::Init(host);
+        CHECK(icons::Find(icons::WEAPON, "Test"));
+        CHECK(fixtureLog.find("No local game icon cache") == std::string::npos);
+    }
+    CHECK(DeleteFileW(cache.c_str()));
+    fixtureLog.clear();
+    editorapp::Init(host);
+    CHECK(!icons::Find(icons::WEAPON, "Test"));
+    CHECK(fixtureLog.find("No local game icon cache") != std::string::npos);
+    CHECK(RemoveDirectoryW(editor.c_str()));
+    CHECK(RemoveDirectoryW(mods.c_str()));
+    CHECK(RemoveDirectoryW(root.c_str()));
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 3 && (!strcmp(argv[1], "--currency-icons") || !strcmp(argv[1], "--currency-icons12")))
@@ -1305,6 +1432,8 @@ int main(int argc, char** argv)
         return 2;
     }
     fixtureApi.game_state = FixtureState;
+    fixtureApi.log = CaptureLog;
+    CheckIconCachePaths();
     editorapp::Host host = {};
     host.api = &fixtureApi; host.modal = Show; host.close = Close;
     const bool expectGameIcons = argc >= 3 && strcmp(argv[2], "-") != 0;
@@ -1317,6 +1446,11 @@ int main(int argc, char** argv)
     CHECK(temporaryLength > 0 && temporaryLength < MAX_PATH);
     editorapp::panelPositionsPath = std::wstring(temporary) + L"HellForge-SpendMyResources-" +
         std::to_wstring(GetCurrentProcessId()) + L".json";
+    for (auto& position : editorapp::panelPositions) position = {};
+    hf_overlay_hotkey = VK_F2;
+    hf_overlay_key_label = "F2";
+    editorapp::layoutHotkey = VK_F3;
+    editorapp::panelPositionsLoaded = false;
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(1280, 720);
@@ -1325,6 +1459,7 @@ int main(int argc, char** argv)
     int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     CHECK(CanOpenOverlay(&fixtureApi, nullptr) && hf_overlay_hotkey == VK_F2);
+    CheckShortcuts();
     fixtureState = HF_STATE_MISSION;
     CHECK(!CanOpenOverlay(&fixtureApi, nullptr));
     editorapp::Tick();

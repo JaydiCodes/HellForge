@@ -29,7 +29,10 @@ struct PanelPosition
 extern PanelPosition panelPositions[kPanelCount];
 extern std::wstring panelPositionsPath;
 extern bool panelPositionsLoaded;
-extern bool (*layoutKeyDown)();
+extern bool (*layoutKeyDown)(unsigned key);
+extern unsigned layoutHotkey;
+const char* LayoutKeyLabel();
+bool SetShortcut(bool exchange, unsigned key);
 
 inline size_t PositionIndex(PositionPanel panel) { return static_cast<size_t>(panel); }
 void InitPanelPositions();

@@ -27,7 +27,7 @@ int main(int argc, char** argv)
     api.game_state = State;
     const editorapp::Host host{&api, nullptr, argv[1], {}, nullptr, nullptr, nullptr};
 
-    assert(CanOpenOverlay(&api, nullptr) && hf_overlay_hotkey == VK_F7);
+    assert(CanOpenOverlay(&api, nullptr));
     gameState = HF_STATE_PREPARE_MISSION;
     assert(!CanOpenOverlay(&api, nullptr));
     gameState = HF_STATE_MISSION;
@@ -35,10 +35,16 @@ int main(int argc, char** argv)
 
     editorapp::Init(host);
     assert(requested == 60 && editorapp::draft == 60 && logs == 0);
+    assert(hf_overlay_hotkey == VK_F7 && std::string(hf_overlay_key_label) == "F7");
+    const auto path = directory + L"\\hellforge-jedsdeads-unbalance-pass.json";
+    std::string text, again;
+    hfjson::Value defaults;
+    assert(hfjson::ReadFile(path, &text) && hfjson::Parse(text, &defaults, nullptr));
+    assert(defaults.GetString("menu_key") == "F7" && defaults.GetNumber("knockdown_mitigation_percent") == 60);
+    assert(defaults.GetBool("stats_enabled") && defaults.GetBool("projectile_swaps_enabled"));
     editorapp::draft = 85;
     editorapp::Save();
     assert(requested == 85 && std::string(editorapp::changeTiming) == "Applies now.");
-    const auto path = editorapp::settingsPath;
     editorapp::Init(host);
     assert(editorapp::draft == 85);
     editorapp::Opened();
@@ -82,7 +88,6 @@ int main(int argc, char** argv)
     eagle->enabled = false;
     editorapp::SaveToggles(true);
     assert(std::string(editorapp::changeTiming) == "Applies on restart.");
-    std::string text, again;
     hfjson::Value stats;
     assert(hfjson::ReadFile(statsFile, &text) && hfjson::Parse(text, &stats, nullptr));
     assert(stats.GetNumber("format", 0) == 1);
@@ -165,6 +170,7 @@ int main(int argc, char** argv)
     editorapp::Init(host);
     assert(swapsRequested == 1 && hfjson::ReadFile(statsFile, &again) && again == text);
     assert(DeleteFileW(statsFile.c_str()));
+    editorapp::settings.At("custom") = hfjson::Value::MakeBool(true);
 
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -191,9 +197,87 @@ int main(int argc, char** argv)
     assert(io.MouseDown[0] && editorapp::saved != 60 && requested == editorapp::draft);
     assert(std::string(editorapp::changeTiming) == "Applies now.");
     const int selected = requested;
+
+    io.AddMouseButtonEvent(0, false);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    io.AddMousePosEvent(window->Pos.x + style.WindowPadding.x + 40,
+        window->Pos.y + window->Size.y - style.WindowPadding.y - ImGui::GetFrameHeight() / 2);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    io.AddMouseButtonEvent(0, true);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    io.AddMouseButtonEvent(0, false);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    auto* popup = ImGui::FindWindowByName("##Combo_00");
+    assert(popup != nullptr && popup->Active);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    io.AddMousePosEvent(popup->Pos.x + style.WindowPadding.x + 20,
+        popup->Pos.y + style.WindowPadding.y + 3 * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetTextLineHeight() / 2);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    io.AddMouseButtonEvent(0, true);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    io.AddMouseButtonEvent(0, false);
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 800, 600, 1);
+    ImGui::Render();
+    assert(hf_overlay_hotkey == VK_F11 && std::string(hf_overlay_key_label) == "F11");
+    assert(hfjson::ReadFile(path, &text) && hfjson::Parse(text, &defaults, nullptr));
+    assert(defaults.GetString("menu_key") == "F11" && defaults.GetNumber("knockdown_mitigation_percent") == selected);
+    assert(defaults.GetBool("custom") && defaults.GetBool("stats_enabled"));
+
+    const unsigned beforeKeyFailure = logs;
+    editorapp::settingsPath = directory + L"\\missing\\settings.json";
+    editorapp::SaveMenuKey(editorapp::menuBindings[0]);
+    assert(editorapp::menuKeySaveFailed && logs == beforeKeyFailure + 1 && hf_overlay_hotkey == VK_F11);
+    assert(std::string(hf_overlay_key_label) == "F11");
+    assert(hfjson::ReadFile(path, &again) && again == text);
+    editorapp::settingsPath = path;
     ImGui::DestroyContext();
     editorapp::Init(host);
-    assert(requested == selected && editorapp::draft == selected);
+    assert(requested == selected && editorapp::draft == selected && hf_overlay_hotkey == VK_F11);
+
+    const unsigned beforeMenuKey = logs;
+    const char* custom = R"({"menu_key":"F11","custom":true})";
+    assert(hfjson::WriteAtomically(path, custom));
+    editorapp::Init(host);
+    assert(hf_overlay_hotkey == VK_F11 && std::string(hf_overlay_key_label) == "F11");
+    assert(requested == 60 && logs == beforeMenuKey);
+    assert(hfjson::ReadFile(path, &again) && again == custom);
+    editorapp::draft = 80;
+    editorapp::Save();
+    editorapp::Init(host);
+    assert(hf_overlay_hotkey == VK_F11 && requested == 80 && logs == beforeMenuKey);
+
+    for (const char* invalid : {R"({"menu_key":"F8"})", R"({"menu_key":11})"})
+    {
+        const unsigned beforeInvalid = logs;
+        assert(hfjson::WriteAtomically(path, invalid));
+        editorapp::Init(host);
+        assert(hf_overlay_hotkey == VK_F7 && std::string(hf_overlay_key_label) == "F7" && logs == beforeInvalid + 1);
+    }
+
+    const unsigned beforeInvalidJson = logs;
+    assert(hfjson::WriteAtomically(path, "{"));
+    editorapp::Init(host);
+    assert(logs == beforeInvalidJson + 1 && hfjson::ReadFile(path, &again) && again == "{");
     assert(DeleteFileW(path.c_str()));
+
+    assert(SetEnvironmentVariableW(L"LOCALAPPDATA", (directory + L"\\missing").c_str()));
+    const unsigned beforeFailedCreate = logs;
+    editorapp::Init(host);
+    assert(logs == beforeFailedCreate + 1 && hf_overlay_hotkey == VK_F7 && requested == 60);
     puts("UnBalance Pass settings tests passed");
 }

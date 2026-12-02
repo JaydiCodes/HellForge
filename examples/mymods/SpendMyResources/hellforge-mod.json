@@ -3,7 +3,7 @@
   "id": "jedsdead.spend-my-resources",
   "name": "Spend My Resources",
   "version": "0.9.0",
-  "description": "Equipment costs and upgrades, using your currencies. F2 opens currency exchange.",
+  "description": "Equipment costs and upgrades, using your currencies. F2 opens currency exchange by default.",
   "gameplay": true,
   "coop": "shared",
   "code": {

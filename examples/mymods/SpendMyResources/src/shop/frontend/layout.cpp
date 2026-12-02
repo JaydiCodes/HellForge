@@ -5,13 +5,34 @@
 #include <cfloat>
 #include <limits>
 
+std::atomic<unsigned> hf_overlay_hotkey{VK_F2};
+const char* hf_overlay_key_label = "F2";
+
 namespace editorapp
 {
 PanelPosition panelPositions[kPanelCount];
 std::wstring panelPositionsPath;
 bool panelPositionsLoaded;
+unsigned layoutHotkey = VK_F3;
 
-/* F3's layout screen: a preview of each panel, dragged into place and saved on leaving. */
+struct Shortcut { unsigned key; const char* label; };
+static constexpr Shortcut shortcuts[] = {
+    {VK_F1, "F1"}, {VK_F2, "F2"}, {VK_F3, "F3"}, {VK_F4, "F4"}, {VK_F5, "F5"},
+    {VK_F6, "F6"}, {VK_F7, "F7"}, {VK_F8, "F8"}, {VK_F9, "F9"},
+    {VK_F11, "F11"}, {VK_F12, "F12"}
+};
+static bool shortcutSaveFailed;
+
+static const Shortcut* FindShortcut(unsigned key)
+{
+    for (const Shortcut& shortcut : shortcuts)
+        if (shortcut.key == key) return &shortcut;
+    return nullptr;
+}
+
+const char* LayoutKeyLabel() { return FindShortcut(layoutHotkey)->label; }
+
+/* A preview of each panel, dragged into place and saved on leaving. */
 struct LayoutPreview
 {
     ImVec2 position;
@@ -20,14 +41,14 @@ struct LayoutPreview
 static LayoutPreview layoutPreviews[IM_ARRAYSIZE(panelPositions)];
 bool layoutOpen;
 static bool layoutKeyWasDown;
-static bool F3Down()
+static bool LayoutKeyDown(unsigned key)
 {
     DWORD process = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &process);
-    return process == GetCurrentProcessId() && (GetAsyncKeyState(VK_F3) & 0x8000);
+    return process == GetCurrentProcessId() && (GetAsyncKeyState(key) & 0x8000);
 }
-// The host passes keys to the frontend only while it holds input, so F3 is polled to open the screen.
-bool (*layoutKeyDown)() = F3Down;
+// The host forwards keys only while it holds input, so the layout shortcut is polled.
+bool (*layoutKeyDown)(unsigned key) = LayoutKeyDown;
 
 static const char* PositionName(PositionPanel panel)
 {
@@ -53,6 +74,11 @@ static bool ReadPosition(const hfjson::Value* value, ImVec2* position)
 
 void InitPanelPositions()
 {
+    panelPositionsPath.clear();
+    panelPositionsLoaded = false;
+    hf_overlay_hotkey = VK_F2;
+    hf_overlay_key_label = "F2";
+    layoutHotkey = VK_F3;
     DWORD needed = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
     if (needed)
     {
@@ -64,6 +90,17 @@ void InitPanelPositions()
             panelPositionsPath = folder + L"\\SpendMyResources\\ui-layout.json";
         }
     }
+}
+
+static unsigned ReadShortcut(const hfjson::Value& document, const char* name, unsigned fallback)
+{
+    const hfjson::Value* value = document.Find(name);
+    if (!value) return fallback;
+    if (value->kind == hfjson::Value::String)
+        for (const Shortcut& shortcut : shortcuts)
+            if (value->text == shortcut.label) return shortcut.key;
+    if (api->log) api->log(mod, "Spend My Resources shortcut '%s' is invalid; using its default.", name);
+    return fallback;
 }
 
 void LoadPanelPositions()
@@ -79,14 +116,24 @@ void LoadPanelPositions()
             api->log(mod, "Cannot read Spend My Resources UI positions: %s.", why.c_str());
         return;
     }
-
     hfjson::Value document;
     if (!hfjson::Parse(text, &document, &why) || document.kind != hfjson::Value::Object ||
         document.GetNumber("version", -1) != 1)
     {
-        if (api->log) api->log(mod, "Spend My Resources UI positions are invalid; using default positions.");
+        if (api->log) api->log(mod, "Spend My Resources UI settings are invalid; using defaults.");
         return;
     }
+    unsigned exchangeKey = ReadShortcut(document, "exchange_key", VK_F2);
+    unsigned layoutKey = ReadShortcut(document, "layout_key", VK_F3);
+    if (exchangeKey == layoutKey)
+    {
+        if (api->log) api->log(mod, "Spend My Resources shortcuts conflict; using defaults.");
+        exchangeKey = VK_F2;
+        layoutKey = VK_F3;
+    }
+    hf_overlay_hotkey = exchangeKey;
+    hf_overlay_key_label = FindShortcut(exchangeKey)->label;
+    layoutHotkey = layoutKey;
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
         const hfjson::Value* value = document.Find(PositionName(static_cast<PositionPanel>(i)));
@@ -98,22 +145,24 @@ void LoadPanelPositions()
     }
 }
 
-void SavePanelPositions()
+static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey)
 {
     if (panelPositionsPath.empty())
     {
         if (api->log) api->log(mod, "Cannot save Spend My Resources UI positions: LOCALAPPDATA is unavailable.");
-        return;
+        return false;
     }
     const std::wstring folder = panelPositionsPath.substr(0, panelPositionsPath.find_last_of(L'\\'));
     if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
     {
         if (api->log) api->log(mod, "Cannot create the Spend My Resources UI settings folder.");
-        return;
+        return false;
     }
     hfjson::Value document;
     document.kind = hfjson::Value::Object;
     document.At("version") = hfjson::Value::MakeNumber(1, true);
+    document.At("exchange_key") = hfjson::Value::MakeString(FindShortcut(exchangeKey)->label);
+    document.At("layout_key") = hfjson::Value::MakeString(FindShortcut(layoutKey)->label);
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
         const PanelPosition& panel = panelPositions[i];
@@ -123,8 +172,33 @@ void SavePanelPositions()
         value.At("x") = hfjson::Value::MakeNumber(panel.position.x, false);
         value.At("y") = hfjson::Value::MakeNumber(panel.position.y, false);
     }
-    if (!hfjson::WriteAtomically(panelPositionsPath, hfjson::Write(document)) && api->log)
-        api->log(mod, "Cannot save Spend My Resources UI positions.");
+    if (hfjson::WriteAtomically(panelPositionsPath, hfjson::Write(document))) return true;
+    if (api->log) api->log(mod, "Cannot save Spend My Resources UI settings.");
+    return false;
+}
+
+void SavePanelPositions()
+{
+    SaveSettings(hf_overlay_hotkey.load(), layoutHotkey);
+}
+
+bool SetShortcut(bool exchange, unsigned key)
+{
+    const Shortcut* shortcut = FindShortcut(key);
+    if (!shortcut || key == (exchange ? layoutHotkey : hf_overlay_hotkey.load())) return false;
+    if (!SaveSettings(exchange ? key : hf_overlay_hotkey.load(), exchange ? layoutHotkey : key))
+    {
+        shortcutSaveFailed = true;
+        return false;
+    }
+    if (exchange)
+    {
+        hf_overlay_key_label = shortcut->label;
+        hf_overlay_hotkey = key;
+    }
+    else layoutHotkey = key;
+    shortcutSaveFailed = false;
+    return true;
 }
 
 static ImVec2 OnScreen(ImVec2 position, float width, float height, float panelWidth = 80.0f, float panelHeight = 40.0f)
@@ -144,7 +218,7 @@ static bool SavedPosition(PositionPanel panel, float width, float height, ImVec2
 }
 
 // Checkout, exchange, loadout cost, kill reward and Auto-Stim spots chosen for a 1080p screen.
-static constexpr ImVec2 kDefaultPositions[kPanelCount] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}, {1660, 100}};
+static constexpr ImVec2 kDefaultPositions[kPanelCount] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}, {936, 933}};
 
 void PanelPlace(PositionPanel panel, float width, float height, ImVec2* position, ImVec2* pivot)
 {
@@ -206,7 +280,7 @@ void CloseLayout()
 
 void FollowLayoutKey()
 {
-    const bool down = layoutKeyDown();
+    const bool down = layoutKeyDown(layoutHotkey);
     const bool pressed = down && !layoutKeyWasDown;
     layoutKeyWasDown = down;
     if (!pressed) return;
@@ -218,7 +292,7 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
 {
     static constexpr struct { const char* window; const char* title; const char* about; } kPreviews[] = {
         {"Spend My Resources###layout-checkout", "Checkout", "Opens when you press Ready with gear or upgrades to buy."},
-        {"Spend My Resources - Currency Exchange###layout-exchange", "Currency exchange", "Opens with F2 on the ship."},
+        {"Spend My Resources - Currency Exchange###layout-exchange", "Currency exchange", "Opens on the ship."},
         {"###layout-loadout-cost", "Loadout cost", "Shows while the loadout picker is open."},
         {"###layout-kill-reward", "Kill reward", "Shows for 5 seconds after each counted kill."},
         {"###layout-auto-stim", "Auto-stim indicator", "Shows during cooldown and fades when ready."},
@@ -276,34 +350,36 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
     ImGui::End();
 }
 
-static void LayoutHelp(float width, float height)
+static void ShortcutCombo(const char* label, bool exchange)
 {
-    static constexpr const char* kLines[] = {
-        "UI panel layout",
-        "Drag the Spend My Resources panels to move them.",
-        "Press F3 or Esc to save their positions and leave.",
-    };
-    const ImGuiStyle& style = ImGui::GetStyle();
-    ImVec2 text(0, 0);
-    for (const char* line : kLines)
+    const unsigned selected = exchange ? hf_overlay_hotkey.load() : layoutHotkey;
+    const unsigned other = exchange ? layoutHotkey : hf_overlay_hotkey.load();
+    ImGui::SetNextItemWidth(100);
+    if (ImGui::BeginCombo(label, FindShortcut(selected)->label))
     {
-        const ImVec2 size = ImGui::CalcTextSize(line);
-        text = ImVec2(std::max(text.x, size.x), text.y + size.y + style.ItemSpacing.y);
+        for (const Shortcut& shortcut : shortcuts)
+        {
+            ImGui::BeginDisabled(shortcut.key == other);
+            if (ImGui::Selectable(shortcut.label, selected == shortcut.key)) SetShortcut(exchange, shortcut.key);
+            ImGui::EndDisabled();
+        }
+        ImGui::EndCombo();
     }
-    const ImVec2 pad(18, 14);
-    const ImVec2 min(width / 2 - text.x / 2 - pad.x, height / 2 - text.y / 2 - pad.y);
-    const ImVec2 max(width / 2 + text.x / 2 + pad.x, height / 2 + text.y / 2 + pad.y);
-    // The foreground list keeps the box on top without taking clicks from panels under it.
-    ImDrawList* draw = ImGui::GetForegroundDrawList();
-    draw->AddRectFilled(min, max, IM_COL32(15, 19, 25, 235));
-    draw->AddRect(min, max, kAccent);
-    float y = min.y + pad.y;
-    for (size_t i = 0; i < IM_ARRAYSIZE(kLines); ++i)
+}
+
+static void LayoutHelp()
+{
+    ImGui::SetNextWindowPos(ImVec2(20, 200), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("UI panel layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
     {
-        const ImVec2 size = ImGui::CalcTextSize(kLines[i]);
-        draw->AddText(ImVec2(width / 2 - size.x / 2, y), i ? kText : kAccentText, kLines[i]);
-        y += size.y + style.ItemSpacing.y;
+        ImGui::TextUnformatted("Drag the panels to move them.");
+        ImGui::Text("Press %s or Esc to save positions and leave.", LayoutKeyLabel());
+        ShortcutCombo("Exchange key", true);
+        ShortcutCombo("Layout key", false);
+        if (shortcutSaveFailed) ImGui::TextUnformatted("Could not save the shortcut. Previous key kept.");
     }
+    ImGui::End();
 }
 
 void LayoutFrame(float width, float height)
@@ -311,7 +387,7 @@ void LayoutFrame(float width, float height)
     const ShopTheme theme;
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(width, height), IM_COL32(0, 0, 0, 110));
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i) LayoutPanel(static_cast<PositionPanel>(i), width, height);
-    LayoutHelp(width, height);
+    LayoutHelp();
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) CloseLayout();
 }
 }

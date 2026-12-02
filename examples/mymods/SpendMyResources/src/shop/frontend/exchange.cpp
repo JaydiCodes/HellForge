@@ -46,7 +46,7 @@ void Frame(ImDrawList*, float width, float height, float)
     {
         ImGui::TextUnformatted("Currency exchange (ship only)");
         ImGui::SameLine();
-        ImGui::TextDisabled("F3 moves panels");
+        ImGui::TextDisabled("%s moves panels", LayoutKeyLabel());
         SmrCurrency currencies[CURRENCY_COUNT] = {};
         int count = 0;
         bool ready = true, pending = false;
