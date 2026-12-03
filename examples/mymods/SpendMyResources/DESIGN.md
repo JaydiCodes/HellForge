@@ -1,5 +1,4 @@
 TODO:
-- Release mod
 - Upgrades: Stratagems
 - Random free loadout button
 - Delay between kills and showing req gain

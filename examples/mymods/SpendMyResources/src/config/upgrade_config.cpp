@@ -126,6 +126,47 @@ static bool ReadConfigNumber(const hfjson::Value& value, double min, double max,
         *number >= min && *number <= max && (!whole || value.text.find_first_not_of("0123456789") == std::string::npos);
 }
 
+static constexpr const char* kCurrencyKeys[CURRENCY_COUNT] = {
+    "requisition", "common_samples", "rare_samples", "super_samples", "forge_credits"
+};
+
+static int ReadExchangeRates(const std::wstring& path, unsigned points[CURRENCY_COUNT], char* result, size_t size)
+{
+    using namespace hfjson;
+    Value document;
+    std::string text, why;
+    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why))
+    {
+        snprintf(result, size, "%s", why.c_str());
+        return 0;
+    }
+    if (document.kind != Value::Object || document.members.size() != CURRENCY_COUNT)
+    {
+        snprintf(result, size, "Expected exactly one point value for each of the five currencies.");
+        return 0;
+    }
+    unsigned loaded[CURRENCY_COUNT];
+    for (size_t i = 0; i < CURRENCY_COUNT; ++i)
+    {
+        const Value* value = document.Find(kCurrencyKeys[i]);
+        double number;
+        if (!value || !ReadConfigNumber(*value, 1, UINT32_MAX, true, &number))
+        {
+            snprintf(result, size, "%s must be a whole number from 1 to %u.", kCurrencyKeys[i], UINT32_MAX);
+            return 0;
+        }
+        loaded[i] = static_cast<unsigned>(number);
+    }
+    memcpy(points, loaded, sizeof loaded);
+    return 1;
+}
+
+extern "C" int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size)
+{
+    const auto path = ConfigPath(L"exchange-rates.json", result, size);
+    return !path.empty() && ReadExchangeRates(path, points, result, size);
+}
+
 static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuning[SMR_PERK_COUNT],
     char* result, size_t size)
 {
@@ -358,15 +399,12 @@ static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGro
     const std::string& path, std::array<unsigned, CURRENCY_COUNT>& price, EquipmentValues& values, std::string& why)
 {
     if (!EquipmentObject(object, path, why)) return false;
-    constexpr const char* currencies[CURRENCY_COUNT] = {
-        "requisition", "common_samples", "rare_samples", "super_samples", "forge_credits"
-    };
     bool priced = false;
     size_t choices = 0;
     for (const auto& member : object.members)
     {
         size_t c = 0;
-        while (c < CURRENCY_COUNT && member.first != currencies[c]) ++c;
+        while (c < CURRENCY_COUNT && member.first != kCurrencyKeys[c]) ++c;
         if (c < CURRENCY_COUNT)
         {
             double number;

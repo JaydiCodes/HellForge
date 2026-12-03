@@ -1,10 +1,12 @@
 #include <limits.h>
 
+static unsigned exchange_points[CURRENCY_COUNT] = {1, 50, 100, 200, 750};
+
 int SmrCurrencyItem(size_t i, SmrCurrency* out)
 {
     if (i >= CURRENCY_COUNT) return 0;
     AcquireSRWLockShared(&shop_lock);
-    *out = (SmrCurrency){kCurrencies[i].name, kCurrencies[i].points, currency_amount[i], currency_cap[i],
+    *out = (SmrCurrency){kCurrencies[i].name, exchange_points[i], currency_amount[i], currency_cap[i],
         exchange_ready && !shop_failed, exchange.pending || charge.state != CHARGE_IDLE};
     ReleaseSRWLockShared(&shop_lock);
     return 1;
@@ -14,9 +16,9 @@ int SmrExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, 
 {
     *debit = *credit = 0;
     if (from >= CURRENCY_COUNT || to >= CURRENCY_COUNT || from == to || !batches) return 0;
-    unsigned a = kCurrencies[from].points, b = kCurrencies[to].points;
+    unsigned a = exchange_points[from], b = exchange_points[to];
     while (b) { unsigned remainder = a % b; a = b; b = remainder; }
-    unsigned give = kCurrencies[to].points / a, receive = kCurrencies[from].points / a;
+    unsigned give = exchange_points[to] / a, receive = exchange_points[from] / a;
     if (batches > UINT_MAX / give || batches > UINT_MAX / receive) return 0;
     *debit = give * batches;
     *credit = receive * batches;

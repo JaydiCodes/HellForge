@@ -1,0 +1,7 @@
+{
+  "requisition": 1,
+  "common_samples": 50,
+  "rare_samples": 100,
+  "super_samples": 200,
+  "forge_credits": 750
+}

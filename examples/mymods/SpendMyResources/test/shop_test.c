@@ -412,6 +412,12 @@ int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char
     return 1;
 }
 int SmrEnsureModdedContentFile(char* result, size_t size) { ++modded_file_checks; return 1; }
+int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size)
+{
+    const unsigned configured[CURRENCY_COUNT] = {1, 50, 75, 200, 750};
+    memcpy(points, configured, sizeof configured);
+    return 1;
+}
 int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,
     SmrModdedEnemy* enemies, size_t* enemy_count, const char* const* builtin_enemy_names,
     size_t builtin_enemy_count, char* result, size_t size)
@@ -680,22 +686,22 @@ static void ResetExchange(void)
 static void TestExchanges(void)
 {
     unsigned debit, credit;
-    const unsigned points[] = {1, 50, 100, 200, 750};
+    const unsigned points[] = {1, 50, 75, 200, 750};
     CHECK(CURRENCY_COUNT == 5);
-    for (size_t i = 0; i < CURRENCY_COUNT; ++i) CHECK(kCurrencies[i].points == points[i]);
+    CHECK(SmrExchangeQuote(COMMON_SAMPLES, RARE_SAMPLES, 2, &debit, &credit) && debit == 6 && credit == 4);
     for (size_t from = 0; from < CURRENCY_COUNT; ++from)
         for (size_t to = 0; to < CURRENCY_COUNT; ++to)
         {
             if (from == to) { CHECK(!SmrExchangeQuote(from, to, 1, &debit, &credit)); continue; }
             ResetExchange();
             CHECK(SmrExchangeQuote(from, to, 1, &debit, &credit));
-            CHECK((uint64_t)debit * kCurrencies[from].points == (uint64_t)credit * kCurrencies[to].points);
+            CHECK((uint64_t)debit * points[from] == (uint64_t)credit * points[to]);
             unsigned before_from = saved_currency[from], before_to = saved_currency[to];
             CHECK(SmrExchange(&mod, from, to, 1));
             CHECK(!SmrExchange(&mod, from, to, 1) && wallet_writes == 0);
             CHECK(!BuyItem(0));
             SmrCurrency item;
-            CHECK(SmrCurrencyItem(from, &item) && item.pending);
+            CHECK(SmrCurrencyItem(from, &item) && item.points == points[from] && item.pending);
             Tick();
             CHECK(!exchange.pending && !shop_failed && wallet_writes == 1 && add_calls == 1);
             CHECK(saved_currency[from] == before_from - debit && saved_currency[to] == before_to + credit);
@@ -713,7 +719,7 @@ static void TestExchanges(void)
     CHECK(!SmrExchange(&mod, 4, 3, 4)); /* 60 super would exceed 100. */
     CHECK(!SmrExchange(&mod, 4, 0, 54)); /* 40,500 Req would exceed 50,000. */
     CHECK(!SmrExchange(&mod, 4, 1, 27)); /* 405 common would exceed 500. */
-    CHECK(!SmrExchange(&mod, 4, 2, 11)); /* 165 rare would exceed 250. */
+    CHECK(!SmrExchange(&mod, 4, 2, 16)); /* 160 rare would exceed 250. */
     SetAmount(kCurrencies[3].id, 55);
     Tick();
     CHECK(SmrExchange(&mod, 4, 3, 3)); /* Exactly at the cap is allowed. */
@@ -2179,7 +2185,7 @@ static void TestInventoryLayouts(void)
     puts("PASS inventory layouts: original, relocated, mixed pins rejected, expanded records and status.");
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
     size_t silo = PriceIndex("MS-11 Solo Silo");
     image = VirtualAlloc(NULL, 0x3480000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -2240,6 +2246,11 @@ int main(void)
         *(uint32_t*)(profile + 0x40) == HF_ITEM_R36_ERUPTOR &&
         *(uint32_t*)(profile + 0x4C) == 0x4FB52679u);
     CHECK(Amount(REQUISITION) == 5000);
+    if (argc == 2 && !strcmp(argv[1], "--exchange"))
+    {
+        TestExchanges();
+        return 0;
+    }
     CHECK(!BuyItem(PRICE_COUNT));
     TestReadyGate();
     TestExpandedCatalog();

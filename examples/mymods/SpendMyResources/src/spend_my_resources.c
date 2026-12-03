@@ -66,6 +66,10 @@ int SmrInit(const HfApi* api, HfMod* mod)
     }
     for (size_t i = 0; i < PRICE_COUNT; ++i) kLoadoutPrices[i].requisition = prices[i];
     api->log(mod, "Loaded prices.json (%u built-in items).", (unsigned)PRICE_COUNT);
+    if (!SmrLoadExchangeRates(exchange_points, detail, sizeof detail))
+        api->log(mod, "Cannot load exchange-rates.json: %s Using default exchange rates.", detail);
+    else
+        api->log(mod, "Loaded exchange-rates.json.");
     detail[0] = '\0';
     if (!SmrLoadUpgradeConfig(upgrade_tuning, detail, sizeof detail))
         api->log(mod, "Cannot load destroyer-upgrades.json: %s Destroyer upgrades disabled.", detail);

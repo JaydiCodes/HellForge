@@ -258,7 +258,7 @@ if($SpendMyResources){
     }
     Copy-Item -LiteralPath (Join-Path $project 'data\forge-credits\currency-icon.png') -Destination (Join-Path $imageOut 'Forge_Credit.png') -Force
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
-    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $mod 'prices.json'),(Join-Path $mod 'destroyer-upgrades.json'),(Join-Path $mod 'helldiver-upgrades.json'),(Join-Path $mod 'kill-rewards.json'),(Join-Path $mod 'equipment-upgrades.json'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $mod 'prices.json'),(Join-Path $mod 'destroyer-upgrades.json'),(Join-Path $mod 'helldiver-upgrades.json'),(Join-Path $mod 'kill-rewards.json'),(Join-Path $mod 'equipment-upgrades.json'),(Join-Path $mod 'exchange-rates.json'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
     Write-Output "Built standalone mod: $dll"
     if($Test){
@@ -279,7 +279,7 @@ if($SpendMyResources){
         & $zig c++ -target x86_64-windows-gnu -O1 -std=c++17 -Wall -Werror -I (Join-Path $project 'native/mod-sdk') -I $editor -I $objects `
             (Join-Path $mod 'test/prices_test.cpp') (Join-Path $src 'config\config_path.cpp') -o $pricesTest
         if($LASTEXITCODE){throw 'The price list fixture did not compile.'}
-        & $pricesTest (Join-Path $out 'prices.json') (Join-Path $out 'destroyer-upgrades.json') (Join-Path $out 'helldiver-upgrades.json') (Join-Path $out 'kill-rewards.json') (Join-Path $out 'equipment-upgrades.json')
+        & $pricesTest (Join-Path $out 'prices.json') (Join-Path $out 'destroyer-upgrades.json') (Join-Path $out 'helldiver-upgrades.json') (Join-Path $out 'kill-rewards.json') (Join-Path $out 'equipment-upgrades.json') (Join-Path $out 'exchange-rates.json')
         if($LASTEXITCODE){throw 'The price list fixture failed.'}
         $moddedContentTest=Join-Path $testOut 'modded_content_test.exe'
         & $zig c++ -target x86_64-windows-gnu -O1 -std=c++17 -Wall -Werror -Wno-unused-parameter `

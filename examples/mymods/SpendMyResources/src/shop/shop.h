@@ -206,6 +206,7 @@ typedef struct SmrKillSummary {
     int abandoned;
 } SmrKillSummary;
 void SmrLastKillSummary(SmrKillSummary* out);
+int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size);
 int SmrCurrencyItem(size_t i, SmrCurrency* out);
 int SmrExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, unsigned* credit);
 int SmrExchange(HfMod* mod, size_t from, size_t to, unsigned batches);

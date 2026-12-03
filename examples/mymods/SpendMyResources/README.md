@@ -46,6 +46,16 @@ configuration disables the affected feature and is reported in `mod-jaydicodes.s
 | `kill-rewards.json` | Requisition rewards for enemies. |
 | `modded-content.json` | Local support for equipment and enemies from other mods. |
 
+### Changing Spend My Resources exchange rates
+
+1. Close the game and open `exchange-rates.json` beside `spend_my_resources.dll` in the mod folder.
+2. Set the point value of one unit of each currency. Keep all five keys and use whole numbers from 1 to 4294967295.
+3. Restart the game and open the exchange on the ship (`F2` by default) to see the new rates.
+
+One batch trades equal point totals in the smallest whole units. For example, with `common_samples` at `60` and
+`rare_samples` at `90`, one batch trades three common samples for two rare samples, or two rare for three common.
+If the file is missing or invalid, the mod logs the reason and uses all five default rates.
+
 Keep supplied names and JSON keys unchanged. Restart the game session after editing.
 
 ## Currency wallet

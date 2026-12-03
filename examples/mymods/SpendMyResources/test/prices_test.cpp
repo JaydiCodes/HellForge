@@ -7,6 +7,46 @@
 
 #define CHECK(test) do { if (!(test)) { printf("FAIL line %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 
+static void TestExchangeRates(const std::wstring& shippedPath, const std::wstring& path)
+{
+    using namespace hfjson;
+    char result[256] = {};
+    unsigned points[CURRENCY_COUNT] = {};
+    CHECK(ReadExchangeRates(shippedPath, points, result, sizeof result));
+    const unsigned defaults[] = {1, 50, 100, 200, 750};
+    CHECK(!memcmp(points, defaults, sizeof points));
+
+    Value valid;
+    std::string why;
+    CHECK(Parse(R"({"rare_samples":90,"forge_credits":4294967295,"super_samples":200,"common_samples":60,"requisition":2})",
+        &valid, &why));
+    CHECK(WriteAtomically(path, Write(valid)) && ReadExchangeRates(path, points, result, sizeof result));
+    const unsigned custom[] = {2, 60, 90, 200, UINT32_MAX};
+    CHECK(!memcmp(points, custom, sizeof points));
+    for (const char* invalid : {"0", "-1", "2.5", "1e2", "\"10\"", "4294967296"})
+    {
+        Value document = valid, value;
+        CHECK(Parse(invalid, &value, &why));
+        document.At("common_samples") = Value::MakeNumber(25, true);
+        document.At("forge_credits") = value;
+        CHECK(WriteAtomically(path, Write(document)));
+        CHECK(!ReadExchangeRates(path, points, result, sizeof result) && strstr(result, "forge_credits"));
+        CHECK(!memcmp(points, custom, sizeof points));
+    }
+    valid.Erase("rare_samples");
+    for (const char* replacement : {"", "forge_credits", "typo"})
+    {
+        Value document = valid;
+        if (*replacement) document.members.emplace_back(replacement, Value::MakeNumber(1, true));
+        CHECK(WriteAtomically(path, Write(document)));
+        CHECK(!ReadExchangeRates(path, points, result, sizeof result) && result[0]);
+    }
+    CHECK(DeleteFileW(path.c_str()));
+    CHECK(!ReadExchangeRates(path, points, result, sizeof result) && result[0]);
+    CHECK(!memcmp(points, custom, sizeof points));
+    puts("PASS exchange rates: shipped defaults, custom points, and no partial updates for invalid files.");
+}
+
 static void TestUpgradeConfig(const std::wstring& shippedPath, const std::wstring& tempPath)
 {
     using namespace hfjson;
@@ -347,12 +387,19 @@ int main(int argc, char** argv)
     using namespace hfjson;
     const bool pricesOnly = argc == 3 && !strcmp(argv[1], "--prices");
     const bool equipmentOnly = argc == 3 && !strcmp(argv[1], "--equipment");
-    CHECK(argc == 6 || pricesOnly || equipmentOnly);
+    const bool exchangeOnly = argc == 3 && !strcmp(argv[1], "--exchange");
+    CHECK(argc == 7 || pricesOnly || equipmentOnly || exchangeOnly);
+    wchar_t temp[MAX_PATH], file[MAX_PATH];
+    CHECK(GetTempPathW(MAX_PATH, temp) && GetTempFileNameW(temp, L"smr", 0, file));
+    const std::wstring path = file;
+    if (exchangeOnly || argc == 7)
+    {
+        TestExchangeRates(Wide(argv[exchangeOnly ? 2 : 6]), path);
+        if (exchangeOnly) return 0;
+    }
     if (!pricesOnly)
     {
-        wchar_t equipmentTemp[MAX_PATH], equipmentFile[MAX_PATH];
-        CHECK(GetTempPathW(MAX_PATH, equipmentTemp) && GetTempFileNameW(equipmentTemp, L"smr", 0, equipmentFile));
-        TestEquipmentConfig(Wide(argv[equipmentOnly ? 2 : 5]), equipmentFile);
+        TestEquipmentConfig(Wide(argv[equipmentOnly ? 2 : 5]), path);
         if (equipmentOnly) return 0;
     }
     const char* names[PRICE_COUNT];
@@ -370,9 +417,6 @@ int main(int argc, char** argv)
     CHECK(ReadFile(pricePath, &shippedText) && Parse(shippedText, &shipped, &shippedError));
     for (size_t i = 0; i < PRICE_COUNT; ++i) CHECK(prices[i] == shipped.GetNumber(names[i]));
 
-    wchar_t temp[MAX_PATH], file[MAX_PATH];
-    CHECK(GetTempPathW(MAX_PATH, temp) && GetTempFileNameW(temp, L"smr", 0, file));
-    const std::wstring path = file;
     Value valid;
     valid.kind = Value::Object;
     for (size_t i = 0; i < PRICE_COUNT; ++i) valid.At(names[i]) = Value::MakeNumber(1375 + i, true);
