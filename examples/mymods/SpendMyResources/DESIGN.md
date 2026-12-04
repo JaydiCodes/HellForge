@@ -1,10 +1,33 @@
 TODO:
+- On mod load (config files)
+  - Check for existing JSON files in installation folder
+  - If existing, check against blueprint values
+  - If files are exact match, delete in installation folder and continue with creation in userdata
+  - If files do not match, move existing file into userdata folder
+    - When this happens, compare the two and attempt to merge changes with existing file having priority
+    - If successful, continue
+    - If not successful or able
+      - create a backup of the existing file
+      - create working file
+      - notify player of this issue with UI pop up in game, and that it requires attention.
+- Update F3 UI
+  - Should open with config window
+    - Configuration UI for all config values
+      - Tabs to switch between sections (config files)
+        - Sections in config files can be communicated as Tree-view dropdowns
+  - Has a button to allow and switch to adjusting UI panel positions
+    - Pressing escape or F3 again goes back to main config window
+    - Pressing again at this point closes the main config window
+- Support modded strategems in extra slot?
+- public facing calls for other mods to add or deduct values from wallet
+- public facing calls for other mods to adjust configuration values
+- Are we able to enable host pushing config changes to other players?
 - Upgrades: Stratagems
 - Random free loadout button
 - Delay between kills and showing req gain
-  - Sound played as counter goes up
+  - Sound played as req counter goes up
 
-- **Spend samples, Req or FC (Forge Credits) to empower weapons / strats for one operation**
+- **Empower strats for one operation**
 	- Strats
 		- Eagles
     		- Elite: +1 Use

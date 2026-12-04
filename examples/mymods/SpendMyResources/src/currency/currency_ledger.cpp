@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include "json.h"
 #include "currency_ledger.h"
+#include "../config/config_path.h"
 #include <limits>
 
 static std::wstring ledgerPath;
@@ -35,18 +36,6 @@ static std::string ActiveProfile(const char* logs)
     return {};
 }
 
-static std::wstring WalletFolder()
-{
-    DWORD needed = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-    if (!needed) return {};
-    std::wstring folder(needed, L'\0');
-    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", &folder[0], needed);
-    if (!length || length >= needed) return {};
-    folder.resize(length);
-    // HellForge redirects this to its game user data, including the sandbox's copy-back.
-    return folder + L"\\SpendMyResources";
-}
-
 static std::wstring WalletPath(const std::wstring& folder, const std::string& profile)
 {
     uint64_t key = UINT64_C(14695981039346656037);
@@ -77,7 +66,7 @@ extern "C" int SmrOpenLedger(const char* logs, const SmrWallet* initial, SmrWall
         snprintf(result, size, "Cannot identify the active offline profile.");
         return 0;
     }
-    const std::wstring folder = WalletFolder();
+    const std::wstring folder = SmrUserDataFolder();
     if (folder.empty() || (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS))
     {
         snprintf(result, size, "Cannot open the wallet folder in HellForge's game user data.");

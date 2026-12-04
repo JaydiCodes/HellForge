@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../config/config_path.h"
 #include "json.h"
 #include <algorithm>
 #include <cmath>
@@ -79,17 +80,8 @@ void InitPanelPositions()
     hf_overlay_hotkey = VK_F2;
     hf_overlay_key_label = "F2";
     layoutHotkey = VK_F3;
-    DWORD needed = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-    if (needed)
-    {
-        std::wstring folder(needed, L'\0');
-        DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", &folder[0], needed);
-        if (length && length < needed)
-        {
-            folder.resize(length);
-            panelPositionsPath = folder + L"\\SpendMyResources\\ui-layout.json";
-        }
-    }
+    const auto folder = SmrUserDataFolder();
+    if (!folder.empty()) panelPositionsPath = folder + L"\\ui-layout.json";
 }
 
 static unsigned ReadShortcut(const hfjson::Value& document, const char* name, unsigned fallback)

@@ -22,7 +22,7 @@ static int wallet_exists, wallet_refused, wallet_writes;
 static SmrWallet stored_wallet;
 #define saved_currency (stored_wallet.amount)
 #define saved_wallet (saved_currency[0])
-static int prices_refused, subscription_calls, modded_file_checks;
+static int prices_refused, subscription_calls, config_file_checks;
 static HfEventCallback entities_ready_callback;
 static int input_result = 1, hook_refused;
 static uintptr_t last_button, last_input, unreadable_at;
@@ -405,13 +405,13 @@ int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char
     for (size_t i = 0; i < count; ++i)
     {
         CHECK(!strcmp(names[i], kLoadoutPrices[i].name));
-        /* Use the fixture's prices, independently of the shipped prices.json. */
+        /* Use the fixture's prices, independently of the price blueprint. */
         prices[i] = i == PriceIndex("R-36 Eruptor") ? 750 :
             i == PriceIndex("MS-11 Solo Silo") ? 2000 : i < 62 ? 500 : 0;
     }
     return 1;
 }
-int SmrEnsureModdedContentFile(char* result, size_t size) { ++modded_file_checks; return 1; }
+void SmrEnsureConfigFiles(HfMod* mod) { ++config_file_checks; }
 int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size)
 {
     const unsigned configured[CURRENCY_COUNT] = {1, 50, 75, 200, 750};
@@ -1673,14 +1673,17 @@ static void TestExtraSlot(void)
     PutPointer(EXTRA_OWNER, history);
     Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
     HfStratagemSettings rows[] = {
-        {.type = type, .stable_id = 1, .code_length = 6, .uses = 3, .delivery = 2, .package = 101, .hud_type = HUD_SUPPORT},
+        {.type = type, .stable_id = 1, .code_length = 6, .uses = 3, .delivery = 2, .package = 0x2947AFE42093062Full,
+            .hud_type = HUD_SUPPORT},
         {.type = HF_STRATAGEM_ORBITAL_PRECISION_STRIKE, .stable_id = 2, .code_length = 3, .uses = UINT32_MAX, .delivery = 1},
         {.type = HF_STRATAGEM_EAGLE_AIRSTRIKE, .stable_id = 3, .code_length = 4, .uses = 2, .delivery = DELIVERY_EAGLE},
         {.type = HF_STRATAGEM_AG16_GATLING_SENTRY, .stable_id = 4, .code_length = 5, .uses = UINT32_MAX,
             .delivery = 2, .hud_type = HUD_DEFENSIVE},
         {.type = HF_STRATAGEM_EAGLE_500KG_BOMB, .stable_id = 5, .code_length = 5, .uses = 2, .delivery = DELIVERY_EAGLE,
-            .package = 103},
+            .package = 0x9BC33B7058A2BD5Aull},
         {.type = HF_STRATAGEM_EAGLE_REARM, .stable_id = 6, .code_length = 4, .uses = UINT32_MAX, .delivery = DELIVERY_REARM},
+        {.type = HF_STRATAGEM_EAGLE_STRAFING_RUN, .stable_id = 7, .code_length = 4, .uses = 4, .delivery = DELIVERY_EAGLE,
+            .package = 0x2C26BC4C6592FA14ull},
     };
     uint64_t variant[] = {2, 0, 0, 102};
     ptr = variant;
@@ -1702,6 +1705,7 @@ static void TestExtraSlot(void)
     CHECK(!SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, 0));
     CHECK(!SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, HF_STRATAGEM_EAGLE_REARM));
     session_role = HF_SESSION_HOST;
+    CHECK(!SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, HF_STRATAGEM_EAGLE_STRAFING_RUN));
     CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, type));
     CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_NONE, 0));
     unsigned total, price[CURRENCY_COUNT];
@@ -2211,9 +2215,9 @@ int main(int argc, char** argv)
     api.get_stat = GetStat; api.set_stat = SetStat;
     api.heal = Heal; api.heal_limb = HealLimb;
     prices_refused = 1;
-    CHECK(SmrInit(&api, &mod) != 0 && !subscription_calls && modded_file_checks == 1);
+    CHECK(SmrInit(&api, &mod) != 0 && !subscription_calls && config_file_checks == 1);
     prices_refused = 0;
-    CHECK(SmrInit(&api, &mod) == 0 && modded_file_checks == 2);
+    CHECK(SmrInit(&api, &mod) == 0 && config_file_checks == 2);
     CHECK(entities_ready_callback);
     entities_ready_callback(&mod, HF_EVENT_ENTITIES_READY, NULL);
     pins_match = 0;

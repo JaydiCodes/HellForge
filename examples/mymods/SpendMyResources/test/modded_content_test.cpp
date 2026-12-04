@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cstdio>
+#include <cstdarg>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -36,7 +37,18 @@ static HfContent kContent[] = {
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 
-static void Log(HfMod*, const char*, ...) {}
+static std::string logText;
+static void Log(HfMod*, const char* format, ...)
+{
+    char line[512];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    logText += line;
+    logText += '\n';
+}
+static const char* ModFolder(HfMod*) { return kFolderPath.c_str(); }
 static int Mods(HfMod*, uint32_t index, HfModInfo* out)
 {
     if (index) return 0;
@@ -79,36 +91,69 @@ static void WriteFile(const std::wstring& path, const char* text)
     CHECK(hfjson::WriteAtomically(path, text));
 }
 
-int main()
+static void CheckSeeding(HfMod* mod, const std::wstring& legacy, const std::wstring& userData,
+    const std::vector<std::wstring>& blueprints)
 {
-    const std::wstring folder = TestFolder();
-    const std::wstring executable_folder = folder.substr(0, folder.find_last_of(L'\\'));
-    const std::wstring catalog_path = executable_folder + L"\\modded-content.json";
-    const std::wstring price_path = executable_folder + L"\\prices.json";
-    const std::wstring reward_path = executable_folder + L"\\kill-rewards.json";
-    const std::wstring mod_path = folder + L"\\spend-my-resources.json";
-    CHECK(GetFileAttributesW(catalog_path.c_str()) == INVALID_FILE_ATTRIBUTES);
-    CHECK(GetFileAttributesW(price_path.c_str()) == INVALID_FILE_ATTRIBUTES);
-    CHECK(GetFileAttributesW(reward_path.c_str()) == INVALID_FILE_ATTRIBUTES);
-    CHECK(GetFileAttributesW(mod_path.c_str()) == INVALID_FILE_ATTRIBUTES);
-    char result[256] = {};
-    CHECK(SmrEnsureModdedContentFile(result, sizeof result));
-    std::string contents;
-    CHECK(hfjson::ReadFile(catalog_path, &contents) && contents == "{}\n");
-    WriteFile(catalog_path, "{\"author.test-pack\":{\"enemies\":{\"brute\":25},\"weapons\":{\"rifle\":750},"
-        "\"stratagems\":{\"gunship\":1500}},\"author.missing\":{\"weapons\":{\"ghost\":500}}}");
-    CHECK(SmrEnsureModdedContentFile(result, sizeof result));
-    CHECK(hfjson::ReadFile(catalog_path, &contents) && contents.find("\"brute\":25") != std::string::npos);
-    WriteFile(price_path, "{\"author.test-pack:rifle\":900}");
-    WriteFile(reward_path, "{\"author.test-pack:brute\":45}");
-    WriteFile(mod_path, "{\"enemies\":{\"brute\":35},\"weapons\":{\"rifle\":850}}");
+    SmrEnsureConfigFiles(mod);
+    std::string actual, expected;
+    for (const auto& source : blueprints)
+    {
+        const auto name = source.substr(source.find_last_of(L'\\') + 1);
+        const auto path = userData + L"\\" + name;
+        CHECK(hfjson::ReadFile(source, &expected) && hfjson::ReadFile(path, &actual) && actual == expected);
+        CHECK(GetFileAttributesW((legacy + L"\\" + name).c_str()) == INVALID_FILE_ATTRIBUTES);
+        WriteFile(path, "player edit");
+    }
 
+    const auto oldPrices = legacy + L"\\prices.json";
+    const auto prices = userData + L"\\prices.json";
+    const auto catalog = userData + L"\\modded-content.json";
+    WriteFile(oldPrices, "legacy edit");
+    CHECK(DeleteFileW(prices.c_str()) && DeleteFileW(catalog.c_str()));
+    SmrEnsureConfigFiles(mod);
+    CHECK(hfjson::ReadFile(prices, &actual) && actual == "legacy edit");
+    CHECK(hfjson::ReadFile(oldPrices, &actual) && actual == "legacy edit");
+    WriteFile(oldPrices, "later legacy edit");
+    SmrEnsureConfigFiles(mod);
+    for (const auto& source : blueprints)
+    {
+        const auto name = source.substr(source.find_last_of(L'\\') + 1);
+        CHECK(hfjson::ReadFile(userData + L"\\" + name, &actual));
+        if (name == L"modded-content.json") CHECK(hfjson::ReadFile(source, &expected) && actual == expected);
+        else CHECK(actual == (name == L"prices.json" ? "legacy edit" : "player edit"));
+    }
+    CHECK(logText.empty());
+    CHECK(DeleteFileW(oldPrices.c_str()));
+}
+
+int main(int argc, char** argv)
+{
+    CHECK(argc == 8);
+    const std::wstring folder = TestFolder();
+    CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", folder.c_str()));
+    const std::wstring userData = folder + L"\\SpendMyResources";
+    const std::wstring catalog_path = userData + L"\\modded-content.json";
+    const std::wstring price_path = userData + L"\\prices.json";
+    const std::wstring reward_path = userData + L"\\kill-rewards.json";
+    const std::wstring mod_path = folder + L"\\spend-my-resources.json";
     HfApi api = {};
     api.log = Log;
+    api.mod_folder = ModFolder;
     api.mods = Mods;
     api.content = Content;
     api.find = Find;
     HfMod mod = {&api};
+    std::vector<std::wstring> blueprints;
+    for (int i = 1; i < argc; ++i) blueprints.push_back(hfjson::Wide(argv[i]));
+    CheckSeeding(&mod, folder, userData, blueprints);
+    puts("PASS config files: blueprint bytes, missing-file repair, legacy import, and existing edits preserved.");
+
+    WriteFile(catalog_path, "{\"author.test-pack\":{\"enemies\":{\"brute\":25},\"weapons\":{\"rifle\":750},"
+        "\"stratagems\":{\"gunship\":1500}},\"author.missing\":{\"weapons\":{\"ghost\":500}}}");
+    WriteFile(price_path, "{\"author.test-pack:rifle\":900}");
+    WriteFile(reward_path, "{\"author.test-pack:brute\":45}");
+    WriteFile(mod_path, "{\"enemies\":{\"brute\":35},\"weapons\":{\"rifle\":850}}");
+    char result[256] = {};
     AccessItem items[SMR_MAX_RESTRICTED_ITEMS] = {};
     const char* keys[SMR_MAX_RESTRICTED_ITEMS] = {};
     for (size_t i = 0; i < SMR_BUILTIN_PRICE_COUNT; ++i) keys[i] = "vanilla";
@@ -128,11 +173,19 @@ int main()
     CHECK(enemies[0].resource == UINT64_C(0x12345678) && !strcmp(enemies[0].key, kEnemy) &&
         enemies[0].value == 45);
 
-    CHECK(DeleteFileW(catalog_path.c_str()) && DeleteFileW(price_path.c_str()) &&
-        DeleteFileW(reward_path.c_str()) && DeleteFileW(mod_path.c_str()));
+    CHECK(DeleteFileW(catalog_path.c_str()));
     CHECK(CreateDirectoryW(catalog_path.c_str(), nullptr));
-    CHECK(!SmrEnsureModdedContentFile(result, sizeof result) && result[0]);
+    logText.clear();
+    SmrEnsureConfigFiles(&mod);
+    CHECK(logText.find("Cannot create modded-content.json") != std::string::npos);
     CHECK(RemoveDirectoryW(catalog_path.c_str()));
+    for (const auto& source : blueprints)
+    {
+        const auto name = source.substr(source.find_last_of(L'\\') + 1);
+        if (name != L"modded-content.json") CHECK(DeleteFileW((userData + L"\\" + name).c_str()));
+    }
+    CHECK(RemoveDirectoryW(userData.c_str()));
+    CHECK(DeleteFileW(mod_path.c_str()));
     CHECK(RemoveDirectoryW(folder.c_str()));
     puts("PASS modded content: identity resolution, missing mods, layered mod and player overrides.");
     return 0;

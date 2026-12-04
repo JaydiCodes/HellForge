@@ -11,7 +11,11 @@ from pathlib import Path
 
 
 def read_literal(path):
-    source = re.sub(r"\A(?:\s*--[^\n]*\n)*\s*", "", Path(path).read_text(encoding="utf-8")).strip()
+    return parse_literal(Path(path).read_text(encoding="utf-8"), path)
+
+
+def parse_literal(text, path):
+    source = re.sub(r"\A(?:\s*--[^\n]*\n)*\s*", "", text).strip()
     if not source.startswith("return "):
         raise ValueError("Expected a returned Lua literal: " + str(path))
     token = re.compile(r'\s*("(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|nil|[{}\[\]=,])')

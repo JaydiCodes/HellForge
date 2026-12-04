@@ -55,6 +55,24 @@ Two mods changing the same field is not a refusal. SDK edits that collide are re
 `modloader.log`, and stats files in the later mod's log and on the Mods page ([which one
 stays](concepts.md#load-order-and-conflicts)).
 
+### Check base stratagem packages before checkout
+
+To find base stratagems that can hit a `load_package` catalogue refusal in an extra slot, run this from a HellForge source checkout matching your loader:
+
+```powershell
+py scripts\CheckStratagemPackages.py "<HD2Runtime mod folder>" --all
+```
+
+The check reads HD2Runtime's stratagem slot metadata without starting the game, requesting packages or spending currency. You can also pass `domains/stratagem_slots.lua` from a matching HD2Runtime checkout.
+
+| Result | Meaning |
+|---|---|
+| `MISSING` | At least one recorded dependency is absent from this HellForge catalogue. The row lists the missing hashes. |
+| `LISTED` | All recorded dependencies are in the catalogue. This does not test level variants, assets added by mods, player eligibility or deployment. |
+| `UNKNOWN` | The dependency record is incomplete or absent. This includes mission-only rows. |
+
+Omit `--all` to print only missing rows. The exit code is `1` for known gaps, `0` for no known gaps, or `2` for invalid input.
+
 ## Crashes
 
 The loader does not catch a mod's crash, so the game ends. Then:

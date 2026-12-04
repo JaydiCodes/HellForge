@@ -113,29 +113,6 @@ folder gained files, is switched off until you switch it on here. Only switch it
 
 The page saves its switches, order and pack options in `mods/hellforge-mods.json`.
 
-### Changing Spend My Resources shortcuts
-
-1. Press `F3` to open the panel layout screen.
-2. Choose **Exchange key** and **Layout key**. The defaults are `F2` and `F3`; changes save and apply immediately.
-3. Drag panels to reposition them. Press the layout key or `Esc` to save positions and close the screen.
-
-Choose different keys for the two shortcuts and avoid keys used by other overlays. To reset them without opening the
-screen, close the game and remove `exchange_key` and `layout_key` from
-`userdata/environment/Local/SpendMyResources/ui-layout.json` in your HellForge installation.
-
-Spend My Resources uses `mods/hellforge-editor/game-icons.bin` for game icons, including when installed as a zip.
-If the cache is missing or unreadable, it uses fallback icons and named stratagem tiles.
-
-### Changing the Unbalance Pass menu key
-
-1. Open the mod's menu on your ship or in a mission. The default key is `F7`.
-2. Select a key from **Menu key**. It saves and applies immediately.
-
-Use `F1`, `F4`, `F7`, `F11` or `F12`. If another overlay uses the same key, choose a different one.
-
-To reset the key without opening the menu, close the game and edit
-`userdata/environment/Local/hellforge-jedsdeads-unbalance-pass.json` in your HellForge installation. Remove `menu_key` or
-set it to `F7`, keeping the other settings. The mod creates the file on startup if it is missing.
 
 ## Changing mods while you play
 

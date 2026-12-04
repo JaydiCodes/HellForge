@@ -54,8 +54,7 @@ int SmrInit(const HfApi* api, HfMod* mod)
         return 1;
     }
     char detail[256];
-    if (!SmrEnsureModdedContentFile(detail, sizeof detail))
-        api->log(mod, "%s", detail);
+    SmrEnsureConfigFiles(mod);
     const char* names[PRICE_COUNT];
     unsigned prices[PRICE_COUNT];
     for (size_t i = 0; i < PRICE_COUNT; ++i) names[i] = kLoadoutPrices[i].name;

@@ -183,7 +183,7 @@ int SmrCheckoutComplete(void);
 int SmrTakeCheckoutRequest(void);
 void SmrFinishCheckout(int ready);
 int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char* result, size_t size);
-int SmrEnsureModdedContentFile(char* result, size_t size);
+void SmrEnsureConfigFiles(HfMod* mod);
 int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,
     SmrModdedEnemy* enemies, size_t* enemy_count, const char* const* builtin_enemy_names,
     size_t builtin_enemy_count, char* result, size_t size);

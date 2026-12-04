@@ -12,7 +12,10 @@ mission; purchased upgrades apply to one mission.
 
 - HellForge mod SDK 16 and game build `25480438`.
 - In co-op, every player should use the same mod version and configuration.
-- Orbital Laser cannot currently be granted through Extra Stratagem Slot. Use a native stratagem slot for it.
+- Extra Stratagem Slot hides base stratagems whose package HellForge's mod loader does not list, because HellForge
+  refuses to load them for mods. This is a HellForge issue. Affected stratagems include Eagle Strafing Run, Orbital
+  Laser, the sentries, the FRVs, the Bastion, the Grenadier Battlement and the Shield Generator Relay. Use a native
+  stratagem slot for them.
 
 ## Installation
 
@@ -34,12 +37,16 @@ The native four-slot loadout remains unchanged.
 
 ## Configuration
 
-Edit these files beside the installed mod DLL, then restart the game. Back up edits before updating SMR. Invalid
-configuration disables the affected feature and is reported in `mod-jaydicodes.spend-my-resources.log`.
+Run the mod once, then close the game. Edit the files in `userdata/environment/Local/SpendMyResources` under your HellForge installation and restart to apply changes.
+
+SMR creates only missing settings. It copies a matching file from beside the installed DLL if present; otherwise it uses the built-in default.
+When updating an older installation, back up your edited files before replacing the mod folder.
+Invalid settings are reported in the mod log.
 
 | File | Controls |
 |---|---|
 | `prices.json` | Restricted equipment prices. |
+| `exchange-rates.json` | Relative values of the five currencies. |
 | `destroyer-upgrades.json` | Upgrade prices and effects. |
 | `helldiver-upgrades.json` | Helldiver upgrade prices and effects. |
 | `equipment-upgrades.json` | Equipment upgrade prices and weapon effects. |
@@ -48,7 +55,7 @@ configuration disables the affected feature and is reported in `mod-jaydicodes.s
 
 ### Changing Spend My Resources exchange rates
 
-1. Close the game and open `exchange-rates.json` beside `spend_my_resources.dll` in the mod folder.
+1. Close the game and open `exchange-rates.json` in the user-data folder above.
 2. Set the ratio value of one unit of each currency. Keep all five keys and use whole numbers from 1 to 4294967295.
 3. Restart the game and open the exchange on the ship (`F2` by default) to see the new rates.
 
@@ -121,7 +128,7 @@ To add support locally for a mod that lacks the file:
 1. Enable SMR and the content mod.
 2. Open SMR's log in the launcher Console.
 3. Find `Uncatalogued mod content:` and copy registered weapon, stratagem, or enemy names.
-4. Open `modded-content.json` beside `spend_my_resources.dll`.
+4. Close the game and open `modded-content.json` in SMR's user-data folder.
 5. Add a group under the content mod's manifest `id`, preserving existing entries.
 6. Save and restart the game with both mods enabled.
 

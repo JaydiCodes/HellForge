@@ -1,7 +1,6 @@
 #include "json.h"
 #include "config_path.h"
 #include "../shop/shop.h"
-#include <windows.h>
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -233,45 +232,6 @@ static void ApplyDynamicOverrides(HfMod* caller, const HfApi* api, const std::ws
                 prices ? "price" : "kill reward", member.first.c_str());
     }
 }
-}
-
-extern "C" int SmrEnsureModdedContentFile(char* result, size_t size)
-{
-    const auto path = ConfigPath(L"modded-content.json", result, size);
-    if (path.empty()) return 0;
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
-        FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-    {
-        const DWORD error = GetLastError();
-        if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS)
-        {
-            const DWORD attributes = GetFileAttributesW(path.c_str());
-            if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) return 1;
-        }
-        snprintf(result, size, "Cannot create modded-content.json (Windows error %lu).", error);
-        return 0;
-    }
-
-    const char contents[] = "{}\n";
-    DWORD written = 0;
-    const bool wrote = WriteFile(file, contents, sizeof contents - 1, &written, nullptr) != 0;
-    if (!wrote || written != sizeof contents - 1)
-    {
-        const DWORD error = wrote ? ERROR_WRITE_FAULT : GetLastError();
-        FILE_DISPOSITION_INFO remove = {TRUE};
-        const bool removed = SetFileInformationByHandle(file, FileDispositionInfo, &remove, sizeof remove) != 0;
-        CloseHandle(file);
-        snprintf(result, size, "Cannot write modded-content.json (Windows error %lu)%s.",
-            error, removed ? "" : "; incomplete file could not be removed");
-        return 0;
-    }
-    if (!CloseHandle(file))
-    {
-        snprintf(result, size, "Cannot close modded-content.json (Windows error %lu).", GetLastError());
-        return 0;
-    }
-    return 1;
 }
 
 extern "C" int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,

@@ -94,6 +94,6 @@ int main()
     CHECK(ReadFile(profile, &text) && text == original);
 
     for (const auto& path : {ready, profile, first, second}) CHECK(DeleteFileW(path.c_str()));
-    for (const auto& folder : {WalletFolder(), local, game, backend, root}) CHECK(RemoveDirectoryW(folder.c_str()));
+    for (const auto& folder : {SmrUserDataFolder(), local, game, backend, root}) CHECK(RemoveDirectoryW(folder.c_str()));
     puts("PASS currency ledger: seed, reopen, sandbox path, per-profile isolation, invalid data refused, atomic save failure, profile unchanged");
 }

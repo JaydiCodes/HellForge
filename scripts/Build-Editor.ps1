@@ -58,13 +58,6 @@ $out=if($SpendMyResources){Join-Path $project 'artifacts/SpendMyResources'}elsei
     Join-Path $project 'artifacts\UnbalancePass'
 }else{Join-Path $project 'artifacts/editor/hellforge-editor'}
 New-Item -ItemType Directory $out -Force|Out-Null
-$moddedContent=Join-Path $out 'modded-content.json'
-if($SpendMyResources -and (Test-Path -LiteralPath $moddedContent)){
-    # The mod recreates an empty placeholder beside its DLL whenever the overlay tests load it from the output
-    # folder; that is safe to remove. Only a file someone has edited needs a person to move it out.
-    if(([IO.File]::ReadAllText($moddedContent)).Trim() -eq '{}'){Remove-Item -LiteralPath $moddedContent}
-    else{throw 'Move the existing modded-content.json out of the output folder before building; it must not be distributed.'}
-}
 $sources=@('imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_demo.cpp','backends/imgui_impl_win32.cpp','backends/imgui_impl_dx11.cpp','backends/imgui_impl_dx12.cpp')|ForEach-Object {Join-Path $imgui $_}
 $common=@('-target','x86_64-windows-gnu','-O2','-std=c++17','-fno-exceptions','-fno-rtti','-I',(Join-Path $project 'native/mod-sdk'),'-I',$imgui,'-I',(Join-Path $imgui 'backends'),'-DIMGUI_DISABLE_OBSOLETE_FUNCTIONS',('-ffile-prefix-map='+$project+'=.')) # source paths in the DLL are relative: it ships
 # Dear ImGui as it is (its own warnings off), then the editor with the warnings every HellForge mod is built with.
@@ -149,11 +142,35 @@ if($SpendMyResources){
     $mod=Join-Path $project 'examples/mymods/SpendMyResources'
     $src=Join-Path $mod 'src'
     $editor=Join-Path $project 'native/editor'
+    $blueprintDir=Join-Path $src 'config\blueprints'
+    $blueprints=@(Get-ChildItem -LiteralPath $blueprintDir -File -Filter '*.json' | Sort-Object Name)
+    if(-not $blueprints.Count){throw 'No Spend My Resources configuration blueprints found.'}
+    foreach($file in (Get-ChildItem -LiteralPath $out -Filter '*.json' -File)){
+        if($file.Name -eq 'hellforge-mod.json'){continue}
+        $source=Join-Path $blueprintDir $file.Name
+        if(!(Test-Path -LiteralPath $source -PathType Leaf) -or (Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $source).Hash){
+            throw "Move $($file.FullName) out of the build output to preserve it; local settings must not be distributed."
+        }
+        Remove-Item -LiteralPath $file.FullName
+    }
+    # Byte escapes preserve the source encoding and line endings in the files players edit.
+    $entries=foreach($file in $blueprints){
+        $bytes=[BitConverter]::ToString([IO.File]::ReadAllBytes($file.FullName)).Replace('-','\x')
+        '    {"'+$file.Name+'", "\x'+$bytes+'"},'
+    }
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_config_blueprints.inc'), [string[]]$entries)
     $catalogue=Get-Content -LiteralPath (Join-Path $project 'mappings\catalog.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $extraNames=foreach($entry in ($catalogue.stratagems.PSObject.Properties | Sort-Object Name)){
         '    {{{0}u, "{1}"}},' -f ([uint32]$entry.Value.id), $entry.Name.Replace('\','\\').Replace('"','\"')
     }
     [IO.File]::WriteAllLines((Join-Path $objects 'smr_extra_names.inc'), [string[]]$extraNames)
+    # The loader refuses packages outside this catalogue, so extra picks that need another one are hidden.
+    $packageCatalogue=(Get-Content -LiteralPath (Join-Path $project 'mappings\references.json') -Raw -Encoding UTF8 | ConvertFrom-Json).packages
+    $packageLines=foreach($id in ($packageCatalogue.PSObject.Properties.Name | ForEach-Object {[Convert]::ToUInt64($_.Substring(2),16)} | Sort-Object)){
+        '    UINT64_C(0x{0:X16}),' -f $id
+    }
+    if(-not $packageLines){throw 'No packages were found in mappings\references.json.'}
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_package_catalogue.inc'), [string[]]$packageLines)
     # Kill rewards: the hostile enemy units, sorted by resource for a binary search. SEAF and civilians are not enemies.
     $entities=(Get-Content -LiteralPath (Join-Path $project 'mappings\entities.json') -Raw -Encoding UTF8 | ConvertFrom-Json).entities
     $enemies=foreach($entry in $entities.PSObject.Properties){
@@ -225,7 +242,7 @@ if($SpendMyResources){
     $storage=@(
         'config\config_path.cpp','config\prices.cpp','config\modded_content.cpp','config\upgrade_config.cpp','currency\currency_ledger.cpp'
     )|ForEach-Object {Join-Path $src $_}
-    & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor '-DHF_OVERLAY_FRONTEND=\"shop/shop_frontend.h\"' `
+    & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor -I $objects '-DHF_OVERLAY_FRONTEND=\"shop/shop_frontend.h\"' `
         (Join-Path $editor 'editor.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage $gameplay @built `
         -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -luser32 -o $dll
     if($LASTEXITCODE){throw 'Spend My Resources overlay did not compile.'}
@@ -258,7 +275,7 @@ if($SpendMyResources){
     }
     Copy-Item -LiteralPath (Join-Path $project 'data\forge-credits\currency-icon.png') -Destination (Join-Path $imageOut 'Forge_Credit.png') -Force
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
-    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $mod 'prices.json'),(Join-Path $mod 'destroyer-upgrades.json'),(Join-Path $mod 'helldiver-upgrades.json'),(Join-Path $mod 'kill-rewards.json'),(Join-Path $mod 'equipment-upgrades.json'),(Join-Path $mod 'exchange-rates.json'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
     Write-Output "Built standalone mod: $dll"
     if($Test){
@@ -279,15 +296,16 @@ if($SpendMyResources){
         & $zig c++ -target x86_64-windows-gnu -O1 -std=c++17 -Wall -Werror -I (Join-Path $project 'native/mod-sdk') -I $editor -I $objects `
             (Join-Path $mod 'test/prices_test.cpp') (Join-Path $src 'config\config_path.cpp') -o $pricesTest
         if($LASTEXITCODE){throw 'The price list fixture did not compile.'}
-        & $pricesTest (Join-Path $out 'prices.json') (Join-Path $out 'destroyer-upgrades.json') (Join-Path $out 'helldiver-upgrades.json') (Join-Path $out 'kill-rewards.json') (Join-Path $out 'equipment-upgrades.json') (Join-Path $out 'exchange-rates.json')
+        $priceInputs=@('prices.json','destroyer-upgrades.json','helldiver-upgrades.json','kill-rewards.json','equipment-upgrades.json','exchange-rates.json') | ForEach-Object {Join-Path $blueprintDir $_}
+        & $pricesTest @priceInputs
         if($LASTEXITCODE){throw 'The price list fixture failed.'}
         $moddedContentTest=Join-Path $testOut 'modded_content_test.exe'
         & $zig c++ -target x86_64-windows-gnu -O1 -std=c++17 -Wall -Werror -Wno-unused-parameter `
-            -I (Join-Path $project 'native/mod-sdk') -I $editor -I $src `
+            -I (Join-Path $project 'native/mod-sdk') -I $editor -I $src -I $objects `
             (Join-Path $mod 'test/modded_content_test.cpp') (Join-Path $src 'config\modded_content.cpp') `
             (Join-Path $src 'config\config_path.cpp') (Join-Path $editor 'json.cpp') -o $moddedContentTest
         if($LASTEXITCODE){throw 'The modded content fixture did not compile.'}
-        & $moddedContentTest
+        & $moddedContentTest $blueprints.FullName
         if($LASTEXITCODE){throw 'The modded content fixture failed.'}
         $checkoutTest=Join-Path $testOut 'checkout_frontend_test.exe'
         & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $editor `
@@ -333,7 +351,10 @@ if($SpendMyResources){
         Build-OverlayTest
         $oldD3D11=$env:HELLFORGE_EDITOR_TEST_D3D11
         $oldShop=$env:HELLFORGE_OVERLAY_TEST_SHOP
+        $oldLocal=$env:LOCALAPPDATA
+        $local=(New-Item -ItemType Directory -Path (Join-Path $testOut ('smr-local-'+[guid]::NewGuid()))).FullName
         try {
+            $env:LOCALAPPDATA=$local
             $env:HELLFORGE_OVERLAY_TEST_SHOP='1'
             $env:HELLFORGE_EDITOR_TEST_D3D11=$null
             & (Join-Path $testOut 'overlay_test.exe') $dll (Join-Path $testOut 'shop-d3d12.bmp')
@@ -344,10 +365,8 @@ if($SpendMyResources){
         } finally {
             $env:HELLFORGE_EDITOR_TEST_D3D11=$oldD3D11
             $env:HELLFORGE_OVERLAY_TEST_SHOP=$oldShop
-        }
-        # The overlay tests load the DLL from the output folder, so its init recreates the placeholder there.
-        if((Test-Path -LiteralPath $moddedContent) -and ([IO.File]::ReadAllText($moddedContent)).Trim() -eq '{}'){
-            Remove-Item -LiteralPath $moddedContent
+            $env:LOCALAPPDATA=$oldLocal
+            Remove-Item -LiteralPath $local -Recurse -Force
         }
     }
     return

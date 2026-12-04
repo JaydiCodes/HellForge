@@ -25,6 +25,9 @@ static const struct { uint32_t type; const char* name; } extra_names[] = {
 #include "smr_extra_names.inc"
 };
 _Static_assert(sizeof extra_names / sizeof extra_names[0] <= SMR_MAX_EXTRA_CHOICES, "Vanilla stratagem catalogue size");
+static const uint64_t extra_package_catalogue[] = {
+#include "smr_package_catalogue.inc"
+};
 static SmrExtraChoice extra_options[SMR_MAX_EXTRA_CHOICES];
 static size_t extra_option_count;
 static struct {
@@ -81,6 +84,19 @@ static uintptr_t ExtraRow(const HfApi* api, uint32_t type, HfStratagemSettings* 
     return at && !api->read(at, row, sizeof *row) && row->type == type ? at : 0;
 }
 
+static int ExtraPackageCatalogued(uint64_t package)
+{
+    size_t low = 0, high = sizeof extra_package_catalogue / sizeof extra_package_catalogue[0];
+    while (low < high)
+    {
+        size_t middle = low + (high - low) / 2;
+        if (extra_package_catalogue[middle] == package) return 1;
+        if (extra_package_catalogue[middle] < package) low = middle + 1;
+        else high = middle;
+    }
+    return 0;
+}
+
 static int ExtraNeedsRearm(const HfStratagemSettings* row, const uint32_t* picks, uint32_t count)
 {
     return row->delivery == DELIVERY_EAGLE && !ContainsPick(picks, count, HF_STRATAGEM_EAGLE_REARM);
@@ -97,6 +113,8 @@ static uintptr_t EligibleExtra(const HfApi* api, uintptr_t inventory, const uint
     if (!at || row->delivery == DELIVERY_MISSION || row->delivery == DELIVERY_REARM || row->hud_type == HUD_MISSION ||
         row->hud_type > HUD_SPECIAL || !row->stable_id || !row->uses || !row->code_length || row->code_length > 9 ||
         !extra_native.available(inventory, type)) return 0;
+    /* HellForge's load_package refuses an uncatalogued call-in package, so checkout could never load this pick. */
+    if (row->package && !ExtraPackageCatalogued(row->package)) return 0;
     if (ExtraNeedsRearm(row, picks, count))
     {
         HfStratagemSettings rearm;
