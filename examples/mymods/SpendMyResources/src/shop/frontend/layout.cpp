@@ -2,8 +2,11 @@
 #include "../../config/config_path.h"
 #include "json.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cfloat>
+#include <cstdio>
+#include <cstring>
 #include <limits>
 
 std::atomic<unsigned> hf_overlay_hotkey{VK_F2};
@@ -24,6 +27,19 @@ static constexpr Shortcut shortcuts[] = {
 };
 static bool shortcutSaveFailed;
 static bool positionSaveFailed;
+static bool scaleSaveFailed;
+static bool fontSaveFailed;
+enum class FontSizeStatus { Ready, Invalid, SaveFailed };
+static FontSizeStatus fontSizeStatus;
+static constexpr int kScaleStep = 5;
+static constexpr int kDefaultFontPixels = 23;
+struct DisplaySettings { int percent = kDefaultScale; size_t font = kVerdanaFontIndex; int fontPixels = kDefaultFontPixels; };
+static DisplaySettings display;
+
+float UiScale() { return static_cast<float>(display.percent) / kBaseScale; }
+size_t UiFontIndex() { return display.font; }
+static int AutoFontPixels(float scale) { return static_cast<int>(13.0f * scale + 1.0f); }
+int UiFontPixels(float scale) { return display.fontPixels ? display.fontPixels : AutoFontPixels(scale); }
 
 static const Shortcut* FindShortcut(unsigned key)
 {
@@ -48,7 +64,7 @@ static bool LayoutKeyDown(unsigned key)
     GetWindowThreadProcessId(GetForegroundWindow(), &process);
     return process == GetCurrentProcessId() && (GetAsyncKeyState(key) & 0x8000);
 }
-// The host forwards keys only while it holds input, so the layout shortcut is polled.
+// The host forwards new key presses only while it holds input, so the layout shortcut is polled.
 bool (*layoutKeyDown)(unsigned key) = LayoutKeyDown;
 
 static const char* PositionName(PositionPanel panel)
@@ -80,6 +96,8 @@ void InitPanelPositions()
     hf_overlay_hotkey = VK_F2;
     hf_overlay_key_label = "F2";
     layoutHotkey = VK_F3;
+    scaleSaveFailed = fontSaveFailed = false;
+    fontSizeStatus = FontSizeStatus::Ready;
     const auto folder = SmrUserDataFolder();
     if (!folder.empty()) panelPositionsPath = folder + L"\\ui-layout.json";
 }
@@ -95,17 +113,52 @@ static unsigned ReadShortcut(const hfjson::Value& document, const char* name, un
     return fallback;
 }
 
+static int ReadUiScale(const hfjson::Value& document)
+{
+    const hfjson::Value* value = document.Find("scale_percent");
+    if (!value) return kDefaultScale;
+    const double percent = value->AsNumber(0);
+    if (percent >= kMinScale && percent <= kMaxScale && std::fmod(percent, kScaleStep) == 0)
+        return static_cast<int>(percent);
+    if (api->log) api->log(mod, "Spend My Resources UI size is invalid; using %d%%.", kDefaultScale);
+    return kDefaultScale;
+}
+
+static size_t ReadUiFont(const hfjson::Value& document)
+{
+    const hfjson::Value* value = document.Find("font");
+    if (!value) return kVerdanaFontIndex;
+    if (value->kind == hfjson::Value::String)
+        for (size_t i = 0; i < IM_ARRAYSIZE(kUiFonts); ++i)
+            if (value->text == kUiFonts[i].label) return i;
+    if (api->log) api->log(mod, "Spend My Resources UI font is invalid; using %s.", kUiFonts[kVerdanaFontIndex].label);
+    return kVerdanaFontIndex;
+}
+
+static int ReadUiFontPixels(const hfjson::Value& document)
+{
+    const hfjson::Value* value = document.Find("font_size_px");
+    // Saved layouts omit this field when Match UI size is selected.
+    if (!value) return 0;
+    const double pixels = value->AsNumber(-1);
+    if (pixels >= kMinFontPixels && pixels <= kMaxFontPixels && std::trunc(pixels) == pixels)
+        return static_cast<int>(pixels);
+    if (api->log) api->log(mod, "Spend My Resources font size is invalid; using %d px.", kDefaultFontPixels);
+    return kDefaultFontPixels;
+}
+
 void LoadPanelPositions()
 {
     if (panelPositionsLoaded) return;
     panelPositionsLoaded = true;
+    display = {};
     if (panelPositionsPath.empty()) return;
 
     std::string text, why;
     if (!hfjson::ReadFile(panelPositionsPath, &text, &why))
     {
         if (why != "is missing" && api->log)
-            api->log(mod, "Cannot read Spend My Resources UI positions: %s.", why.c_str());
+            api->log(mod, "Cannot read Spend My Resources UI settings: %s.", why.c_str());
         return;
     }
     hfjson::Value document;
@@ -126,6 +179,7 @@ void LoadPanelPositions()
     hf_overlay_hotkey = exchangeKey;
     hf_overlay_key_label = FindShortcut(exchangeKey)->label;
     layoutHotkey = layoutKey;
+    display = {ReadUiScale(document), ReadUiFont(document), ReadUiFontPixels(document)};
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
         const hfjson::Value* value = document.Find(PositionName(static_cast<PositionPanel>(i)));
@@ -137,11 +191,11 @@ void LoadPanelPositions()
     }
 }
 
-static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey)
+static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettings selected)
 {
     if (panelPositionsPath.empty())
     {
-        if (api->log) api->log(mod, "Cannot save Spend My Resources UI positions: LOCALAPPDATA is unavailable.");
+        if (api->log) api->log(mod, "Cannot save Spend My Resources UI settings: LOCALAPPDATA is unavailable.");
         return false;
     }
     const std::wstring folder = panelPositionsPath.substr(0, panelPositionsPath.find_last_of(L'\\'));
@@ -155,6 +209,9 @@ static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey)
     document.At("version") = hfjson::Value::MakeNumber(1, true);
     document.At("exchange_key") = hfjson::Value::MakeString(FindShortcut(exchangeKey)->label);
     document.At("layout_key") = hfjson::Value::MakeString(FindShortcut(layoutKey)->label);
+    document.At("scale_percent") = hfjson::Value::MakeNumber(selected.percent, true);
+    document.At("font") = hfjson::Value::MakeString(kUiFonts[selected.font].label);
+    if (selected.fontPixels) document.At("font_size_px") = hfjson::Value::MakeNumber(selected.fontPixels, true);
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
         const PanelPosition& panel = panelPositions[i];
@@ -171,14 +228,14 @@ static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey)
 
 void SavePanelPositions()
 {
-    positionSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey);
+    positionSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, display);
 }
 
 bool SetShortcut(bool exchange, unsigned key)
 {
     const Shortcut* shortcut = FindShortcut(key);
     if (!shortcut || key == (exchange ? layoutHotkey : hf_overlay_hotkey.load())) return false;
-    if (!SaveSettings(exchange ? key : hf_overlay_hotkey.load(), exchange ? layoutHotkey : key))
+    if (!SaveSettings(exchange ? key : hf_overlay_hotkey.load(), exchange ? layoutHotkey : key, display))
     {
         shortcutSaveFailed = true;
         return false;
@@ -194,48 +251,43 @@ bool SetShortcut(bool exchange, unsigned key)
     return true;
 }
 
-static ImVec2 OnScreen(ImVec2 position, float width, float height, float panelWidth = 80.0f, float panelHeight = 40.0f)
+static ImVec2 OnScreen(ImVec2 position, float width, float height, ImVec2 size)
 {
-    return ImVec2(std::clamp(position.x, 0.0f, std::max(0.0f, width - panelWidth)),
-        std::clamp(position.y, 0.0f, std::max(0.0f, height - panelHeight)));
-}
-
-static bool SavedPosition(PositionPanel panel, float width, float height, ImVec2* out)
-{
-    const PanelPosition& state = panelPositions[PositionIndex(panel)];
-    if (!state.hasPosition) return false;
-    *out = panel == PositionPanel::AutoStim ?
-        OnScreen(state.position, width, height, kAutoStimLayoutWidth, kAutoStimLayoutHeight) :
-        OnScreen(state.position, width, height);
-    return true;
+    return ImVec2(std::clamp(position.x, 0.0f, std::max(0.0f, width - size.x)),
+        std::clamp(position.y, 0.0f, std::max(0.0f, height - size.y)));
 }
 
 // Checkout, exchange, loadout cost, kill reward and Auto-Stim spots chosen for a 1080p screen.
 static constexpr ImVec2 kDefaultPositions[kPanelCount] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}, {936, 933}};
 
+static ImVec2 FitPanel(PositionPanel panel, ImVec2 position, float width, float height, bool placed)
+{
+    const bool enlarged = display.percent > kBaseScale;
+    ImVec2 size(UiPixels(80), UiPixels(40));
+    if (panel == PositionPanel::Checkout && (enlarged || !placed)) size = CheckoutSize(width, height);
+    else if (panel == PositionPanel::AutoStim) size = ImVec2(UiPixels(kAutoStimLayoutWidth), UiPixels(kAutoStimLayoutHeight));
+    else if (panel == PositionPanel::KillReward && (enlarged || !placed)) size.x = UiPixels(kKillCardMinWidth);
+    // At the original size, do not move a panel away from the spot the player chose.
+    if (enlarged)
+    {
+        const ImVec2 seen = panelPositions[PositionIndex(panel)].baseSize;
+        size.x = std::max(size.x, UiPixels(seen.x));
+        size.y = std::max(size.y, UiPixels(seen.y));
+    }
+    return OnScreen(position, width, height, size);
+}
+
 void PanelPlace(PositionPanel panel, float width, float height, ImVec2* position, ImVec2* pivot)
 {
     LoadPanelPositions();
+    const size_t i = PositionIndex(panel);
+    const PanelPosition& state = panelPositions[i];
     *pivot = ImVec2(0, 0);
-    if (SavedPosition(panel, width, height, position)) return;
-    *position = OnScreen(kDefaultPositions[PositionIndex(panel)], width, height);
-    // Two panels have a known size, so their defaults keep the whole panel on a small screen.
-    if (panel == PositionPanel::Checkout || panel == PositionPanel::KillReward || panel == PositionPanel::AutoStim)
-    {
-        const ImVec2 size =
-            panel == PositionPanel::Checkout ? CheckoutSize(width, height) :
-            panel == PositionPanel::KillReward ? ImVec2(kKillCardMinWidth, 40) :
-                ImVec2(kAutoStimLayoutWidth, kAutoStimLayoutHeight);
-        position->x = std::min(position->x, std::max(0.0f, width - size.x));
-        position->y = std::min(position->y, std::max(0.0f, height - size.y));
-    }
+    *position = FitPanel(panel, state.hasPosition ? state.position : kDefaultPositions[i], width, height, state.hasPosition);
 }
 
 void PreparePanel(PositionPanel panel, float width, float height)
 {
-    PanelPosition& state = panelPositions[PositionIndex(panel)];
-    if (state.initialized) return;
-    state.initialized = true;
     ImVec2 position, pivot;
     PanelPlace(panel, width, height, &position, &pivot);
     ImGui::SetNextWindowPos(position, ImGuiCond_Always, pivot);
@@ -243,7 +295,8 @@ void PreparePanel(PositionPanel panel, float width, float height)
 
 void TrackPanel(PositionPanel panel)
 {
-    panelPositions[PositionIndex(panel)].size = ImGui::GetWindowSize();
+    const ImVec2 size = ImGui::GetWindowSize();
+    panelPositions[PositionIndex(panel)].baseSize = ImVec2(size.x / UiScale(), size.y / UiScale());
 }
 
 void OpenLayout()
@@ -257,7 +310,6 @@ void CloseLayout()
 {
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
-        panelPositions[i].initialized = false;
         if (!layoutPreviews[i].moved) continue;
         panelPositions[i].position = layoutPreviews[i].position;
         panelPositions[i].hasPosition = true;
@@ -286,26 +338,27 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
     static_assert(static_cast<size_t>(IM_ARRAYSIZE(kPreviews)) == kPanelCount, "Each panel needs a layout preview.");
     const size_t i = PositionIndex(panel);
     LayoutPreview& preview = layoutPreviews[i];
-    // Until dragged, the preview stays on the panel's spot while its auto-fitted size settles. The drag is seen
-    // before Begin, so the move ImGui made this frame is not placed back.
-    if (preview.grabbed && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) preview.moved = true;
-    if (!preview.moved)
+    // Fit the preview without overwriting its chosen position when the UI grows.
+    const bool dragging = preview.grabbed && ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    if (!preview.grabbed)
     {
-        ImVec2 place, pivot;
-        PanelPlace(panel, width, height, &place, &pivot);
+        ImVec2 place, pivot(0, 0);
+        if (preview.moved) place = FitPanel(panel, preview.position, width, height, true);
+        else PanelPlace(panel, width, height, &place, &pivot);
         ImGui::SetNextWindowPos(place, ImGuiCond_Always, pivot);
     }
     const bool checkout = panel == PositionPanel::Checkout;
     const bool titled = checkout || panel == PositionPanel::Exchange;
     if (checkout) ImGui::SetNextWindowSize(CheckoutSize(width, height), ImGuiCond_Always);
     else if (panel == PositionPanel::AutoStim)
-        ImGui::SetNextWindowSizeConstraints(ImVec2(kAutoStimLayoutWidth, kAutoStimLayoutHeight),
+        ImGui::SetNextWindowSizeConstraints(ImVec2(UiPixels(kAutoStimLayoutWidth), UiPixels(kAutoStimLayoutHeight)),
             ImVec2(FLT_MAX, FLT_MAX));
     else
     {
         // The preview is as large as the panel was when last shown, so it is placed by its real outline.
-        const ImVec2 seen = panelPositions[i].size;
-        ImGui::SetNextWindowSizeConstraints(ImVec2(std::max(seen.x, kKillCardMinWidth), seen.y), ImVec2(FLT_MAX, FLT_MAX));
+        const ImVec2 seen = panelPositions[i].baseSize;
+        ImGui::SetNextWindowSizeConstraints(ImVec2(UiPixels(std::max(seen.x, kKillCardMinWidth)), UiPixels(seen.y)),
+            ImVec2(FLT_MAX, FLT_MAX));
     }
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav |
@@ -314,9 +367,10 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
     {
         if (panel == PositionPanel::AutoStim)
         {
+            const float side = UiPixels(kAutoStimSquareSize);
             DrawAutoStimIndicator(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(),
-                kAutoStimSquareSize, 0.6f, 1.0f);
-            ImGui::Dummy(ImVec2(kAutoStimSquareSize, kAutoStimSquareSize));
+                side, 0.6f, 1.0f);
+            ImGui::Dummy(ImVec2(side, side));
             ImGui::SameLine();
             ImGui::BeginGroup();
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", kPreviews[i].title);
@@ -332,7 +386,11 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
     // Only text is inside, so a press on the preview grabs the window.
     if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) preview.grabbed = true;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) preview.grabbed = false;
-    preview.position = ImGui::GetWindowPos();
+    if (dragging)
+    {
+        preview.moved = true;
+        preview.position = ImGui::GetWindowPos();
+    }
     ImGui::End();
 }
 
@@ -340,7 +398,7 @@ static void ShortcutCombo(const char* label, bool exchange)
 {
     const unsigned selected = exchange ? hf_overlay_hotkey.load() : layoutHotkey;
     const unsigned other = exchange ? layoutHotkey : hf_overlay_hotkey.load();
-    ImGui::SetNextItemWidth(100);
+    ImGui::SetNextItemWidth(UiPixels(100));
     if (ImGui::BeginCombo(label, FindShortcut(selected)->label))
     {
         for (const Shortcut& shortcut : shortcuts)
@@ -357,17 +415,120 @@ void LayoutShortcuts()
 {
     ShortcutCombo("Exchange key", true);
     ShortcutCombo("Settings key", false);
-    if (shortcutSaveFailed) ImGui::TextUnformatted("Could not save the shortcut. Previous key kept.");
+    if (shortcutSaveFailed)
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save the shortcut. Previous key kept.");
 }
 
 void LayoutSaveStatus()
 {
     if (positionSaveFailed)
     {
-        ImGui::TextUnformatted("Could not save panel positions.");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save panel positions.");
         ImGui::SameLine();
-        if (ImGui::Button("Retry")) SavePanelPositions();
+        if (ShopButton("Retry", true)) SavePanelPositions();
     }
+}
+
+static bool SaveDisplay(DisplaySettings selected)
+{
+    if (!SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, selected)) return false;
+    display = selected;
+    positionSaveFailed = false;
+    return true;
+}
+
+void UiScaleControls()
+{
+    const int percent = display.percent;
+    int next = percent;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "UI size: %d%%", percent);
+    ImGui::SameLine();
+    if (ShopButton("-5%##UiSize", percent > kMinScale)) next = percent - kScaleStep;
+    ImGui::SameLine();
+    if (ShopButton("+5%##UiSize", percent < kMaxScale, true)) next = percent + kScaleStep;
+    ImGui::SameLine();
+    if (ShopButton("Reset##UiSize", percent != kDefaultScale)) next = kDefaultScale;
+    if (next != percent) scaleSaveFailed = !SaveDisplay({next, display.font, display.fontPixels});
+    if (scaleSaveFailed)
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save UI size. Previous size kept.");
+}
+
+static void SetFontPixels(int pixels)
+{
+    fontSizeStatus = SaveDisplay({display.percent, display.font, pixels}) ?
+        FontSizeStatus::Ready : FontSizeStatus::SaveFailed;
+}
+
+static void UiFontSizeControls()
+{
+    bool automatic = display.fontPixels == 0;
+    const int current = UiFontPixels(UiScale());
+    const ImGuiStyle& style = ImGui::GetStyle();
+    char text[16];
+    snprintf(text, sizeof text, "%d", current);
+    ImGui::SetNextItemWidth(std::max(UiPixels(55), ImGui::CalcTextSize("30").x + 2 * style.FramePadding.x + 2));
+    // ImGui holds the draft while editing, so the font only changes on commit.
+    ImGui::BeginDisabled(automatic);
+    const bool entered = ImGui::InputText("Font size (px)", text, sizeof text,
+        ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool commit = entered || ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Match UI size", &automatic))
+        SetFontPixels(automatic ? 0 : current);
+    else if (!automatic && commit)
+    {
+        int pixels = 0;
+        const char* end = text + strlen(text);
+        const auto result = std::from_chars(text, end, pixels);
+        if (result.ec != std::errc{} || result.ptr != end || pixels < kMinFontPixels || pixels > kMaxFontPixels)
+            fontSizeStatus = FontSizeStatus::Invalid;
+        else if (pixels != display.fontPixels) SetFontPixels(pixels);
+        else fontSizeStatus = FontSizeStatus::Ready;
+    }
+
+    switch (fontSizeStatus)
+    {
+    case FontSizeStatus::Invalid:
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning),
+            "Enter a whole number: %d-%d px.", kMinFontPixels, kMaxFontPixels);
+        break;
+    case FontSizeStatus::SaveFailed:
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save font size.");
+        break;
+    case FontSizeStatus::Ready:
+        ImGui::TextDisabled("Fixed font size: %d-%d px.", kMinFontPixels, kMaxFontPixels);
+        break;
+    }
+}
+
+void UiFontControls()
+{
+    const size_t active = UiFontAvailable(display.font) ? display.font : 0;
+    const float previewWidth = ImGui::CalcTextSize(kUiFonts[active].label).x + ImGui::GetFrameHeight() +
+        2 * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetNextItemWidth(std::max(UiPixels(155), previewWidth));
+    if (ImGui::BeginCombo("Font", kUiFonts[active].label))
+    {
+        for (size_t i = 0; i < IM_ARRAYSIZE(kUiFonts); ++i)
+        {
+            const bool available = UiFontAvailable(i);
+            ImGui::BeginDisabled(!available);
+            std::string label = kUiFonts[i].label;
+            if (!available) label += " (unavailable)";
+            if (ImGui::Selectable(label.c_str(), active == i) && available && display.font != i)
+                fontSaveFailed = !SaveDisplay({display.percent, i, display.fontPixels});
+            ImGui::EndDisabled();
+        }
+        ImGui::EndCombo();
+    }
+    UiFontSizeControls();
+    if (fontSaveFailed)
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save font. Previous font kept.");
+    else if (!UiFontAvailable(display.font))
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "%s is unavailable. Using ProggyClean.",
+            kUiFonts[display.font].label);
 }
 
 void LayoutFrame(float width, float height)
@@ -375,12 +536,14 @@ void LayoutFrame(float width, float height)
     const ShopTheme theme;
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(width, height), IM_COL32(0, 0, 0, 110));
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i) LayoutPanel(static_cast<PositionPanel>(i), width, height);
-    ImGui::SetNextWindowPos(ImVec2(20, 200), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(340), width), 0), ImGuiCond_Always);
     if (ImGui::Begin("UI panel layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
     {
-        ImGui::TextUnformatted("Drag the panels to move them.");
-        ImGui::Text("Press %s or Esc to save positions and return to settings.", LayoutKeyLabel());
+        UiScaleControls();
+        ImGui::Separator();
+        ImGui::TextWrapped("Drag panels to move them. %s or Esc saves positions and returns to settings.", LayoutKeyLabel());
     }
     ImGui::End();
 }

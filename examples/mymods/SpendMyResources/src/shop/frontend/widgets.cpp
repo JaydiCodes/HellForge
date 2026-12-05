@@ -25,6 +25,13 @@ static constexpr struct {
     {ImGuiCol_Header, kSelectedSurface},
     {ImGuiCol_HeaderHovered, IM_COL32(51, 59, 68, 255)},
     {ImGuiCol_HeaderActive, kSelectedSurface},
+    {ImGuiCol_Tab, kSurface},
+    {ImGuiCol_TabHovered, IM_COL32(51, 59, 68, 255)},
+    {ImGuiCol_TabSelected, kSelectedSurface},
+    {ImGuiCol_TabSelectedOverline, kAccent},
+    {ImGuiCol_TabDimmed, kSurface},
+    {ImGuiCol_TabDimmedSelected, kSelectedSurface},
+    {ImGuiCol_TabDimmedSelectedOverline, kAccent},
     {ImGuiCol_Separator, kBorder},
     {ImGuiCol_ScrollbarBg, IM_COL32(9, 13, 18, 130)},
     {ImGuiCol_ScrollbarGrab, IM_COL32(89, 102, 112, 255)},
@@ -34,20 +41,22 @@ static constexpr struct {
     {ImGuiCol_NavCursor, kAccentText},
 };
 
-ShopTheme::ShopTheme()
+ShopTheme::ShopTheme() : originalStyle(ImGui::GetStyle())
 {
-    for (const auto& entry : kShopPalette) ImGui::PushStyleColor(entry.slot, entry.color);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+    auto& style = ImGui::GetStyle();
+    if (UiScale() != 1.0f)
+    {
+        style.ScaleAllSizes(UiScale());
+        style.MouseCursorScale = originalStyle.MouseCursorScale;
+    }
+    for (const auto& entry : kShopPalette) style.Colors[entry.slot] = ImGui::ColorConvertU32ToFloat4(entry.color);
+    style.WindowBorderSize = style.FrameBorderSize = 1.0f;
+    style.WindowRounding = style.FrameRounding = style.ScrollbarRounding = style.TabRounding = 0.0f;
 }
 
 ShopTheme::~ShopTheme()
 {
-    ImGui::PopStyleVar(5);
-    ImGui::PopStyleColor(IM_ARRAYSIZE(kShopPalette));
+    ImGui::GetStyle() = originalStyle;
 }
 
 static float AnimateHighlight(float progress, bool on, float seconds)
@@ -107,7 +116,7 @@ bool UpgradeTile(const char* label, float side, bool selected)
     HoverHighlight(label);
     if ((selected || pressed) && ImGui::IsItemVisible())
         ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-            ImGui::GetColorU32(kAccent), 0.0f, 0, 1.5f);
+            ImGui::GetColorU32(kAccent), 0.0f, 0, UiPixels(1.5f));
     return pressed;
 }
 
@@ -169,8 +178,9 @@ void DrawCurrencyGraphic(size_t currency, ImVec2 min, float side)
 
 void DrawCurrencyIcon(size_t currency, const char* detail)
 {
-    DrawCurrencyGraphic(currency, ImGui::GetCursorScreenPos(), kCurrencyIconSize);
-    ImGui::Dummy(ImVec2(kCurrencyIconSize, kCurrencyIconSize));
+    const float side = UiPixels(kCurrencyIconSize);
+    DrawCurrencyGraphic(currency, ImGui::GetCursorScreenPos(), side);
+    ImGui::Dummy(ImVec2(side, side));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
         ImGui::SetTooltip("%s: %s", kCurrencies[currency].name, detail);
     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
@@ -215,9 +225,9 @@ void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float coold
     draw->AddRectFilled(min, max, ImGui::GetColorU32(IM_COL32(13, 17, 22, 238), alpha), side * 0.08f);
     if (cooldownProgress > 0)
     {
-        const float interior = side - 4.0f;
-        const float fillTop = max.y - 2.0f - interior * cooldownProgress;
-        draw->AddRectFilled(ImVec2(min.x + 2.0f, fillTop), ImVec2(max.x - 2.0f, max.y - 2.0f),
+        const float inset = side * (2.0f / kAutoStimSquareSize);
+        const float fillTop = max.y - inset - (side - 2 * inset) * cooldownProgress;
+        draw->AddRectFilled(ImVec2(min.x + inset, fillTop), ImVec2(max.x - inset, max.y - inset),
             ImGui::GetColorU32(kAccent, alpha * 0.5f));
     }
 
@@ -244,6 +254,6 @@ void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float coold
         draw->AddLine(point(19, 21), point(23, 25), ImGui::GetColorU32(kText, alpha), 1.5f * scale);
     }
     draw->AddRect(min, max, ImGui::GetColorU32(kAccentText, alpha), side * 0.08f, 0,
-        std::max(1.0f, side / 44.0f * 1.5f));
+        std::max(1.0f, side / kAutoStimSquareSize * 1.5f));
 }
 }

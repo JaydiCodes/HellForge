@@ -30,7 +30,7 @@ static HfContent MakeContent(uint32_t kind, uint64_t id, const char* name, const
 }
 
 static HfContent kContent[] = {
-    MakeContent(HF_KIND_ENTITY, UINT64_C(0x12345678), kEnemy, "Brute"),
+    MakeContent(HF_KIND_ENTITY, UINT64_C(0x12345678), kEnemy, "author.test-pack:brute-title"),
     MakeContent(HF_KIND_ITEM, UINT64_C(0xF0000001), kWeapon, "Rail Rifle", UINT64_C(0x87654321)),
     MakeContent(HF_KIND_STRATAGEM, 150, kStratagem, "Pelican Gunship")
 };
@@ -256,8 +256,9 @@ int main(int argc, char** argv)
     size_t item_count = SMR_BUILTIN_PRICE_COUNT;
     SmrModdedEnemy enemies[SMR_MAX_MODDED_ENEMIES] = {};
     size_t enemy_count = 0;
-    CHECK(SmrLoadModdedContent(&mod, items, keys, &item_count, enemies, &enemy_count, nullptr, 0,
-        result, sizeof result));
+    unsigned declaredPrices[SMR_MAX_RESTRICTED_ITEMS] = {}, declaredRewards[SMR_MAX_MODDED_ENEMIES] = {};
+    CHECK(SmrLoadModdedContent(&mod, items, keys, &item_count, declaredPrices, enemies, &enemy_count,
+        declaredRewards, nullptr, 0, result, sizeof result));
     CHECK(item_count == SMR_BUILTIN_PRICE_COUNT + 2 && enemy_count == 1);
     CHECK(!strcmp(keys[SMR_BUILTIN_PRICE_COUNT], kWeapon) &&
         items[SMR_BUILTIN_PRICE_COUNT].kind == PRICE_WEAPON &&
@@ -268,6 +269,19 @@ int main(int argc, char** argv)
         items[SMR_BUILTIN_PRICE_COUNT + 1].requisition == 1500);
     CHECK(enemies[0].resource == UINT64_C(0x12345678) && !strcmp(enemies[0].key, kEnemy) &&
         enemies[0].value == 45);
+
+    WriteFile(price_path, "{\"author.test-pack:gunship\":1700}");
+    WriteFile(reward_path, "{}");
+    const char* enemyKeys[] = {enemies[0].key};
+    const char* enemyTitles[] = {enemies[0].name};
+    CHECK(SmrLoadLiveValues(1, keys + SMR_BUILTIN_PRICE_COUNT, declaredPrices + SMR_BUILTIN_PRICE_COUNT, 2, 0,
+        nullptr, result, sizeof result));
+    CHECK(declaredPrices[SMR_BUILTIN_PRICE_COUNT] == 850 && declaredPrices[SMR_BUILTIN_PRICE_COUNT + 1] == 1700);
+    CHECK(SmrLoadLiveValues(0, enemyKeys, declaredRewards, enemy_count, 0, enemyTitles, result, sizeof result));
+    CHECK(declaredRewards[0] == 35);
+    WriteFile(reward_path, "{\"author.test-pack:brute-title\":60}");
+    CHECK(SmrLoadLiveValues(0, enemyKeys, declaredRewards, enemy_count, 0, enemyTitles, result, sizeof result));
+    CHECK(declaredRewards[0] == 60);
 
     CHECK(DeleteFileW(catalog_path.c_str()));
     CHECK(CreateDirectoryW(catalog_path.c_str(), nullptr));

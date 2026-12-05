@@ -108,7 +108,7 @@ static void CheckoutTabs(bool pending)
     constexpr size_t count = IM_ARRAYSIZE(tabs);
     ImVec2 min[count], max[count];
     size_t current = 0;
-    const float tabWidth = std::min(100.0f, (ImGui::GetContentRegionAvail().x -
+    const float tabWidth = std::min(UiPixels(100), (ImGui::GetContentRegionAvail().x -
         (count - 1) * ImGui::GetStyle().ItemSpacing.x) / count);
     ImGui::BeginDisabled(pending);
     ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.5f, 0.5f));
@@ -137,18 +137,17 @@ static void CheckoutTabs(bool pending)
     tabIndicator = tabIndicator < target ? std::min(tabIndicator + step, target) : std::max(tabIndicator - step, target);
     const size_t from = std::min(static_cast<size_t>(tabIndicator), count - 2);
     const float t = tabIndicator - from, slide = t * t * (3.0f - 2.0f * t);
-    const float left = min[from].x + (min[from + 1].x - min[from].x) * slide + 3.0f;
-    const float right = max[from].x + (max[from + 1].x - max[from].x) * slide - 3.0f;
-    const float bottom = max[0].y - 1.0f;
-    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(left, bottom - 2.0f), ImVec2(right, bottom),
+    const float left = min[from].x + (min[from + 1].x - min[from].x) * slide + UiPixels(3);
+    const float right = max[from].x + (max[from + 1].x - max[from].x) * slide - UiPixels(3);
+    const float bottom = max[0].y - UiPixels(1);
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(left, bottom - UiPixels(2)), ImVec2(right, bottom),
         ImGui::GetColorU32(kAccent));
     ImGui::EndDisabled();
 }
 
 ImVec2 CheckoutSize(float width, float height)
 {
-    const float w = width * 0.92f, h = height * 0.92f;
-    return ImVec2(w < 560 ? w : 560, h < 590 ? h : 590);
+    return ImVec2(std::min(width * 0.92f, UiPixels(560)), std::min(height * 0.92f, UiPixels(630)));
 }
 
 void CheckoutFrame(float width, float height)
@@ -202,7 +201,6 @@ void CheckoutFrame(float width, float height)
         else if (equipmentTab) EquipmentActions(pending != 0);
         else PurchaseActions(requisition, price, hasCharges, action, pending);
     }
-    TrackPanel(PositionPanel::Checkout);
     ImGui::End();
     if (!pending && (!visible || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) CloseCheckout();
 }

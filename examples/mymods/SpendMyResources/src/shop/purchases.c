@@ -50,7 +50,7 @@ static int CheckoutUpgradePrice(SmrUpgrade upgrade, const SmrHelldiverPerk perks
 
 static int CheckoutPending(void)
 {
-    return charge.state != CHARGE_IDLE || exchange.pending || SmrCheckoutComplete();
+    return charge.state != CHARGE_IDLE || exchange.pending || wallet_adjusting || SmrCheckoutComplete();
 }
 
 static SmrCheckoutAction CheckoutAction(unsigned gear_cost, int upgrade, const unsigned price[CURRENCY_COUNT], int pending)

@@ -11,6 +11,13 @@ static struct {
     char message[384];
 } config_apply[CONFIG_COUNT];
 
+/* Only the game thread queues and applies overrides; the saved files remain the base layer. */
+typedef struct SessionValue { unsigned amount; int set; } SessionValue;
+static SessionValue session_prices[SMR_MAX_RESTRICTED_ITEMS];
+static SessionValue session_kills[ENEMY_COUNT + SMR_MAX_MODDED_ENEMIES];
+static SessionValue session_rates[CURRENCY_COUNT];
+static unsigned session_pending;
+
 void SmrLockConfigRead(void) { AcquireSRWLockShared(&config_lock); }
 void SmrUnlockConfigRead(void) { ReleaseSRWLockShared(&config_lock); }
 
@@ -73,25 +80,40 @@ static int ConfigPurchaseHeld(size_t i)
     return 0;
 }
 
+static size_t ConfigValueCount(size_t file)
+{
+    return file == CONFIG_PRICES ? loadout_price_count : ENEMY_COUNT + modded_enemy_count;
+}
+
+static const char* ConfigValueKey(size_t file, size_t i)
+{
+    if (file == CONFIG_PRICES) return loadout_price_keys[i];
+    return i < ENEMY_COUNT ? kEnemies[i].name : modded_enemies[i - ENEMY_COUNT].key;
+}
+
+static unsigned* ConfigValue(size_t file, size_t i)
+{
+    if (file == CONFIG_PRICES) return &kLoadoutPrices[i].requisition;
+    return i < ENEMY_COUNT ? &enemy_value[i] : &modded_enemies[i - ENEMY_COUNT].value;
+}
+
 static int ReloadValues(size_t file, char* detail, size_t size)
 {
     const char* names[SMR_MAX_RESTRICTED_ITEMS + ENEMY_COUNT + SMR_MAX_MODDED_ENEMIES];
+    const char* enemy_titles[SMR_MAX_MODDED_ENEMIES];
     unsigned values[SMR_MAX_RESTRICTED_ITEMS + ENEMY_COUNT + SMR_MAX_MODDED_ENEMIES];
     int prices = file == CONFIG_PRICES;
     size_t builtin = prices ? PRICE_COUNT : ENEMY_COUNT;
-    size_t count = prices ? loadout_price_count : ENEMY_COUNT + modded_enemy_count;
+    size_t count = ConfigValueCount(file);
+    if (!prices)
+        for (size_t i = 0; i < modded_enemy_count; ++i) enemy_titles[i] = modded_enemies[i].name;
     for (size_t i = 0; i < count; ++i)
     {
-        names[i] = prices ? loadout_price_keys[i] :
-            i < ENEMY_COUNT ? kEnemies[i].name : modded_enemies[i - ENEMY_COUNT].key;
-        values[i] = prices ? kLoadoutPrices[i].requisition :
-            i < ENEMY_COUNT ? enemy_value[i] : modded_enemies[i - ENEMY_COUNT].value;
+        names[i] = ConfigValueKey(file, i);
+        values[i] = i < builtin ? 0 : prices ? declared_prices[i] : declared_rewards[i - ENEMY_COUNT];
     }
-    if (!SmrLoadLiveValues(prices, names, values, count, builtin, detail, size)) return 0;
-    for (size_t i = 0; i < count; ++i)
-        if (prices) kLoadoutPrices[i].requisition = values[i];
-        else if (i < ENEMY_COUNT) enemy_value[i] = values[i];
-        else modded_enemies[i - ENEMY_COUNT].value = values[i];
+    if (!SmrLoadLiveValues(prices, names, values, count, builtin, prices ? NULL : enemy_titles, detail, size)) return 0;
+    for (size_t i = 0; i < count; ++i) *ConfigValue(file, i) = values[i];
     return 1;
 }
 
@@ -116,64 +138,99 @@ static int ReloadConfig(size_t i, char* detail, size_t size)
     }
 }
 
+static void ApplySessionValues(size_t file)
+{
+    if (file == CONFIG_EXCHANGE)
+        for (size_t i = 0; i < CURRENCY_COUNT; ++i)
+            if (session_rates[i].set) exchange_points[i] = session_rates[i].amount;
+    if (file == CONFIG_PRICES || file == CONFIG_KILLS)
+    {
+        const SessionValue* values = file == CONFIG_PRICES ? session_prices : session_kills;
+        for (size_t i = 0; i < ConfigValueCount(file); ++i)
+            if (values[i].set) *ConfigValue(file, i) = values[i].amount;
+    }
+}
+
+static int ApplySavedConfig(size_t i, HfMod* mod)
+{
+    int applied = 0;
+    char detail[256] = "";
+    if ((i == CONFIG_HELLDIVER && !helldiver_config_loaded) ||
+        (i == CONFIG_KILLS && !kill_rewards_ready))
+    {
+        config_apply[i].state = SMR_CONFIG_RESTART;
+        snprintf(config_apply[i].message, sizeof config_apply[i].message,
+            "Saved. Restart the game to enable hooks unavailable at startup.");
+    }
+    else if (ReloadConfig(i, detail, sizeof detail))
+    {
+        if (i == CONFIG_EQUIPMENT) equipment_config_loaded = 1;
+        config_apply[i].state = SMR_CONFIG_APPLIED;
+        snprintf(config_apply[i].message, sizeof config_apply[i].message, "Saved and applied on the ship.");
+        applied = 1;
+    }
+    else
+    {
+        config_apply[i].state = SMR_CONFIG_FAILED;
+        snprintf(config_apply[i].message, sizeof config_apply[i].message,
+            "Saved, but could not apply: %s Existing runtime values are unchanged.", detail);
+    }
+    HF_API(mod)->log(mod, "%s: %s", config_names[i], config_apply[i].message);
+    return applied;
+}
+
 static void ApplyPendingConfigs(HfMod* mod)
 {
     AcquireSRWLockShared(&shop_lock);
     int pending = 0;
     for (size_t i = 0; i < CONFIG_COUNT; ++i) pending |= config_apply[i].state == SMR_CONFIG_PENDING;
     ReleaseSRWLockShared(&shop_lock);
-    if (!pending) return;
+    if (!pending && !session_pending) return;
 
     /* Renderers retain pointers into the catalogues for a whole frame. Lock them before shop state. */
     AcquireSRWLockExclusive(&config_lock);
     AcquireSRWLockExclusive(&shop_lock);
     for (size_t i = 0; i < CONFIG_COUNT; ++i)
     {
-        if (config_apply[i].state != SMR_CONFIG_PENDING) continue;
+        int saved = config_apply[i].state == SMR_CONFIG_PENDING;
+        unsigned bit = 1u << i;
+        int overridden = (session_pending & bit) != 0;
+        if (!saved && !overridden) continue;
         const char* wait = NULL;
         if (shop_failed)
         {
-            config_apply[i].state = SMR_CONFIG_FAILED;
-            snprintf(config_apply[i].message, sizeof config_apply[i].message,
-                "Saved, but the shop is disabled. Restart the game to apply changes.");
-            HF_API(mod)->log(mod, "%s: %s", config_names[i], config_apply[i].message);
+            if (saved)
+            {
+                config_apply[i].state = SMR_CONFIG_FAILED;
+                snprintf(config_apply[i].message, sizeof config_apply[i].message,
+                    "Saved, but the shop is disabled. Restart the game to apply changes.");
+                HF_API(mod)->log(mod, "%s: %s", config_names[i], config_apply[i].message);
+            }
+            if (overridden)
+                HF_API(mod)->log(mod, "%s: Session overrides refused because the shop is disabled.", config_names[i]);
+            session_pending &= ~bit;
             continue;
         }
-        if (!content_ready)
+        if (!ContentCatalogueReady())
             wait = "Saved. Waiting for the mod content catalogue.";
         else if (HF_API(mod)->game_state(mod) != HF_STATE_SHIP)
             wait = "Saved. Waiting until you return to the ship.";
-        else if (charge.state != CHARGE_IDLE || exchange.pending ||
-            CheckoutGate() == CHECKOUT_CONFIRMED || CheckoutGate() == CHECKOUT_RESUME)
+        else if (TransactionInProgress() || (overridden && CheckoutGate() != CHECKOUT_IDLE))
             wait = "Saved. Waiting for the current transaction or departure to finish.";
         else if (ConfigPurchaseHeld(i))
             wait = "Saved. Waiting for purchased upgrades to be consumed and for you to return to the ship.";
         if (wait)
         {
-            snprintf(config_apply[i].message, sizeof config_apply[i].message, "%s", wait);
+            if (saved) snprintf(config_apply[i].message, sizeof config_apply[i].message, "%s", wait);
             continue;
         }
-        char detail[256] = "";
-        if ((i == CONFIG_HELLDIVER && !helldiver_config_loaded) ||
-            (i == CONFIG_KILLS && !kill_rewards_ready))
+        int reloaded = saved && ApplySavedConfig(i, mod);
+        if (reloaded || overridden) ApplySessionValues(i);
+        if (overridden)
         {
-            config_apply[i].state = SMR_CONFIG_RESTART;
-            snprintf(config_apply[i].message, sizeof config_apply[i].message,
-                "Saved. Restart the game to enable hooks unavailable at startup.");
+            session_pending &= ~bit;
+            HF_API(mod)->log(mod, "%s: Applied session overrides on the ship.", config_names[i]);
         }
-        else if (ReloadConfig(i, detail, sizeof detail))
-        {
-            if (i == CONFIG_EQUIPMENT) equipment_config_loaded = 1;
-            config_apply[i].state = SMR_CONFIG_APPLIED;
-            snprintf(config_apply[i].message, sizeof config_apply[i].message, "Saved and applied on the ship.");
-        }
-        else
-        {
-            config_apply[i].state = SMR_CONFIG_FAILED;
-            snprintf(config_apply[i].message, sizeof config_apply[i].message,
-                "Saved, but could not apply: %s Existing runtime values are unchanged.", detail);
-        }
-        HF_API(mod)->log(mod, "%s: %s", config_names[i], config_apply[i].message);
     }
     ReleaseSRWLockExclusive(&shop_lock);
     ReleaseSRWLockExclusive(&config_lock);

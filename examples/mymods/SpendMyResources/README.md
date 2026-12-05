@@ -6,7 +6,7 @@ currency exchange to HellForge. It keeps a separate wallet for each offline prof
 Items must already be unlocked. Normal game visibility and loadout rules still apply. Paid access lasts for the
 mission; purchased upgrades apply to one mission.
 
-[SMR has modded content support](#modded-content)
+[Modded content](#modded-content) | [Native API for other mods](#native-api-for-other-mods)
 
 ## Requirements
 
@@ -160,3 +160,41 @@ The author file overrides SMR's catalog. Player price and reward files override 
 cannot register missing content.
 
 An `entity (possible enemy)` entry is only a candidate. Confirm it is an enemy before assigning a reward.
+
+## Native API for other mods
+
+C and C++ mods can adjust the local SMR wallet and override exchange rates, kill rewards, and loadout prices.
+Include `spend_my_resources_api.h` from `src/` in the repository or `source/src/` in the built mod.
+
+From a game-thread callback, resolve `smr_get_api_v1` from the loaded SMR DLL. Do not load the DLL yourself.
+If the DLL or export is missing, skip the integration.
+
+```c
+#include <windows.h>
+#include "spend_my_resources_api.h"
+
+static const SmrApiV1* FindSmrApi(void)
+{
+    HMODULE module = GetModuleHandleW(SMR_API_DLL);
+    SmrGetApiV1Fn get_api = module ? (SmrGetApiV1Fn)(void*)GetProcAddress(module, SMR_API_EXPORT_V1) : NULL;
+    return get_api ? get_api() : NULL;
+}
+```
+
+| Call | Effect |
+|---|---|
+| `adjust_wallet(currency, delta)` | Add with a positive delta or deduct with a negative one. Use an `SMR_CURRENCY_*` constant for any of the five currencies. |
+| `set_exchange_rate(currency, points)` | Set positive points per unit of a currency. |
+| `set_kill_reward(enemy, requisition)` | Set an enemy's kill reward. Use `0` to exclude it from rewards. |
+| `set_price(item, requisition)` | Set a weapon or stratagem's loadout price, not its upgrade costs. |
+
+Wallet changes work on the ship and in missions once the wallet is ready. `SMR_API_APPLIED` means the change
+was saved to the offline profile's SMR wallet. Insufficient funds or an exceeded cap leaves the balance unchanged.
+If the API returns `SMR_API_WALLET_FAILED`, do not retry: SMR could not verify or save the change and disabled the shop.
+
+Settings calls return `SMR_API_QUEUED` when accepted. The changes apply on the ship once there is no open checkout
+or pending transaction. Use the case-sensitive keys in `prices.json` or `kill-rewards.json`, including qualified keys
+such as `author.arsenal:rail_rifle` for modded content registered with SMR.
+
+Overrides take precedence over saved settings until the game closes, even if the player saves changes in F3.
+The API does not write settings files, change the backend wallet, or sync changes to other players.

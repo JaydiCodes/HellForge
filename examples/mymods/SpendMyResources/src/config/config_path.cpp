@@ -54,6 +54,19 @@ static bool ReadConfigObject(const std::string& text, hfjson::Value& document, s
     return false;
 }
 
+bool ReadDefaultConfig(const char* name, hfjson::Value& document, std::string& error)
+{
+    for (const auto& file : blueprints)
+        if (!strcmp(name, file.name))
+        {
+            if (ReadConfigObject(file.contents, document, error)) return true;
+            error = "Cannot read the embedded defaults: " + error;
+            return false;
+        }
+    error = "No embedded defaults for this file.";
+    return false;
+}
+
 bool ReadEditableConfig(const char* name, hfjson::Value& document, std::string& error)
 {
     char detail[256];

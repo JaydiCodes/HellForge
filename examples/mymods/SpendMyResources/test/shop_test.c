@@ -422,7 +422,8 @@ int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t s
     return 1;
 }
 int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,
-    SmrModdedEnemy* enemies, size_t* enemy_count, const char* const* builtin_enemy_names,
+    unsigned* declared_prices, SmrModdedEnemy* enemies, size_t* enemy_count, unsigned* declared_rewards,
+    const char* const* builtin_enemy_names,
     size_t builtin_enemy_count, char* result, size_t size)
 {
     return 1;
@@ -447,7 +448,7 @@ int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count,
     return 1;
 }
 int SmrLoadLiveValues(int prices, const char* const* names, unsigned* values, size_t count,
-    size_t builtin_count, char* result, size_t size)
+    size_t builtin_count, const char* const* modded_enemy_titles, char* result, size_t size)
 {
     return prices ? SmrLoadPrices(names, values, count, result, size) :
         SmrLoadKillRewards(names, values, count, result, size);
@@ -2198,6 +2199,95 @@ static void TestInventoryLayouts(void)
     puts("PASS inventory layouts: original, relocated, mixed pins rejected, expanded records and status.");
 }
 
+static DWORD WINAPI WalletOffThread(void* unused)
+{
+    return (DWORD)smr_get_api_v1()->adjust_wallet(SMR_CURRENCY_REQUISITION, 1);
+}
+
+static void TestPublicWallet(void)
+{
+    ResetExchange();
+    const SmrApiV1* public_api = smr_get_api_v1();
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_REQUISITION, 250) == SMR_API_APPLIED);
+    CHECK(saved_wallet == 10250 && Amount(REQUISITION) == 10250 && wallet_writes == 1);
+    SmrCurrency item;
+    CHECK(SmrCurrencyItem(REQUISITION_SLIPS, &item) && item.amount == 10250);
+
+    HANDLE thread = CreateThread(NULL, 0, WalletOffThread, NULL, 0, NULL);
+    DWORD status = 0;
+    CHECK(thread && WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0 &&
+        GetExitCodeThread(thread, &status) && status == SMR_API_WRONG_THREAD);
+    CloseHandle(thread);
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_COMMON_SAMPLES, 401) == SMR_API_CAP_EXCEEDED);
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_COMMON_SAMPLES, -101) == SMR_API_INSUFFICIENT_FUNDS);
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_COMMON_SAMPLES, INT64_MIN) == SMR_API_INVALID_ARGUMENT);
+    CHECK(wallet_writes == 1 && Amount(kCurrencies[COMMON_SAMPLES].id) == 100);
+
+    game_state = HF_STATE_MISSION;
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_COMMON_SAMPLES, -25) == SMR_API_APPLIED);
+    CHECK(saved_currency[COMMON_SAMPLES] == 75 && Amount(kCurrencies[COMMON_SAMPLES].id) == 75);
+    Put32(manager + INVENTORY_STATUS, 0);
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_FORGE_CREDITS, 1) == SMR_API_NOT_READY && wallet_writes == 2);
+    Put32(manager + INVENTORY_STATUS, 2);
+    game_state = HF_STATE_SHIP;
+    charge.state = CHARGE_QUEUED;
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_REQUISITION, -1) == SMR_API_BUSY && wallet_writes == 2);
+    charge.state = CHARGE_IDLE;
+    wallet_refused = 1;
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_REQUISITION, -1) == SMR_API_WALLET_FAILED);
+    CHECK(shop_failed && saved_wallet == 10250 && wallet_writes == 3);
+    CHECK(public_api->adjust_wallet(SMR_CURRENCY_REQUISITION, -1) == SMR_API_NOT_READY && wallet_writes == 3);
+    puts("PASS public wallet: ship and mission adjustments, limits, thread and transaction guards, ledger failure");
+}
+
+static void TestPublicConfig(void)
+{
+    ResetExchange();
+    const SmrApiV1* public_api = smr_get_api_v1();
+    size_t charger = EnemyNamed("Charger");
+    Pick(HF_ITEM_R36_ERUPTOR, 0);
+    game_state = HF_STATE_MISSION;
+    CHECK(public_api->set_exchange_rate(SMR_CURRENCY_COMMON_SAMPLES, 0) == SMR_API_INVALID_ARGUMENT);
+    CHECK(public_api->set_kill_reward("Charger", SMR_KILL_MAX_VALUE + 1) == SMR_API_INVALID_ARGUMENT);
+    CHECK(public_api->set_price("R-36 Eruptor", UINT32_MAX) == SMR_API_INVALID_ARGUMENT);
+    CHECK(public_api->set_price("Missing weapon", 42) == SMR_API_UNKNOWN_KEY);
+    CHECK(public_api->set_exchange_rate(SMR_CURRENCY_COMMON_SAMPLES, 25) == SMR_API_QUEUED);
+    CHECK(public_api->set_kill_reward("Charger", 0) == SMR_API_QUEUED);
+    CHECK(public_api->set_price("R-36 Eruptor", 42) == SMR_API_QUEUED);
+    Tick();
+    CHECK(exchange_points[COMMON_SAMPLES] == 50 && enemy_value[charger] == 100 && kLoadoutPrices[0].requisition == 750);
+
+    game_state = HF_STATE_SHIP;
+    OpenCheckout();
+    ApplyPendingConfigs(&mod);
+    CHECK(exchange_points[COMMON_SAMPLES] == 50 && enemy_value[charger] == 100 && kLoadoutPrices[0].requisition == 750);
+    SmrFinishCheckout(0);
+    Tick();
+    unsigned debit, credit;
+    SmrLoadoutQuote quote;
+    CHECK(SmrExchangeQuote(COMMON_SAMPLES, RARE_SAMPLES, 1, &debit, &credit) && debit == 3 && credit == 1);
+    CHECK(enemy_value[charger] == 0 && SmrQuoteLoadout(&mod, &quote) && quote.total == 42);
+
+    SmrRequestConfigApply(&mod, "prices.json");
+    SmrRequestConfigApply(&mod, "exchange-rates.json");
+    SmrRequestConfigApply(&mod, "kill-rewards.json");
+    Tick();
+    CHECK(exchange_points[COMMON_SAMPLES] == 25 && enemy_value[charger] == 0 && kLoadoutPrices[0].requisition == 42);
+
+    loadout_price_count = PRICE_COUNT + 1;
+    loadout_price_keys[PRICE_COUNT] = "author.arsenal:rail_rifle";
+    kLoadoutPrices[PRICE_COUNT] = (AccessItem){PRICE_WEAPON, UINT32_C(0xF0000001), "Rail Rifle", 750};
+    modded_enemy_count = 1;
+    modded_enemies[0] = (SmrModdedEnemy){UINT64_C(0x12345), "author.arsenal:brute", "Brute", 25};
+    CHECK(public_api->set_price("author.arsenal:rail_rifle", 600) == SMR_API_QUEUED);
+    CHECK(public_api->set_kill_reward("author.arsenal:brute", 10) == SMR_API_QUEUED);
+    Tick();
+    CHECK(kLoadoutPrices[PRICE_COUNT].requisition == 600 && modded_enemies[0].value == 10);
+    modded_enemy_count = 0;
+    loadout_price_count = PRICE_COUNT;
+    puts("PASS public config: validated overrides wait for a safe ship update and survive saved-file reloads");
+}
+
 int main(int argc, char** argv)
 {
     size_t silo = PriceIndex("MS-11 Solo Silo");
@@ -2223,6 +2313,7 @@ int main(int argc, char** argv)
     api.session = Session; api.get_live = GetLive; api.set_live = SetLive;
     api.get_stat = GetStat; api.set_stat = SetStat;
     api.heal = Heal; api.heal_limb = HealLimb;
+    CHECK(smr_get_api_v1()->adjust_wallet(SMR_CURRENCY_REQUISITION, 1) == SMR_API_NOT_READY);
     prices_refused = 1;
     CHECK(SmrInit(&api, &mod) != 0 && !subscription_calls && config_file_checks == 1);
     config_attention = 1;
@@ -2270,6 +2361,12 @@ int main(int argc, char** argv)
     if (argc == 2 && !strcmp(argv[1], "--exchange"))
     {
         TestExchanges();
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--public-api"))
+    {
+        TestPublicConfig();
+        TestPublicWallet();
         return 0;
     }
     CHECK(!BuyItem(PRICE_COUNT));
@@ -2425,6 +2522,8 @@ int main(int argc, char** argv)
     CHECK(!access[0] && Amount(REQUISITION) == 1500 && saved_wallet == 2250);
     puts("PASS native shop: native deduction before wallet save, access after success only, partial failures stop shop, Ready gate and mission lifetime");
     TestWalletPersistence();
+    TestPublicConfig();
+    TestPublicWallet();
     VirtualFree(image, 0, MEM_RELEASE);
     free(manager); free(history); free(profile);
     return 0;

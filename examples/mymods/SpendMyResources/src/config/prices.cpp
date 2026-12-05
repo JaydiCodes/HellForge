@@ -3,7 +3,6 @@
 #include "../shop/shop.h"
 #include <cstdio>
 #include <cstdlib>
-#include <limits>
 #include <cstring>
 #include <algorithm>
 #include "../access/access_items.h"
@@ -66,8 +65,7 @@ static int ReadPrices(const std::wstring& path, const char* const* names, unsign
             snprintf(result, size, "Duplicate item: %s.", names[index]);
             return 0;
         }
-        const unsigned maximum = static_cast<unsigned>(std::numeric_limits<unsigned>::max() /
-            (index < requiredCount ? std::min(count, requiredCount) : SMR_MAX_RESTRICTED_ITEMS));
+        const unsigned maximum = SmrMaxLoadoutPrice(index, std::min(count, requiredCount));
         if (!ReadAmount(member.second, maximum, loaded[index]))
         {
             snprintf(result, size, "Invalid price for %s: use a whole number from 0 to %u.", names[index], maximum);
@@ -93,7 +91,8 @@ extern "C" int SmrLoadPrices(const char* const* names, unsigned* prices, size_t 
 
 /* Unlike prices.json, enemies may be left out: they keep the default value. */
 static int ReadKillRewards(const std::wstring& path, const char* const* names, unsigned* values, size_t count,
-    char* result, size_t size, bool validateOverrides = false, size_t builtinCount = SIZE_MAX)
+    char* result, size_t size, bool validateOverrides = false, size_t builtinCount = SIZE_MAX,
+    const char* const* moddedTitles = nullptr)
 {
     using namespace hfjson;
     std::string text, why;
@@ -110,11 +109,21 @@ static int ReadKillRewards(const std::wstring& path, const char* const* names, u
     }
     std::vector<unsigned> loaded(count, SMR_KILL_DEFAULT_VALUE);
     std::vector<bool> listed(count);
+    std::vector<bool> titleListed(moddedTitles ? count : 0);
     for (size_t i = builtinCount; i < count; ++i) loaded[i] = values[i];
     for (const auto& member : document.members)
     {
         size_t index = 0;
-        while (index < count && member.first != names[index]) ++index;
+        bool matchesTitle = false;
+        for (; index < count; ++index)
+        {
+            if (member.first == names[index]) break;
+            if (moddedTitles && index >= builtinCount && member.first == moddedTitles[index - builtinCount])
+            {
+                matchesTitle = true;
+                break;
+            }
+        }
         if (index == count)
         {
             if (QualifiedModContent(member.first))
@@ -128,7 +137,7 @@ static int ReadKillRewards(const std::wstring& path, const char* const* names, u
             snprintf(result, size, "Unknown enemy: %s.", member.first.c_str());
             return 0;
         }
-        if (listed[index])
+        if (matchesTitle ? titleListed[index] : listed[index])
         {
             snprintf(result, size, "Duplicate enemy: %s.", names[index]);
             return 0;
@@ -139,7 +148,8 @@ static int ReadKillRewards(const std::wstring& path, const char* const* names, u
                 SMR_KILL_MAX_VALUE);
             return 0;
         }
-        listed[index] = true;
+        if (matchesTitle) titleListed[index] = true;
+        else listed[index] = true;
     }
     for (size_t i = 0; i < count; ++i) values[i] = loaded[i];
     return 1;
@@ -152,12 +162,12 @@ extern "C" int SmrLoadKillRewards(const char* const* names, unsigned* values, si
 }
 
 extern "C" int SmrLoadLiveValues(int prices, const char* const* names, unsigned* values, size_t count,
-    size_t builtin_count, char* result, size_t size)
+    size_t builtin_count, const char* const* modded_enemy_titles, char* result, size_t size)
 {
     const auto path = ConfigPath(prices ? L"prices.json" : L"kill-rewards.json", result, size);
     if (path.empty()) return 0;
     return prices ? ReadPrices(path, names, values, count, result, size, true, builtin_count) :
-        ReadKillRewards(path, names, values, count, result, size, true, builtin_count);
+        ReadKillRewards(path, names, values, count, result, size, true, builtin_count, modded_enemy_titles);
 }
 
 static const struct { uint64_t resource; const char* name; } kConfigEnemies[] = {

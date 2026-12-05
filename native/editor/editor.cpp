@@ -298,7 +298,7 @@ static LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM w, LPARAM l
 #else
     if (message == WM_KEYDOWN && w == VK_F8 && !(l & 0x40000000)) { ToggleWindow(); return 0; }
 #endif
-    const auto route = editorinput::RouteMessage(message, l, (g_open || g_modal) && g_ready);
+    const auto route = editorinput::RouteMessage(message, w, l, (g_open || g_modal) && g_ready);
     if (route.toOverlay)
     {
         EnterCriticalSection(&g_lock);

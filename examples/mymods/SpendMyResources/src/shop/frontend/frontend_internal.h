@@ -33,9 +33,8 @@ constexpr size_t kPanelCount = static_cast<size_t>(PositionPanel::Count);
 struct PanelPosition
 {
     ImVec2 position;
-    ImVec2 size;
+    ImVec2 baseSize;
     bool hasPosition;
-    bool initialized;
 };
 extern PanelPosition panelPositions[kPanelCount];
 extern std::wstring panelPositionsPath;
@@ -58,6 +57,21 @@ void FollowLayoutKey();
 void LayoutFrame(float width, float height);
 void LayoutShortcuts();
 void LayoutSaveStatus();
+void UiScaleControls();
+void UiFontControls();
+constexpr int kBaseScale = 100, kDefaultScale = 120, kMinScale = 80, kMaxScale = 150;
+float UiScale();
+inline float UiPixels(float size) { return size * UiScale(); }
+
+struct UiFontOption { const char* label; const wchar_t* file; };
+inline constexpr UiFontOption kUiFonts[] = {
+    {"ProggyClean", nullptr}, {"Segoe UI", L"segoeui.ttf"}, {"Arial", L"arial.ttf"}, {"Verdana", L"verdana.ttf"}
+};
+constexpr size_t kVerdanaFontIndex = 3;
+size_t UiFontIndex();
+bool UiFontAvailable(size_t index);
+constexpr int kMinFontPixels = 8, kMaxFontPixels = 30;
+int UiFontPixels(float scale);
 
 constexpr ImU32 kText = IM_COL32(238, 240, 238, 255);
 constexpr ImU32 kAccent = IM_COL32(250, 219, 67, 255);
@@ -81,6 +95,9 @@ struct ShopTheme
 {
     ShopTheme();
     ~ShopTheme();
+
+private:
+    const ImGuiStyle originalStyle;
 };
 void HoverHighlight(const char* label, bool enabled = true);
 bool ShopButton(const char* label, bool enabled, bool primary = false);

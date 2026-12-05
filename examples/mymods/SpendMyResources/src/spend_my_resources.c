@@ -15,12 +15,12 @@
 #include "currency/exchange.c"
 #include "shop/purchases.c"
 #include "config/live_config.c"
+#include "public_api.c"
 #include "shop/shop.c"
 
 static void ContentReady(HfMod* mod, HfEvent event, void* user)
 {
-    if (content_ready) return;
-    content_ready = 1;
+    if (ContentCatalogueReady()) return;
     const HfApi* api = HF_API(mod);
     for (size_t i = 0; i < PRICE_COUNT; ++i) loadout_price_keys[i] = kLoadoutPrices[i].name;
     loadout_price_count = PRICE_COUNT;
@@ -29,12 +29,14 @@ static void ContentReady(HfMod* mod, HfEvent event, void* user)
     for (size_t i = 0; i < ENEMY_COUNT; ++i) enemy_names[i] = kEnemies[i].name;
     char detail[256] = {};
     if (!SmrLoadModdedContent(mod, kLoadoutPrices, loadout_price_keys, &loadout_price_count,
-            modded_enemies, &modded_enemy_count, enemy_names, ENEMY_COUNT, detail, sizeof detail))
+            declared_prices, modded_enemies, &modded_enemy_count, declared_rewards, enemy_names, ENEMY_COUNT,
+            detail, sizeof detail))
         api->log(mod, "Cannot load modded content: %s Modded content is disabled.", detail);
     else
         api->log(mod, "%s", detail);
 
     kill_rewards_ready = InitKillRewards(mod);
+    InterlockedExchange(&content_ready, 1);
 }
 
 int SmrInit(const HfApi* api, HfMod* mod)
@@ -99,6 +101,8 @@ int SmrInit(const HfApi* api, HfMod* mod)
         hf_on_player_spawn(mod, PlayerSpawn, NULL, 0) ||
         hf_on_game_thread(mod, ShopTick, NULL))
         return 1;
+    AcquireSRWLockExclusive(&shop_lock);
     config_runtime_ready = 1;
+    ReleaseSRWLockExclusive(&shop_lock);
     return 0;
 }

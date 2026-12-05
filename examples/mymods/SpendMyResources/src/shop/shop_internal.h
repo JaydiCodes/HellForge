@@ -17,13 +17,16 @@ static int inventory_ready;
 static int shop_failed;
 static size_t loadout_price_count = PRICE_COUNT;
 static const char* loadout_price_keys[SMR_MAX_RESTRICTED_ITEMS];
+static unsigned declared_prices[SMR_MAX_RESTRICTED_ITEMS];
 static SmrModdedEnemy modded_enemies[SMR_MAX_MODDED_ENEMIES];
 static size_t modded_enemy_count;
+static unsigned declared_rewards[SMR_MAX_MODDED_ENEMIES];
 static char shop_message[192] = "Waiting for the player's inventory.";
 static SRWLOCK shop_lock = SRWLOCK_INIT;
 static SRWLOCK config_lock = SRWLOCK_INIT;
 static int config_runtime_ready;
-static int content_ready;
+static volatile LONG content_ready;
+static int ContentCatalogueReady(void) { return InterlockedCompareExchange(&content_ready, 0, 0) != 0; }
 static const char* logs_folder;
 static SmrItemSet checkout_equipped, ready_selection;
 static uint32_t checkout_primary, ready_primary;
@@ -42,6 +45,7 @@ static struct {
     size_t from, to;
     unsigned batches;
 } exchange;
+static int wallet_adjusting;
 
 enum { CHARGE_IDLE, CHARGE_QUEUED };
 static struct {
@@ -53,6 +57,13 @@ static struct {
     SmrHelldiverPerk helldiver[SMR_TIER_COUNT];
     unsigned equipment[EQUIPMENT_GROUP_COUNT];
 } charge;
+
+static int TransactionInProgress(void)
+{
+    LONG gate = CheckoutGate();
+    return charge.state != CHARGE_IDLE || exchange.pending || wallet_adjusting ||
+        gate == CHECKOUT_CONFIRMED || gate == CHECKOUT_RESUME;
+}
 
 static int TierSelectionOpen(void)
 {

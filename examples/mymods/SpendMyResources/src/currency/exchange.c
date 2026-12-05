@@ -7,7 +7,7 @@ int SmrCurrencyItem(size_t i, SmrCurrency* out)
     if (i >= CURRENCY_COUNT) return 0;
     AcquireSRWLockShared(&shop_lock);
     *out = (SmrCurrency){kCurrencies[i].name, exchange_points[i], currency_amount[i], currency_cap[i],
-        exchange_ready && !shop_failed, exchange.pending || charge.state != CHARGE_IDLE};
+        exchange_ready && !shop_failed, exchange.pending || wallet_adjusting || charge.state != CHARGE_IDLE};
     ReleaseSRWLockShared(&shop_lock);
     return 1;
 }
@@ -49,7 +49,7 @@ int SmrExchange(HfMod* mod, size_t from, size_t to, unsigned batches)
         return 0;
     }
     AcquireSRWLockExclusive(&shop_lock);
-    int allowed = exchange_ready && !shop_failed && !exchange.pending && charge.state == CHARGE_IDLE &&
+    int allowed = exchange_ready && !shop_failed && !exchange.pending && !wallet_adjusting && charge.state == CHARGE_IDLE &&
         ExchangeQuote(from, to, batches, &debit, &credit) &&
         ExchangeFits(from, to, debit, credit);
     if (allowed)

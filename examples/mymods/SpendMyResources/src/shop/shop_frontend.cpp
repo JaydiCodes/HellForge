@@ -3,7 +3,9 @@
 #include "canvas.h"
 #include "local_stats.h"
 #include "sounds.h"
+#include <array>
 #include <cmath>
+#include <cstdio>
 
 namespace editorapp
 {
@@ -164,7 +166,7 @@ void Tick()
     else if (shopOpen && settingsScreen == SettingsScreen::Closed && SmrCheckoutComplete()) CloseCheckout(true);
 }
 
-float PixelScale(float, float) { return 1.0f; }
+float PixelScale(float, float) { return UiScale(); }
 bool NoticeShown()
 {
     return (loadoutOpen || KillCardShowing(killClock()) ||
@@ -184,10 +186,8 @@ static void AutoStimOverlay(float width, float height)
     const float ready = static_cast<float>(std::clamp(view.ready_progress, 0.0, 1.0));
     const float pulse = progress >= 1.0f ?
         0.94f + 0.06f * (0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 12.5663706f)) : 1.0f;
-    DrawAutoStimIndicator(ImGui::GetForegroundDrawList(), position, kAutoStimSquareSize, progress,
+    DrawAutoStimIndicator(ImGui::GetForegroundDrawList(), position, UiPixels(kAutoStimSquareSize), progress,
         (1.0f - ready) * pulse);
-    panelPositions[PositionIndex(PositionPanel::AutoStim)].size =
-        ImVec2(kAutoStimSquareSize, kAutoStimSquareSize);
 }
 
 void AddModContent() {}
@@ -242,13 +242,13 @@ void Modal(ImDrawList*, float width, float height, float)
     {
         const ShopTheme theme;
         ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(std::min(640.0f, width), std::min(420.0f, height)), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(640), width), std::min(UiPixels(420), height)), ImGuiCond_Always);
         if (ImGui::Begin("Spend My Resources: configuration needs attention", nullptr,
                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
         {
             ImGui::TextWrapped("Your configuration requires attention. Close the game before reviewing files in "
                 "userdata/environment/Local/SpendMyResources under your HellForge installation.");
-            ImGui::BeginChild("Configuration issues", ImVec2(0, -50));
+            ImGui::BeginChild("Configuration issues", ImVec2(0, -UiPixels(50)));
             ImGui::PushTextWrapPos(0);
             ImGui::TextUnformatted(SmrConfigAttention());
             ImGui::PopTextWrapPos();
@@ -274,11 +274,102 @@ void Modal(ImDrawList*, float width, float height, float)
 void SaveStatus(bool, const std::string&) {}
 }
 
-// The shop does not use the editor's fonts, sounds or stats saving.
+namespace
+{
+using namespace editorapp;
+std::array<std::array<ImFont*, kMaxFontPixels - kMinFontPixels + 1>, IM_ARRAYSIZE(kUiFonts)> bakedFonts;
+
+void AddFontSizes(ImFontAtlas& atlas, size_t family, std::string* data = nullptr)
+{
+    ImFontConfig config;
+    config.OversampleH = config.OversampleV = 1;
+    config.PixelSnapH = true;
+    config.FontDataOwnedByAtlas = false;
+    if (data) snprintf(config.Name, sizeof config.Name, "%s", kUiFonts[family].label);
+    for (int pixels = kMinFontPixels; pixels <= kMaxFontPixels; ++pixels)
+    {
+        config.SizePixels = static_cast<float>(pixels);
+        bakedFonts[family][pixels - kMinFontPixels] = data ?
+            atlas.AddFontFromMemoryTTF(data->data(), static_cast<int>(data->size()), config.SizePixels, &config) :
+            atlas.AddFontDefault(&config);
+    }
+}
+
+void AddSystemFonts(ImFontAtlas& atlas)
+{
+    wchar_t folder[MAX_PATH];
+    const UINT length = GetWindowsDirectoryW(folder, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+    {
+        if (api->log) api->log(mod, "Cannot locate Windows fonts for Spend My Resources.");
+        return;
+    }
+    const std::wstring fonts = std::wstring(folder, length) + L"\\Fonts\\";
+    for (size_t i = 1; i < IM_ARRAYSIZE(kUiFonts); ++i)
+    {
+        std::string data, why;
+        if (!hfjson::ReadFile(fonts + kUiFonts[i].file, &data, &why))
+        {
+            if (why != "is missing" && api->log)
+                api->log(mod, "Spend My Resources font %s %s.", kUiFonts[i].label, why.c_str());
+            continue;
+        }
+        if (data.size() <= 100 || (data.compare(0, 4, "\0\1\0\0", 4) != 0 && data.compare(0, 4, "OTTO") != 0))
+        {
+            if (api->log) api->log(mod, "Spend My Resources font %s is not a TrueType or OpenType font.", kUiFonts[i].label);
+            continue;
+        }
+        AddFontSizes(atlas, i, &data);
+    }
+}
+
+bool BakeFonts(ImFontAtlas& atlas)
+{
+    // Keep every size in one texture so switching fonts or sizes doesn't rebuild the atlas.
+    bakedFonts = {};
+    AddFontSizes(atlas, 0);
+    AddSystemFonts(atlas);
+    if (!atlas.Build())
+    {
+        if (api->log) api->log(mod, "Could not bake Spend My Resources system fonts; using ProggyClean.");
+        atlas.Clear();
+        bakedFonts = {};
+        AddFontSizes(atlas, 0);
+        if (!atlas.Build())
+        {
+            atlas.Clear();
+            bakedFonts = {};
+            if (api->log) api->log(mod, "Could not bake Spend My Resources fonts; using the default font.");
+            return false;
+        }
+    }
+    return true;
+}
+}
+
+bool editorapp::UiFontAvailable(size_t index)
+{
+    return index == 0 || bakedFonts[index].front() != nullptr;
+}
+
 namespace ui {
-bool BuildFonts(float) { return false; }
+bool BuildFonts(float scale)
+{
+    using namespace editorapp;
+    ImGuiIO& io = ImGui::GetIO();
+    const bool build = io.Fonts->Fonts.empty();
+    if (build && !BakeFonts(*io.Fonts)) return false;
+    const size_t requested = UiFontIndex();
+    const bool available = UiFontAvailable(requested);
+    if (build && !available && api->log)
+        api->log(mod, "Spend My Resources font %s is unavailable; using ProggyClean.", kUiFonts[requested].label);
+    if (bakedFonts[0].front())
+        io.FontDefault = bakedFonts[available ? requested : 0][UiFontPixels(scale) - kMinFontPixels];
+    return build;
+}
 const std::string& FontNote() { static const std::string none; return none; }
 }
+// The shop does not use the editor's sounds or stats saving.
 namespace localstats {
 void SetSandboxSaveFolder(const std::wstring&) {}
 bool Pending() { return false; }

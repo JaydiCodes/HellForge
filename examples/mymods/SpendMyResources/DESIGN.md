@@ -1,10 +1,11 @@
 TODO:
-- Include source files to mod build to package it with mod
-- Option to increase UI size
 - Release new version with current changes once polished
-- Support modded strategems in extra slot?
 - public facing calls for other mods to add or deduct values from wallet
 - public facing calls for other mods to adjust configuration values
+  - Exchange rates
+  - KIll rewards
+  - Prices
+- Support modded strategems in extra slot?
 - Are we able to enable host pushing config changes to other players, or joinging players to ask for host changes?
 - Upgrades: Stratagems
 - Random free loadout button

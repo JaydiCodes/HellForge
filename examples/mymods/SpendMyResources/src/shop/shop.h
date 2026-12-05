@@ -20,6 +20,10 @@ enum {
     SMR_MAX_MODDED_ENEMIES = 1024,
     SMR_ITEM_SET_WORDS = (SMR_MAX_RESTRICTED_ITEMS + 63) / 64
 };
+static inline unsigned SmrMaxLoadoutPrice(size_t index, size_t builtin_count)
+{
+    return (unsigned)(UINT32_MAX / (index < builtin_count ? builtin_count : SMR_MAX_RESTRICTED_ITEMS));
+}
 typedef enum { PRICE_WEAPON, PRICE_STRATAGEM } PriceKind;
 typedef struct AccessItem {
     PriceKind kind;
@@ -184,7 +188,7 @@ int SmrTakeCheckoutRequest(void);
 void SmrFinishCheckout(int ready);
 int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char* result, size_t size);
 int SmrLoadLiveValues(int prices, const char* const* names, unsigned* values, size_t count,
-    size_t builtin_count, char* result, size_t size);
+    size_t builtin_count, const char* const* modded_enemy_titles, char* result, size_t size);
 typedef enum SmrConfigApplyState {
     SMR_CONFIG_UNCHANGED, SMR_CONFIG_PENDING, SMR_CONFIG_APPLIED, SMR_CONFIG_RESTART, SMR_CONFIG_FAILED
 } SmrConfigApplyState;
@@ -197,7 +201,8 @@ void SmrEnsureConfigFiles(HfMod* mod);
 const char* SmrConfigAttention(void);
 void SmrAcknowledgeConfigAttention(void);
 int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,
-    SmrModdedEnemy* enemies, size_t* enemy_count, const char* const* builtin_enemy_names,
+    unsigned* declared_prices, SmrModdedEnemy* enemies, size_t* enemy_count, unsigned* declared_rewards,
+    const char* const* builtin_enemy_names,
     size_t builtin_enemy_count, char* result, size_t size);
 /* Kill rewards: an enemy missing from kill-rewards.json is worth the default; 0 excludes it. */
 enum {

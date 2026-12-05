@@ -293,7 +293,6 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
             UpgradeCostValues(tuning->price, upgrade.balance);
             if (extraSlot)
             {
-                ImGui::TextWrapped("Choose an extra stratagem to select this upgrade.");
                 ExtraPicker(!pending);
             }
         }

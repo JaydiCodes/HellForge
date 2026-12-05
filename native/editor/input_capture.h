@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <bitset>
 #include <cstring>
 #include "imgui.h"
 
@@ -50,8 +51,29 @@ inline bool ForwardRawRelease(LPARAM handle, bool captured, bool& gameLeftDown)
 
 struct Route { bool toOverlay, blockGame; };
 
+// A key that closed the overlay still needs its release to stop repeating.
+inline bool FollowOverlayKeys(UINT message, WPARAM key, bool captured)
+{
+    static std::bitset<256> down;
+    if (message == WM_KILLFOCUS)
+    {
+        const bool hadKeys = down.any();
+        down.reset();
+        return hadKeys;
+    }
+    if (key >= down.size()) return false;
+    if (message == WM_KEYUP || message == WM_SYSKEYUP)
+    {
+        const bool wasDown = down.test(key);
+        down.reset(key);
+        return wasDown;
+    }
+    if (captured && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)) down.set(key);
+    return false;
+}
+
 // Ready can open the overlay mid-click, but overlay clicks must not send an unmatched release to the game.
-inline Route RouteMessage(UINT message, LPARAM l, bool captured)
+inline Route RouteMessage(UINT message, WPARAM key, LPARAM l, bool captured)
 {
     static bool gameLeftDown, gameRawLeftDown, overlayLeftDown;
     if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)
@@ -69,7 +91,8 @@ inline Route RouteMessage(UINT message, LPARAM l, bool captured)
         return {false, captured && !gameRelease};
     }
     if (message == WM_KILLFOCUS) gameLeftDown = gameRawLeftDown = false;
-    return {captured, captured && IsInput(message)};
+    const bool keyboardUpdate = FollowOverlayKeys(message, key, captured);
+    return {captured || keyboardUpdate, captured && IsInput(message)};
 }
 
 inline bool KeepBufferedRelease(const RAWINPUT& input, bool captured)

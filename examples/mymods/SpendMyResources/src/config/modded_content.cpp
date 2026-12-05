@@ -235,7 +235,8 @@ static void ApplyDynamicOverrides(HfMod* caller, const HfApi* api, const std::ws
 }
 
 extern "C" int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,
-    SmrModdedEnemy* enemies, size_t* enemy_count, const char* const* builtin_enemy_names,
+    unsigned* declared_prices, SmrModdedEnemy* enemies, size_t* enemy_count, unsigned* declared_rewards,
+    const char* const* builtin_enemy_names,
     size_t builtin_enemy_count, char* result, size_t size)
 {
     const HfApi* api = HF_API(mod);
@@ -299,6 +300,9 @@ extern "C" int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** 
         ApplyEntries(mod, api, current, data, items, item_keys, item_count, enemies, enemy_count);
     }
 
+    // Keep the values a live reload must restore when a player removes an override.
+    for (size_t i = SMR_BUILTIN_PRICE_COUNT; i < *item_count; ++i) declared_prices[i] = items[i].requisition;
+    for (size_t i = 0; i < *enemy_count; ++i) declared_rewards[i] = enemies[i].value;
     ApplyDynamicOverrides(mod, api, ConfigPath(L"prices.json", detail, sizeof detail), true,
         items, item_keys, *item_count, enemies, *enemy_count, builtin_enemy_names, builtin_enemy_count);
     ApplyDynamicOverrides(mod, api, ConfigPath(L"kill-rewards.json", detail, sizeof detail), false,

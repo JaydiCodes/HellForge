@@ -93,6 +93,20 @@ cd examples/mods/golden-liberator
 The SDK headers `hellforge_components.h` and `hellforge_content.h` and the [reference](../sdk-reference.md) are generated
 from `mappings/` by `HellForge.Cli sdk-headers --repo .`. Edit the mappings, never the generated files.
 
+`examples/mymods/Deploy-Mods.cmd` builds and deploys Spend My Resources and Unbalance Pass with their source files under
+`source/`. HellForge loads the bundled DLLs. To rebuild after editing the repository sources, run `scripts/Build-Editor.ps1`
+with `-SpendMyResources` or `-UnbalancePass`. The Unbalance Pass package includes `change-list.md` beside the manifest.
+
+To preview the Spend My Resources interface, open its settings with **F3**. Without a saved layout, the UI starts at
+120% with Verdana at 23 px. Use **-5%** or **+5%** to resize it from 80% to 150%, or **Reset** to return to 120%.
+Choose **Font** to switch between ProggyClean and installed fonts: Segoe UI, Arial and Verdana. Choose
+**Adjust panel positions** to preview the panels. The mod saves your choices in `ui-layout.json`.
+
+On the ship, open a gameplay file in Spend My Resources settings, click a field, and type its new value. Fields marked
+**modified** differ from the shipped settings. Use the **×** beside a field to restore its default or remove a **custom** entry.
+The toolbar above the fields stays in place as you scroll. **Reset file to defaults** restores the whole tab and
+removes custom entries. Select **Save this file** to keep the changes, or close settings to discard them.
+
 ## Prebuilt mods
 
 A mod can ship its DLL instead of sources (closed source, or built with other tools or libraries). Without `src/`, the

@@ -24,6 +24,13 @@ $project=Split-Path -Parent $PSScriptRoot
 $buildTools=& (Join-Path $PSScriptRoot 'Get-BuildTools.ps1')
 $zig=$buildTools.Zig
 $testOut=Join-Path $project 'artifacts/editor/test'
+function Copy-StandaloneModSources([string]$destination,[string[]]$folders) {
+    # A top-level src folder can make HellForge build its own DLL without the overlay.
+    $sourceOut=Join-Path $destination 'source'
+    if(Test-Path -LiteralPath $sourceOut){Remove-Item -LiteralPath $sourceOut -Recurse -Force}
+    New-Item -ItemType Directory $sourceOut|Out-Null
+    Copy-Item -LiteralPath $folders -Destination $sourceOut -Recurse
+}
 function Build-OverlayTest {
     $minHook=$buildTools.MinHook
     New-Item -ItemType Directory $testOut -Force|Out-Null
@@ -106,8 +113,10 @@ if($UnbalancePass){
         -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -luser32 -o $dll
     if($LASTEXITCODE){throw 'UnBalance Pass overlay did not compile.'}
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
-    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'hellforge-stats.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'hellforge-stats.json'),
+        (Join-Path $mod 'README.md'),(Join-Path $mod 'change-list.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
+    Copy-StandaloneModSources $out @($src,$frontend)
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null
@@ -279,6 +288,7 @@ if($SpendMyResources){
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
+    Copy-StandaloneModSources $out @($src)
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null

@@ -76,7 +76,7 @@ int SmrQuoteLoadout(HfMod* mod, SmrLoadoutQuote* out)
     return valid;
 }
 
-static void ShopTick(HfMod* mod, float dt, void* user)
+static void UpdateShop(HfMod* mod, float dt)
 {
     const HfApi* api = HF_API(mod);
     ExtraSlotTick(mod, dt);
@@ -133,4 +133,16 @@ static void ShopTick(HfMod* mod, float dt, void* user)
         ShopMessage(mod, "Purchases charge your saved Spend My Resources wallet.");
 
     ProcessPurchase(mod, manager, ready, balance, state);
+}
+
+static void ShopTick(HfMod* mod, float dt, void* user)
+{
+    if (!public_mod)
+    {
+        public_mod = mod;
+        InterlockedExchange(&public_game_thread, (LONG)GetCurrentThreadId());
+    }
+    shop_tick_active = 1;
+    UpdateShop(mod, dt);
+    shop_tick_active = 0;
 }

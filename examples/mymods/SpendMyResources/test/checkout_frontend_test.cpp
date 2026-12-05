@@ -1,7 +1,9 @@
 #include "../src/shop/frontend/frontend_internal.h"
 #include "../src/config/config_path.h"
+#include "canvas.h"
 #include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
+#include "input_capture.h"
 #include "json.h"
 #include <algorithm>
 #include <cfloat>
@@ -212,10 +214,16 @@ extern "C" int SmrExchange(HfMod*, size_t from, size_t to, unsigned batches)
     return 1;
 }
 
+static void BeginFrontendFrame()
+{
+    ui::BuildFonts(editorapp::PixelScale(1280, 720));
+    ImGui::NewFrame();
+}
+
 static void Draw(float dt = 1.0f / 60)
 {
     ImGui::GetIO().DeltaTime = dt;
-    ImGui::NewFrame();
+    BeginFrontendFrame();
     editorapp::Modal(nullptr, 1280, 720, dt);
     ImGui::Render();
 }
@@ -444,7 +452,7 @@ static void PressF3()
 
 static void DrawLayout()
 {
-    ImGui::NewFrame();
+    BeginFrontendFrame();
     editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
     ImGui::Render();
 }
@@ -452,7 +460,7 @@ static void DrawLayout()
 static void ActivateSettingsId(ImGuiWindow* window, ImGuiID id)
 {
     CHECK(window);
-    ImGui::NewFrame();
+    BeginFrontendFrame();
     GImGui->NavWindow = window;
     GImGui->NavId = GImGui->NavActivateId = GImGui->NavActivateDownId = GImGui->NavActivatePressedId = id;
     GImGui->NavActivateFlags = ImGuiActivateFlags_PreferInput;
@@ -473,6 +481,27 @@ static ImGuiID SettingsTabId(ImGuiWindow* window, const char* tab)
     return ImHashStr(tab, 0, window->GetID("Configuration files"));
 }
 
+static ImGuiWindow* SettingsChild(ImGuiWindow* window, ImGuiID tab, const char* name)
+{
+    const ImGuiID childId = ImHashStr(name, 0, tab);
+    for (auto* candidate : GImGui->Windows)
+        if (candidate->Active && candidate->ParentWindow == window && candidate->ChildId == childId)
+            return candidate;
+    CHECK(false && "Missing settings child for this tab.");
+    return nullptr;
+}
+
+static std::string DrawSettingsText()
+{
+    BeginFrontendFrame();
+    ImGui::LogToBuffer(0);
+    editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
+    const std::string text = GImGui->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::Render();
+    return text;
+}
+
 static void AdjustPanels()
 {
     CHECK(editorapp::settingsScreen == editorapp::SettingsScreen::Config && modalShown);
@@ -484,10 +513,13 @@ static void AdjustPanels()
 static void PressSettingsEscape()
 {
     auto& io = ImGui::GetIO();
-    io.AddKeyEvent(ImGuiKey_Escape, true);
+    if (editorinput::RouteMessage(WM_KEYDOWN, VK_ESCAPE, 0, modalShown).toOverlay)
+        io.AddKeyEvent(ImGuiKey_Escape, true);
     DrawLayout();
-    io.AddKeyEvent(ImGuiKey_Escape, false);
-    DrawLayout();
+    const auto release = editorinput::RouteMessage(WM_KEYUP, VK_ESCAPE, 0, modalShown);
+    CHECK(release.blockGame == modalShown);
+    if (release.toOverlay) io.AddKeyEvent(ImGuiKey_Escape, false);
+    if (modalShown) DrawLayout();
 }
 
 static void ClickField(ImVec2 point, ImGuiID field, void (*draw)())
@@ -503,6 +535,25 @@ static void ClickField(ImVec2 point, ImGuiID field, void (*draw)())
     draw();
     draw();
     CHECK(ImGui::GetActiveID() == field);
+}
+
+static void CheckDefaultUiSettings()
+{
+    using namespace editorapp;
+    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(UiScale() == 1.2f && strcmp(kUiFonts[UiFontIndex()].label, "Verdana") == 0);
+    const ImFont* font = ImGui::GetIO().FontDefault;
+    CHECK(font && font->FontSize == 23.0f);
+    if (UiFontAvailable(UiFontIndex())) CHECK(strcmp(font->GetDebugName(), "Verdana") == 0);
+
+    const ImVec2 expected[] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}, {936, 933}};
+    static_assert(IM_ARRAYSIZE(expected) == kPanelCount);
+    for (size_t i = 0; i < kPanelCount; ++i)
+    {
+        ImVec2 position, pivot;
+        PanelPlace(static_cast<PositionPanel>(i), 1920, 1080, &position, &pivot);
+        CHECK(position.x == expected[i].x && position.y == expected[i].y);
+    }
 }
 
 static void CheckShortcuts()
@@ -564,35 +615,69 @@ static void CheckShortcuts()
 static void CheckConfigEditing()
 {
     using namespace editorapp;
+    constexpr const char* name = "destroyer-upgrades.json";
+    hfjson::Value config;
+    std::string error;
+    CHECK(ReadEditableConfig(name, config, error));
+    config.At("orbital").At("other_cooldown_percent") = hfjson::Value::MakeNumber(49, true);
+    CHECK(SaveEditableConfig(name, config, error));
+    PressF3();
+    DrawLayout();
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
     PressF3();
     DrawLayout();
     DrawLayout();
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
-    const ImGuiID tab = SettingsTabId(window, "destroyer-upgrades.json");
+    const ImGuiID tab = SettingsTabId(window, name);
     ActivateSettingsId(window, tab);
     DrawLayout();
-    const ImGuiID childId = ImHashStr("Settings fields", 0, tab);
-    ImGuiWindow* fields = nullptr;
-    for (auto* candidate : GImGui->Windows)
-        if (candidate->Active && candidate->ParentWindow == window && candidate->ChildId == childId)
-            fields = candidate;
-    CHECK(fields);
-    const int orbitalIndex = 0, cooldownIndex = 5;
-    const ImGuiID section = ImHashStr("section", 0, ImHashData(&orbitalIndex, sizeof orbitalIndex, fields->ID));
+    ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
+    ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
+    const ImGuiID section = ImHashStr("section", 0, fields->GetID("orbital"));
     ActivateSettingsId(fields, section);
-    const ImGuiID field = ImHashStr("##value", 0, ImHashData(&cooldownIndex, sizeof cooldownIndex, section));
+    const ImGuiID fieldRow = ImHashStr("cooldown_percent", 0, section);
+    const ImGuiID field = ImHashStr("##value", 0, fieldRow);
+    const ImGuiID reset = ImHashStr("##reset-setting", 0, fieldRow);
+    const ImGuiID resetFile = toolbar->GetID("Reset file to defaults");
+    const ImGuiID save = toolbar->GetID("Save this file");
+    std::string text = DrawSettingsText();
+    CHECK(text.find("other_cooldown_percent (modified)") != std::string::npos);
+    CHECK(text.find("Unsaved changes") == std::string::npos);
+    const ImVec2 fieldPos = fields->Pos, fieldSize = fields->Size, toolbarPos = toolbar->Pos;
+    CHECK(toolbar->Pos.y + toolbar->Size.y <= fieldPos.y);
+    auto* tabBar = GImGui->TabBars.GetByKey(window->GetID("Configuration files"));
+    CHECK(tabBar && ImGui::TabBarFindTabByID(tabBar, tab));
+    const float tabWidth = ImGui::TabBarFindTabByID(tabBar, tab)->Width;
+    const auto checkLayout = [&] {
+        CHECK(fields->Pos.x == fieldPos.x && fields->Pos.y == fieldPos.y &&
+            fields->Size.x == fieldSize.x && fields->Size.y == fieldSize.y);
+        CHECK(toolbar->Pos.x == toolbarPos.x && toolbar->Pos.y == toolbarPos.y);
+        CHECK(ImGui::TabBarFindTabByID(tabBar, tab)->Width == tabWidth);
+    };
+
     ActivateSettingsId(fields, field);
     CHECK(ImGui::GetActiveID() == field);
     const ImVec2 min = fields->NavRectRel[ImGuiNavLayer_Main].Min;
     ClickField(ImVec2(fields->Pos.x + min.x + 30, fields->Pos.y + min.y + 8), field, DrawLayout);
+    const auto& io = ImGui::GetIO();
+    const double afterRepeat = ImGui::GetTime() + io.KeyRepeatDelay + 2 * io.KeyRepeatRate;
+    while (ImGui::GetTime() < afterRepeat) DrawLayout();
+    CHECK(ImGui::GetActiveID() == field);
     ImGui::GetIO().AddInputCharactersUTF8("-125.5");
     DrawLayout();
-    const ImGuiID save = ImHashStr("Save this file", 0, tab);
-    ActivateSettingsId(window, save);
+    CHECK(DrawSettingsText().find("Unsaved changes") != std::string::npos);
+    checkLayout();
+    ActivateSettingsId(toolbar, save);
     CHECK(fixtureLog.find("orbital.cooldown_percent must be a number") != std::string::npos);
+    CHECK(DrawSettingsText().find("orbital.cooldown_percent must be a number") != std::string::npos);
+    checkLayout();
     SmrUpgradeTuning values[SMR_UPGRADE_COUNT];
     char detail[256];
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -66);
+    ActivateSettingsId(fields, reset);
+    text = DrawSettingsText();
+    CHECK(text.find("Unsaved changes") == std::string::npos);
 
     ActivateSettingsId(fields, field);
     ImGui::GetIO().AddInputCharactersUTF8("-62.5");
@@ -600,15 +685,81 @@ static void CheckConfigEditing()
     AdjustPanels();
     PressF3();
     DrawLayout();
-    ActivateSettingsId(window, save);
+    ActivateSettingsId(toolbar, save);
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -62.5);
     CHECK(values[SMR_UPGRADE_EAGLE].rearm_seconds == 30);
-    ActivateSettingsId(fields, field);
-    ImGui::GetIO().AddInputCharactersUTF8("-25");
-    DrawLayout();
+    CHECK(DrawSettingsText().find("Saved and applied on the ship.") != std::string::npos);
+    checkLayout();
+
     PressSettingsEscape();
     CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+    PressF3();
+    DrawLayout();
+    ActivateSettingsId(window, tab);
+    text = DrawSettingsText();
+    CHECK(text.find(" cooldown_percent (modified)") != std::string::npos);
+    CHECK(text.find("Unsaved changes") == std::string::npos);
+    ActivateSettingsId(fields, reset);
+    text = DrawSettingsText();
+    CHECK(text.find("Unsaved changes") != std::string::npos);
+    CHECK(text.find(" cooldown_percent (modified)") == std::string::npos);
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -62.5);
+    ActivateSettingsId(toolbar, save);
+    CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -66 &&
+        values[SMR_UPGRADE_ORBITAL].other_cooldown_percent == 49);
+
+    ActivateSettingsId(toolbar, resetFile);
+    text = DrawSettingsText();
+    CHECK(text.find("other_cooldown_percent (modified)") == std::string::npos);
+    CHECK(text.find("Unsaved changes") != std::string::npos);
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+    CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].other_cooldown_percent == 49);
+
+    PressF3();
+    DrawLayout();
+    ActivateSettingsId(window, tab);
+    ActivateSettingsId(toolbar, resetFile);
+    appliedConfig.clear();
+    ActivateSettingsId(toolbar, save);
+    CHECK(appliedConfig == name && SmrLoadUpgradeConfig(values, detail, sizeof detail) &&
+        values[SMR_UPGRADE_ORBITAL].other_cooldown_percent == 50);
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+}
+
+static void CheckCustomConfigReset()
+{
+    constexpr const char* name = "modded-content.json";
+    hfjson::Value config;
+    std::string error;
+    CHECK(hfjson::Parse(R"({"test-mod":{"weapons":{"rifle":12,"pistol":30}}})", &config, &error));
+    CHECK(SaveEditableConfig(name, config, error));
+    PressF3();
+    DrawLayout();
+    ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID tab = SettingsTabId(window, name);
+    ActivateSettingsId(window, tab);
+    DrawLayout();
+    ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
+    ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
+    const ImGuiID mod = ImHashStr("section", 0, fields->GetID("test-mod"));
+    const ImGuiID weapons = ImHashStr("section", 0, ImHashStr("weapons", 0, mod));
+    ActivateSettingsId(fields, mod);
+    ActivateSettingsId(fields, weapons);
+    CHECK(DrawSettingsText().find("rifle (custom)") != std::string::npos);
+    ActivateSettingsId(fields, ImHashStr("##reset-setting", 0, ImHashStr("rifle", 0, weapons)));
+    const ImGuiID save = toolbar->GetID("Save this file");
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error));
+    const auto* group = config.Find("test-mod");
+    const auto* items = group ? group->Find("weapons") : nullptr;
+    CHECK(items && !items->Find("rifle") && items->GetNumber("pistol") == 30);
+    ActivateLayoutItem(toolbar, "Reset file to defaults");
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) && config.members.empty());
+    PressSettingsEscape();
+    CHECK(editorapp::settingsScreen == editorapp::SettingsScreen::Closed && !modalShown);
 }
 
 static unsigned DrawOverlayVertices(ImU32* firstColor = nullptr)
@@ -677,16 +828,6 @@ static void CheckLayoutScreen()
     using editorapp::SettingsScreen;
     using editorapp::settingsScreen;
     auto& positions = editorapp::panelPositions;
-    const size_t stimIndex = PositionIndex(PositionPanel::AutoStim);
-    const editorapp::PanelPosition savedStimPosition = positions[stimIndex];
-    const bool positionsWereLoaded = editorapp::panelPositionsLoaded;
-    positions[stimIndex] = {};
-    editorapp::panelPositionsLoaded = true;
-    ImVec2 defaultStimPosition, pivot;
-    editorapp::PanelPlace(PositionPanel::AutoStim, 1920, 1080, &defaultStimPosition, &pivot);
-    CHECK(defaultStimPosition.x == 936 && defaultStimPosition.y == 933);
-    positions[stimIndex] = savedStimPosition;
-    editorapp::panelPositionsLoaded = positionsWereLoaded;
     editorapp::layoutKeyDown = FixtureF3;
     /* Checkout stays hidden while either settings screen holds input. */
     pickerOpen = requested = true;
@@ -1127,9 +1268,187 @@ static void CheckExchangeText(const char* first, const char* second = nullptr, c
 
 static void DrawExchange()
 {
-    ImGui::NewFrame();
+    BeginFrontendFrame();
     editorapp::Frame(nullptr, 1280, 720, 1.0f / 60);
     ImGui::Render();
+}
+
+static void CheckUiScale()
+{
+    using namespace editorapp;
+    PressF3();
+    DrawLayout();
+    ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
+    CHECK(settings && settings->Active);
+    const ImFont* baseFont = ImGui::GetIO().FontDefault;
+    CHECK(baseFont && settings->FontRefSize == 14.0f);
+    const float baseSpacing = ImGui::GetStyle().ItemSpacing.x;
+    CHECK(std::any_of(settings->DrawList->VtxBuffer.begin(), settings->DrawList->VtxBuffer.end(),
+        [](const ImDrawVert& vertex) { return vertex.col == kAccentText; }));
+
+    ActivateLayoutItem(settings, "+5%##UiSize");
+    DrawLayout();
+    CHECK(ImGui::GetIO().FontDefault == baseFont && settings->FontRefSize == 14.0f);
+    AdjustPanels();
+    DrawLayout();
+    ImGuiWindow* layout = ImGui::FindWindowByName("UI panel layout");
+    const ImGuiWindow* preview = ImGui::FindWindowByName("###layout-checkout");
+    CHECK(preview && std::abs(preview->Size.x - 588) <= 1 &&
+        std::abs(preview->Size.y - CheckoutSize(1280, 720).y) <= 1);
+    ActivateLayoutItem(layout, "+5%##UiSize");
+    DrawLayout();
+    CHECK(ImGui::GetIO().FontDefault->FontSize == 15.0f && std::abs(preview->Size.x - 616) <= 1);
+    for (float pixels : {15, 16, 17, 17, 18, 19, 19, 20})
+    {
+        ActivateLayoutItem(layout, "+5%##UiSize");
+        DrawLayout();
+        CHECK(preview->FontRefSize == pixels && ImGui::GetIO().FontDefault->FontSize == pixels);
+    }
+    CHECK(std::abs(preview->Size.x - 840) <= 1 && preview->Pos.y + preview->Size.y <= 720);
+    CHECK(ImGui::GetIO().FontGlobalScale == 1 && ImGui::GetStyle().ItemSpacing.x == baseSpacing);
+    PressSettingsEscape();
+    PressSettingsEscape();
+
+    const std::wstring path = panelPositionsPath;
+    std::string text, why;
+    hfjson::Value saved;
+    CHECK(hfjson::ReadFile(path, &text, &why) && hfjson::Parse(text, &saved, &why));
+    CHECK(saved.GetNumber("scale_percent", 0) == 150 && saved.Find("exchange") && saved.Find("auto_stim"));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    Opened();
+    for (int i = 0; i < 3; ++i) DrawExchange();
+    const ImGuiWindow* exchange = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
+    CHECK(exchange && exchange->Active && exchange->FontRefSize == 20.0f);
+    CHECK(exchange->Pos.x + exchange->Size.x <= 1280 && exchange->Pos.y + exchange->Size.y <= 720);
+    Closed();
+
+    PressF3();
+    DrawLayout();
+    ActivateLayoutItem(settings, "Reset##UiSize");
+    DrawLayout();
+    CHECK(UiScale() == 1.2f && settings->FontRefSize == 16.0f);
+    ActivateLayoutItem(settings, "-5%##UiSize");
+    DrawLayout();
+    CHECK(UiScale() == 1.15f && settings->FontRefSize == 15.0f);
+    for (int i = 0; i < 7; ++i) ActivateLayoutItem(settings, "-5%##UiSize");
+    DrawLayout();
+    CHECK(UiScale() == 0.8f && settings->FontRefSize == 11.0f);
+
+    panelPositionsPath.clear();
+    fixtureLog.clear();
+    ActivateLayoutItem(settings, "+5%##UiSize");
+    DrawLayout();
+    CHECK(UiScale() == 0.8f && settings->FontRefSize == 11.0f &&
+        fixtureLog.find("LOCALAPPDATA is unavailable") != std::string::npos);
+    panelPositionsPath = path;
+    PressF3();
+
+    saved.At("scale_percent") = hfjson::Value::MakeNumber(103, true);
+    CHECK(hfjson::WriteAtomically(path, hfjson::Write(saved)));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    CHECK(UiScale() == 1.2f && fixtureLog.find("UI size is invalid") != std::string::npos);
+}
+
+static void EnterFontSize(ImGuiWindow* settings, const char* text)
+{
+    ActivateLayoutItem(settings, "Font size (px)");
+    CHECK(ImGui::GetActiveID() == settings->GetID("Font size (px)"));
+    ImGuiIO& io = ImGui::GetIO();
+    const ImFont* before = io.FontDefault;
+    io.AddInputCharactersUTF8(text);
+    DrawLayout();
+    CHECK(io.FontDefault == before);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    DrawLayout();
+}
+
+static void CheckUiFontSize(ImGuiWindow* settings)
+{
+    using namespace editorapp;
+    ActivateLayoutItem(settings, "Match UI size");
+    const ImVec2 windowSize = settings->Size;
+    const float scale = UiScale();
+    EnterFontSize(settings, "8");
+    CHECK(settings->FontRefSize == 8.0f && ImGui::GetIO().FontDefault->FontSize == 8.0f);
+    EnterFontSize(settings, "7");
+    CHECK(settings->FontRefSize == 8.0f && DrawSettingsText().find("Enter a whole number: 8-30 px.") != std::string::npos);
+    EnterFontSize(settings, "30");
+    CHECK(settings->FontRefSize == 30.0f && ImGui::GetIO().FontDefault->FontSize == 30.0f);
+    EnterFontSize(settings, "31");
+    CHECK(settings->FontRefSize == 30.0f);
+    CHECK(UiScale() == scale && settings->Size.x == windowSize.x && settings->Size.y == windowSize.y);
+
+    const std::wstring path = panelPositionsPath;
+    panelPositionsPath.clear();
+    EnterFontSize(settings, "20");
+    CHECK(settings->FontRefSize == 30.0f && DrawSettingsText().find("Could not save font size.") != std::string::npos);
+    panelPositionsPath = path;
+}
+
+static void CheckUiFont()
+{
+    using namespace editorapp;
+    PressF3();
+    DrawLayout();
+    ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
+    CHECK(settings->FontRefSize == 16.0f);
+    CheckUiFontSize(settings);
+
+    wchar_t windows[MAX_PATH];
+    const UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
+    CHECK(length > 0 && length < MAX_PATH);
+    const std::wstring fonts = std::wstring(windows, length) + L"\\Fonts\\";
+    const char* chosen = "ProggyClean";
+    for (size_t i = 1; i < IM_ARRAYSIZE(kUiFonts); ++i)
+    {
+        const auto& option = kUiFonts[i];
+        if (GetFileAttributesW((fonts + option.file).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        ActivateLayoutItem(settings, "Font");
+        ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), option.label);
+        DrawLayout();
+        const ImFont* font = ImGui::GetIO().FontDefault;
+        CHECK(font && font->FontSize == 30.0f && strcmp(font->GetDebugName(), option.label) == 0);
+        chosen = option.label;
+    }
+
+    ActivateLayoutItem(settings, "+5%##UiSize");
+    DrawLayout();
+    CHECK(UiScale() == 1.25f && settings->FontRefSize == 30.0f);
+    const std::wstring path = panelPositionsPath;
+    std::string text, why;
+    hfjson::Value saved;
+    CHECK(hfjson::ReadFile(path, &text, &why) && hfjson::Parse(text, &saved, &why));
+    CHECK(saved.GetString("font", "") == chosen && saved.GetNumber("scale_percent", 0) == 125 &&
+        saved.GetNumber("font_size_px", 0) == 30 && saved.Find("exchange_key") && saved.Find("exchange"));
+
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    DrawLayout();
+    CHECK(settings->FontRefSize == 30.0f);
+    if (strcmp(chosen, "ProggyClean") != 0)
+        CHECK(strcmp(ImGui::GetIO().FontDefault->GetDebugName(), chosen) == 0);
+
+    ActivateLayoutItem(settings, "Match UI size");
+    DrawLayout();
+    CHECK(UiScale() == 1.25f && settings->FontRefSize == 17.0f);
+    CHECK(hfjson::ReadFile(path, &text, &why) && hfjson::Parse(text, &saved, &why));
+    CHECK(!saved.Find("font_size_px"));
+
+    saved.At("font") = hfjson::Value::MakeString("Not a supported font");
+    saved.At("font_size_px") = hfjson::Value::MakeNumber(14.5, false);
+    CHECK(hfjson::WriteAtomically(path, hfjson::Write(saved)));
+    panelPositionsLoaded = false;
+    fixtureLog.clear();
+    LoadPanelPositions();
+    DrawLayout();
+    CHECK(strcmp(kUiFonts[UiFontIndex()].label, "Verdana") == 0 && UiScale() == 1.25f &&
+        fixtureLog.find("UI font is invalid") != std::string::npos);
+    CHECK(settings->FontRefSize == 23.0f && fixtureLog.find("font size is invalid") != std::string::npos);
+    PressF3();
 }
 
 static void CheckExchangeControls(const char* screenshot)
@@ -1603,6 +1922,8 @@ int main(int argc, char** argv)
     io.DeltaTime = 1.0f / 60;
     unsigned char* pixels;
     int width, height;
+    CHECK(ui::BuildFonts(editorapp::PixelScale(1280, 720)));
+    CheckDefaultUiSettings();
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     SmrEnsureConfigFiles(&fixtureMod);
     CHECK(!SmrConfigAttention()[0]);
@@ -1621,7 +1942,12 @@ int main(int argc, char** argv)
     CHECK(DeleteFileW((ratesPath + L".backup").c_str()));
     CHECK(CanOpenOverlay(&fixtureApi, nullptr) && hf_overlay_hotkey == VK_F2);
     CheckShortcuts();
+    // Keep the pixel-based controls and screenshots at their fixture size.
+    CHECK(hfjson::WriteAtomically(editorapp::panelPositionsPath,
+        "{\"version\":1,\"scale_percent\":100,\"font\":\"ProggyClean\"}"));
+    editorapp::LoadPanelPositions();
     CheckConfigEditing();
+    CheckCustomConfigReset();
     fixtureState = HF_STATE_MISSION;
     CHECK(!CanOpenOverlay(&fixtureApi, nullptr));
     editorapp::Tick();
@@ -1854,11 +2180,13 @@ int main(int argc, char** argv)
     CheckKillSummary();
     CheckAutoStimOverlay();
     CheckLayoutScreen();
+    CheckUiScale();
+    CheckUiFont();
     ImGui::DestroyContext();
     CHECK(DeleteFileW(editorapp::panelPositionsPath.c_str()));
     const auto settingsFolder = SmrUserDataFolder();
     for (size_t i = 0; const char* name = ConfigFileName(i); ++i)
         CHECK(DeleteFileW((settingsFolder + L"\\" + hfjson::Wide(name)).c_str()));
     CHECK(RemoveDirectoryW(settingsFolder.c_str()) && RemoveDirectoryW(fixtureData.c_str()));
-    puts("PASS frontend: F3 settings and layout, config warnings, animated controls, Auto-Stim, checkout, F2 exchange.");
+    puts("PASS frontend: F3 layout, UI scale and font, config warnings, controls, Auto-Stim, checkout, F2 exchange.");
 }
