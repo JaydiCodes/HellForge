@@ -94,6 +94,8 @@ static void WriteFile(const std::wstring& path, const char* text)
 static void CheckSeeding(HfMod* mod, const std::wstring& legacy, const std::wstring& userData,
     const std::vector<std::wstring>& blueprints)
 {
+    const auto oldPrices = legacy + L"\\prices.json";
+    WriteFile(oldPrices, "installation files must be ignored");
     SmrEnsureConfigFiles(mod);
     std::string actual, expected;
     for (const auto& source : blueprints)
@@ -101,29 +103,122 @@ static void CheckSeeding(HfMod* mod, const std::wstring& legacy, const std::wstr
         const auto name = source.substr(source.find_last_of(L'\\') + 1);
         const auto path = userData + L"\\" + name;
         CHECK(hfjson::ReadFile(source, &expected) && hfjson::ReadFile(path, &actual) && actual == expected);
-        CHECK(GetFileAttributesW((legacy + L"\\" + name).c_str()) == INVALID_FILE_ATTRIBUTES);
-        WriteFile(path, "player edit");
+        if (name != L"prices.json")
+            CHECK(GetFileAttributesW((legacy + L"\\" + name).c_str()) == INVALID_FILE_ATTRIBUTES);
     }
-
-    const auto oldPrices = legacy + L"\\prices.json";
-    const auto prices = userData + L"\\prices.json";
+    CHECK(hfjson::ReadFile(oldPrices, &actual) && actual == "installation files must be ignored");
     const auto catalog = userData + L"\\modded-content.json";
-    WriteFile(oldPrices, "legacy edit");
-    CHECK(DeleteFileW(prices.c_str()) && DeleteFileW(catalog.c_str()));
+    const auto rates = userData + L"\\exchange-rates.json";
+    CHECK(DeleteFileW(catalog.c_str()));
+    WriteFile(rates, "{\"requisition\":2}");
     SmrEnsureConfigFiles(mod);
-    CHECK(hfjson::ReadFile(prices, &actual) && actual == "legacy edit");
-    CHECK(hfjson::ReadFile(oldPrices, &actual) && actual == "legacy edit");
-    WriteFile(oldPrices, "later legacy edit");
+    hfjson::Value merged;
+    std::string why;
+    CHECK(hfjson::ReadFile(rates, &actual) && hfjson::Parse(actual, &merged, &why));
+    CHECK(merged.GetNumber("requisition") == 2 && merged.GetNumber("common_samples") == 50);
+    CHECK(!SmrConfigAttention()[0] && logText.empty());
+
+    const auto destroyer = userData + L"\\destroyer-upgrades.json";
+    WriteFile(destroyer, "{\"eagle\":{\"rearm_seconds\":42}}");
     SmrEnsureConfigFiles(mod);
-    for (const auto& source : blueprints)
+    CHECK(hfjson::ReadFile(destroyer, &actual) && hfjson::Parse(actual, &merged, &why));
+    CHECK(merged.Find("eagle")->GetNumber("rearm_seconds") == 42 &&
+        merged.Find("eagle")->GetNumber("forge_credits") == 50 && merged.Find("orbital"));
+    CHECK(!SmrConfigAttention()[0]);
+    const auto prices = userData + L"\\prices.json";
+    CHECK(hfjson::ReadFile(prices, &actual) && hfjson::Parse(actual, &merged, &why));
+    merged.At("R-36 Eruptor") = hfjson::Value::MakeNumber(123, true);
+    merged.At(kWeapon) = hfjson::Value::MakeNumber(456, true);
+    CHECK(hfjson::WriteAtomically(prices, hfjson::Write(merged)));
+    WriteFile(catalog, "{\"author.test-pack\":{\"weapons\":{\"rifle\":750}}}");
+    const auto rewards = userData + L"\\kill-rewards.json";
+    WriteFile(rewards, "{\"author.test-pack:brute\":12,\"retired_enemy\":99}");
+    SmrEnsureConfigFiles(mod);
+    CHECK(hfjson::ReadFile(prices, &actual) && hfjson::Parse(actual, &merged, &why));
+    CHECK(merged.GetNumber("R-36 Eruptor") == 123 && merged.GetNumber(kWeapon) == 456);
+    CHECK(hfjson::ReadFile(catalog, &actual) && actual.find("\"rifle\"") != std::string::npos);
+    CHECK(hfjson::ReadFile(rewards, &actual) && hfjson::Parse(actual, &merged, &why));
+    CHECK(merged.GetNumber(kEnemy) == 12 && !merged.Find("retired_enemy"));
+    CHECK(DeleteFileW((rewards + L".backup").c_str()));
+    WriteFile(rewards, "{\"author.test-pack:brute\":-1}");
+    SmrEnsureConfigFiles(mod);
+    CHECK(strstr(SmrConfigAttention(), "kill-rewards.json: Could not merge"));
+    CHECK(hfjson::ReadFile(rewards + L".backup", &actual) && actual == "{\"author.test-pack:brute\":-1}");
+    CHECK(hfjson::ReadFile(rewards, &actual) && hfjson::Parse(actual, &merged, &why) && !merged.Find(kEnemy));
+    CHECK(DeleteFileW((rewards + L".backup").c_str()));
+
+    const char obsolete[] = "{\"requisition\":3,\"retired_rate\":77}";
+    WriteFile(rates, obsolete);
+    WriteFile(rates + L".backup", "older backup");
+    SmrEnsureConfigFiles(mod);
+    CHECK(hfjson::ReadFile(rates + L".backup", &actual) && actual == "older backup");
+    CHECK(hfjson::ReadFile(rates + L".backup.1", &actual) && actual == obsolete);
+    CHECK(hfjson::ReadFile(rates, &actual) && hfjson::Parse(actual, &merged, &why));
+    CHECK(merged.GetNumber("requisition") == 3 && !merged.Find("retired_rate"));
+    CHECK(strstr(SmrConfigAttention(), "Obsolete fields") && strstr(SmrConfigAttention(), ".backup.1"));
+    SmrAcknowledgeConfigAttention();
+    CHECK(!SmrConfigAttention()[0]);
+    const auto unchanged = actual;
+    SmrEnsureConfigFiles(mod);
+    CHECK(hfjson::ReadFile(rates, &actual) && actual == unchanged && !SmrConfigAttention()[0]);
+
+    unsigned backupIndex = 2;
+    for (const char* invalid : {"{\"requisition\":0}", "{\"requisition\":\"wrong type\"}",
+            "{\"requisition\":2,\"requisition\":4}", "{broken"})
     {
-        const auto name = source.substr(source.find_last_of(L'\\') + 1);
-        CHECK(hfjson::ReadFile(userData + L"\\" + name, &actual));
-        if (name == L"modded-content.json") CHECK(hfjson::ReadFile(source, &expected) && actual == expected);
-        else CHECK(actual == (name == L"prices.json" ? "legacy edit" : "player edit"));
+        WriteFile(rates, invalid);
+        SmrEnsureConfigFiles(mod);
+        CHECK(strstr(SmrConfigAttention(), "Could not merge"));
+        CHECK(hfjson::ReadFile(rates + L".backup." + std::to_wstring(backupIndex++), &actual) && actual == invalid);
+        CHECK(hfjson::ReadFile(rates, &actual) && hfjson::Parse(actual, &merged, &why));
+        CHECK(merged.GetNumber("requisition") == 1 && merged.GetNumber("super_samples") == 200);
     }
-    CHECK(logText.empty());
+    for (unsigned i = 0; i < 6; ++i)
+        CHECK(DeleteFileW((rates + L".backup" + (i ? L"." + std::to_wstring(i) : std::wstring())).c_str()));
+    HANDLE locked = CreateFileW(rates.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(locked != INVALID_HANDLE_VALUE);
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0]);
+    CHECK(CloseHandle(locked));
+    WriteFile(rates, "{broken");
+    CHECK(CreateDirectoryW((rates + L".backup").c_str(), nullptr));
+    SmrEnsureConfigFiles(mod);
+    CHECK(strstr(SmrConfigAttention(), "Backup failed"));
+    CHECK(hfjson::ReadFile(rates, &actual) && actual == "{broken");
+    CHECK(RemoveDirectoryW((rates + L".backup").c_str()));
+    SmrEnsureConfigFiles(mod);
+    CHECK(DeleteFileW((rates + L".backup").c_str()));
+    WriteFile(rates, "{\"requisition\":2}");
+    locked = CreateFileW(rates.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(locked != INVALID_HANDLE_VALUE);
+    SmrEnsureConfigFiles(mod);
+    CHECK(strstr(SmrConfigAttention(), "Cannot install the working configuration"));
+    CHECK(CloseHandle(locked));
+    CHECK(hfjson::ReadFile(rates, &actual) && actual == "{\"requisition\":2}");
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0]);
     CHECK(DeleteFileW(oldPrices.c_str()));
+}
+
+static void CheckEditorSaves(const std::wstring& userData)
+{
+    hfjson::Value draft;
+    std::string error, original, actual;
+    constexpr const char* name = "kill-rewards.json";
+    const auto path = userData + L"\\" + hfjson::Wide(name);
+    CHECK(hfjson::ReadFile(path, &original) && ReadEditableConfig(name, draft, error));
+    draft.At(kEnemy) = hfjson::Value::MakeNumber(-1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find(kEnemy) != std::string::npos);
+    CHECK(hfjson::ReadFile(path, &actual) && actual == original);
+
+    draft.At(kEnemy) = hfjson::Value::MakeNumber(25, true);
+    HANDLE locked = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(locked != INVALID_HANDLE_VALUE);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("Cannot replace") != std::string::npos);
+    CHECK(CloseHandle(locked));
+    CHECK(hfjson::ReadFile(path, &actual) && actual == original);
+    CHECK(SaveEditableConfig(name, draft, error) && ReadEditableConfig(name, draft, error));
+    CHECK(draft.GetNumber(kEnemy) == 25);
 }
 
 int main(int argc, char** argv)
@@ -146,7 +241,8 @@ int main(int argc, char** argv)
     std::vector<std::wstring> blueprints;
     for (int i = 1; i < argc; ++i) blueprints.push_back(hfjson::Wide(argv[i]));
     CheckSeeding(&mod, folder, userData, blueprints);
-    puts("PASS config files: blueprint bytes, missing-file repair, legacy import, and existing edits preserved.");
+    puts("PASS config migration: installation ignored, added and removed fields, custom values, backups, invalid data recovery.");
+    CheckEditorSaves(userData);
 
     WriteFile(catalog_path, "{\"author.test-pack\":{\"enemies\":{\"brute\":25},\"weapons\":{\"rifle\":750},"
         "\"stratagems\":{\"gunship\":1500}},\"author.missing\":{\"weapons\":{\"ghost\":500}}}");
@@ -177,7 +273,7 @@ int main(int argc, char** argv)
     CHECK(CreateDirectoryW(catalog_path.c_str(), nullptr));
     logText.clear();
     SmrEnsureConfigFiles(&mod);
-    CHECK(logText.find("Cannot create modded-content.json") != std::string::npos);
+    CHECK(logText.find("modded-content.json") != std::string::npos && SmrConfigAttention()[0]);
     CHECK(RemoveDirectoryW(catalog_path.c_str()));
     for (const auto& source : blueprints)
     {

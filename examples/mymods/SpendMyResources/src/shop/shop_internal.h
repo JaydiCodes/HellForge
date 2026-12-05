@@ -21,6 +21,9 @@ static SmrModdedEnemy modded_enemies[SMR_MAX_MODDED_ENEMIES];
 static size_t modded_enemy_count;
 static char shop_message[192] = "Waiting for the player's inventory.";
 static SRWLOCK shop_lock = SRWLOCK_INIT;
+static SRWLOCK config_lock = SRWLOCK_INIT;
+static int config_runtime_ready;
+static int content_ready;
 static const char* logs_folder;
 static SmrItemSet checkout_equipped, ready_selection;
 static uint32_t checkout_primary, ready_primary;
@@ -58,3 +61,4 @@ static int TierSelectionOpen(void)
 
 static void ShopMessage(HfMod* mod, const char* text);
 static void StopShop(HfMod* mod, const char* text);
+static void ApplyPendingConfigs(HfMod* mod);

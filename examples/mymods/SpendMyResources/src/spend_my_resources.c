@@ -14,9 +14,8 @@
 #include "gameplay/missions.c"
 #include "currency/exchange.c"
 #include "shop/purchases.c"
+#include "config/live_config.c"
 #include "shop/shop.c"
-
-static int content_ready;
 
 static void ContentReady(HfMod* mod, HfEvent event, void* user)
 {
@@ -61,6 +60,11 @@ int SmrInit(const HfApi* api, HfMod* mod)
     if (!SmrLoadPrices(names, prices, PRICE_COUNT, detail, sizeof detail))
     {
         api->log(mod, "Cannot load prices.json: %s Shop not enabled.", detail);
+        if (SmrConfigAttention()[0])
+        {
+            StopShop(mod, "Configuration requires attention. Shop disabled; the overlay will show recovery details.");
+            return 0;
+        }
         return 1;
     }
     for (size_t i = 0; i < PRICE_COUNT; ++i) kLoadoutPrices[i].requisition = prices[i];
@@ -95,5 +99,6 @@ int SmrInit(const HfApi* api, HfMod* mod)
         hf_on_player_spawn(mod, PlayerSpawn, NULL, 0) ||
         hf_on_game_thread(mod, ShopTick, NULL))
         return 1;
+    config_runtime_ready = 1;
     return 0;
 }

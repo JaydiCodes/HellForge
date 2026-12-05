@@ -12,7 +12,7 @@ int SmrCurrencyItem(size_t i, SmrCurrency* out)
     return 1;
 }
 
-int SmrExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, unsigned* credit)
+static int ExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, unsigned* credit)
 {
     *debit = *credit = 0;
     if (from >= CURRENCY_COUNT || to >= CURRENCY_COUNT || from == to || !batches) return 0;
@@ -25,6 +25,14 @@ int SmrExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, 
     return 1;
 }
 
+int SmrExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, unsigned* credit)
+{
+    AcquireSRWLockShared(&shop_lock);
+    int valid = ExchangeQuote(from, to, batches, debit, credit);
+    ReleaseSRWLockShared(&shop_lock);
+    return valid;
+}
+
 static int ExchangeFits(size_t from, size_t to, unsigned debit, unsigned credit)
 {
     return currency_amount[from] >= debit && currency_amount[to] <= UINT_MAX - credit &&
@@ -35,13 +43,14 @@ static int ExchangeFits(size_t from, size_t to, unsigned debit, unsigned credit)
 int SmrExchange(HfMod* mod, size_t from, size_t to, unsigned batches)
 {
     unsigned debit, credit;
-    if (!SmrExchangeQuote(from, to, batches, &debit, &credit) || HF_API(mod)->game_state(mod) != HF_STATE_SHIP)
+    if (HF_API(mod)->game_state(mod) != HF_STATE_SHIP)
     {
         ShopMessage(mod, "Exchange unavailable: choose different currencies and a valid batch count on the ship.");
         return 0;
     }
     AcquireSRWLockExclusive(&shop_lock);
     int allowed = exchange_ready && !shop_failed && !exchange.pending && charge.state == CHARGE_IDLE &&
+        ExchangeQuote(from, to, batches, &debit, &credit) &&
         ExchangeFits(from, to, debit, credit);
     if (allowed)
     {
@@ -81,7 +90,7 @@ static void ProcessExchange(HfMod* mod, uintptr_t manager)
     if (!exchange.pending) { ReleaseSRWLockExclusive(&shop_lock); return; }
     size_t from = exchange.from, to = exchange.to;
     unsigned debit, credit;
-    int valid = SmrExchangeQuote(from, to, exchange.batches, &debit, &credit) && exchange_ready &&
+    int valid = ExchangeQuote(from, to, exchange.batches, &debit, &credit) && exchange_ready &&
         !shop_failed && charge.state == CHARGE_IDLE && ExchangeFits(from, to, debit, credit);
     unsigned before_from = currency_amount[from], before_to = currency_amount[to];
     if (!valid) exchange.pending = 0;

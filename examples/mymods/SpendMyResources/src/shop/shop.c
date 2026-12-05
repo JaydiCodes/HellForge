@@ -82,6 +82,7 @@ static void ShopTick(HfMod* mod, float dt, void* user)
     ExtraSlotTick(mod, dt);
     HelldiverTick(mod, dt);
     KillsTick(mod);
+    ApplyPendingConfigs(mod);
     if (shop_failed) return;
     if (!game_base)
     {

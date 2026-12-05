@@ -12,10 +12,21 @@ namespace editorapp
 extern const HfApi* api;
 extern HfMod* mod;
 extern void (*closeWindow)();
-extern bool shopOpen, exchangeOpen, layoutOpen;
+extern bool shopOpen, exchangeOpen;
+enum class SettingsScreen { Closed, Config, Layout };
+extern SettingsScreen settingsScreen;
 
-void SetScreens(bool shop, bool layout);
+struct ConfigReadGuard
+{
+    ConfigReadGuard() { SmrLockConfigRead(); }
+    ~ConfigReadGuard() { SmrUnlockConfigRead(); }
+};
+
+void SetScreens(bool shop, SettingsScreen settings);
 void CloseCheckout(bool ready = false);
+void ToggleSettings();
+void ResetConfigDrafts();
+void ConfigFrame(float width, float height);
 
 enum class PositionPanel { Checkout, Exchange, LoadoutCost, KillReward, AutoStim, Count };
 constexpr size_t kPanelCount = static_cast<size_t>(PositionPanel::Count);
@@ -45,6 +56,8 @@ void OpenLayout();
 void CloseLayout();
 void FollowLayoutKey();
 void LayoutFrame(float width, float height);
+void LayoutShortcuts();
+void LayoutSaveStatus();
 
 constexpr ImU32 kText = IM_COL32(238, 240, 238, 255);
 constexpr ImU32 kAccent = IM_COL32(250, 219, 67, 255);

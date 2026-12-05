@@ -15,3 +15,10 @@ inline std::wstring SmrUserDataFolder()
 }
 
 std::wstring ConfigPath(const wchar_t* filename, char* result, size_t size);
+namespace hfjson { struct Value; }
+const char* ConfigFileName(size_t index);
+bool ReadEditableConfig(const char* name, hfjson::Value& document, std::string& error);
+bool SaveEditableConfig(const char* name, const hfjson::Value& document, std::string& error);
+bool ValidatePriceConfig(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides);
+bool ValidateConfigFile(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides = false);
+bool KnownKillReward(const std::string& name);

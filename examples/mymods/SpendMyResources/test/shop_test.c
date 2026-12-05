@@ -412,6 +412,9 @@ int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char
     return 1;
 }
 void SmrEnsureConfigFiles(HfMod* mod) { ++config_file_checks; }
+static int config_attention;
+const char* SmrConfigAttention(void) { return config_attention ? "Cannot repair prices.json." : ""; }
+void SmrAcknowledgeConfigAttention(void) { config_attention = 0; }
 int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size)
 {
     const unsigned configured[CURRENCY_COUNT] = {1, 50, 75, 200, 750};
@@ -442,6 +445,12 @@ int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count,
             !strcmp(names[i], "Stalker") ? 0 : SMR_KILL_DEFAULT_VALUE;
     }
     return 1;
+}
+int SmrLoadLiveValues(int prices, const char* const* names, unsigned* values, size_t count,
+    size_t builtin_count, char* result, size_t size)
+{
+    return prices ? SmrLoadPrices(names, values, count, result, size) :
+        SmrLoadKillRewards(names, values, count, result, size);
 }
 static int GearCheckout(unsigned* total, int* pending)
 {
@@ -2216,8 +2225,16 @@ int main(int argc, char** argv)
     api.heal = Heal; api.heal_limb = HealLimb;
     prices_refused = 1;
     CHECK(SmrInit(&api, &mod) != 0 && !subscription_calls && config_file_checks == 1);
+    config_attention = 1;
+    CHECK(SmrInit(&api, &mod) == 0 && !subscription_calls && shop_failed && config_file_checks == 2);
+    config_attention = shop_failed = 0;
+    if (argc == 2 && !strcmp(argv[1], "--config"))
+    {
+        puts("PASS config initialization: failed prices keep only the warning overlay enabled.");
+        return 0;
+    }
     prices_refused = 0;
-    CHECK(SmrInit(&api, &mod) == 0 && config_file_checks == 2);
+    CHECK(SmrInit(&api, &mod) == 0 && config_file_checks == 3);
     CHECK(entities_ready_callback);
     entities_ready_callback(&mod, HF_EVENT_ENTITIES_READY, NULL);
     pins_match = 0;

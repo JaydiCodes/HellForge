@@ -7,6 +7,7 @@
 #include "json.h"
 #include "config_path.h"
 #include "../shop/shop.h"
+#include "../gameplay/equipment_catalog.h"
 
 static int ReadUpgradeConfig(const std::wstring& path, SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT],
     char* result, size_t size)
@@ -483,4 +484,56 @@ extern "C" int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, c
 {
     const auto path = ConfigPath(L"equipment-upgrades.json", result, size);
     return !path.empty() && ReadEquipmentConfig(path, groups, count, result, size);
+}
+
+bool ValidateConfigFile(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides)
+{
+    if (!strcmp(name, "prices.json") || !strcmp(name, "kill-rewards.json"))
+        return ValidatePriceConfig(name, path, result, size, validateOverrides);
+    if (!strcmp(name, "destroyer-upgrades.json"))
+    {
+        SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT];
+        return ReadUpgradeConfig(path, tuning, result, size) != 0;
+    }
+    if (!strcmp(name, "helldiver-upgrades.json"))
+    {
+        SmrHelldiverTuning tuning[SMR_PERK_COUNT];
+        return ReadHelldiverConfig(path, tuning, result, size) != 0;
+    }
+    if (!strcmp(name, "equipment-upgrades.json"))
+        return ReadEquipmentConfig(path, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, size) != 0;
+    if (!strcmp(name, "exchange-rates.json"))
+    {
+        unsigned points[CURRENCY_COUNT];
+        return ReadExchangeRates(path, points, result, size) != 0;
+    }
+    hfjson::Value document;
+    std::string text, why;
+    if (!hfjson::ReadFile(path, &text, &why) || !hfjson::Parse(text, &document, &why) ||
+        document.kind != hfjson::Value::Object)
+    {
+        snprintf(result, size, "Expected a modded-content object: %s", why.c_str());
+        return false;
+    }
+    for (const auto& mod : document.members)
+    {
+        if (mod.second.kind != hfjson::Value::Object) goto invalid;
+        for (const auto& category : mod.second.members)
+        {
+            const bool enemy = category.first == "enemies";
+            if ((!enemy && category.first != "weapons" && category.first != "stratagems") ||
+                category.second.kind != hfjson::Value::Object) goto invalid;
+            for (const auto& entry : category.second.members)
+            {
+                double number;
+                if (!ReadConfigNumber(entry.second, enemy ? 0 : 1,
+                        enemy ? SMR_KILL_MAX_VALUE : UINT32_MAX / SMR_MAX_RESTRICTED_ITEMS, true, &number))
+                    goto invalid;
+            }
+        }
+    }
+    return true;
+invalid:
+    snprintf(result, size, "Invalid modded-content category or value.");
+    return false;
 }

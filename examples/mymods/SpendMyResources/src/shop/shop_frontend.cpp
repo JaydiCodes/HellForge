@@ -12,22 +12,58 @@ HfMod* mod;
 static void (*showModal)(bool);
 bool shopOpen;
 bool exchangeOpen;
+SettingsScreen settingsScreen;
 static bool loadoutOpen;
+static bool configWarningOpen;
 void (*closeWindow)();
 
-// The layout screen can sit over a checkout, so game input is held while either is open.
-void SetScreens(bool shop, bool layout)
+static bool HoldingInput()
 {
-    const bool held = shopOpen || layoutOpen;
+    return shopOpen || settingsScreen != SettingsScreen::Closed || configWarningOpen;
+}
+
+// Settings can cover checkout without releasing game input between screens.
+void SetScreens(bool shop, SettingsScreen settings)
+{
+    const bool held = HoldingInput();
     shopOpen = shop;
-    layoutOpen = layout;
-    if ((shop || layout) != held) showModal(shop || layout);
+    settingsScreen = settings;
+    const bool hold = HoldingInput();
+    if (hold != held) showModal(hold);
+}
+
+static void SetConfigWarning(bool open)
+{
+    const bool held = HoldingInput();
+    configWarningOpen = open;
+    const bool hold = HoldingInput();
+    if (hold != held) showModal(hold);
 }
 
 void CloseCheckout(bool ready)
 {
-    SetScreens(false, layoutOpen);
+    SetScreens(false, settingsScreen);
     SmrFinishCheckout(ready);
+}
+
+void ToggleSettings()
+{
+    if (settingsScreen == SettingsScreen::Layout)
+        CloseLayout();
+    else if (settingsScreen == SettingsScreen::Config)
+    {
+        ResetConfigDrafts();
+        SetScreens(shopOpen, SettingsScreen::Closed);
+    }
+    else
+    {
+        if (exchangeOpen)
+        {
+            closeWindow();
+            exchangeOpen = false;
+        }
+        SetScreens(shopOpen, SettingsScreen::Config);
+    }
 }
 
 static std::wstring IconCacheFolder(const Host& host)
@@ -57,6 +93,7 @@ void Init(const Host& host)
     mod = host.mod;
     showModal = host.modal;
     closeWindow = host.close;
+    configWarningOpen = false;
     InitPanelPositions();
     LoadPanelPositions();
     const std::wstring folder = IconCacheFolder(host);
@@ -71,18 +108,27 @@ void Init(const Host& host)
 
 void Opened()
 {
-    if (shopOpen)
+    if (SmrConfigAttention()[0] || HoldingInput())
     {
         closeWindow();
         return;
     }
-    if (layoutOpen) CloseLayout();
     exchangeOpen = true;
 }
 void Closed() { exchangeOpen = false; }
 
 void Tick()
 {
+    if (SmrConfigAttention()[0])
+    {
+        const auto state = api->game_state(mod);
+        if (state == HF_STATE_SHIP || state == HF_STATE_MISSION)
+        {
+            if (exchangeOpen) { closeWindow(); exchangeOpen = false; }
+            SetConfigWarning(true);
+        }
+        return;
+    }
     FollowKills();
     FollowKillSummary();
     FollowLayoutKey();
@@ -112,10 +158,10 @@ void Tick()
         destroyerSelection = 0;
         destroyerExtra = 0;
         helldiverSelection = SMR_PERK_PRIMARY_TRADEOFF;
-        SetScreens(true, layoutOpen);
+        SetScreens(true, settingsScreen);
     }
     // Ready is pressed for the player only once the game has its input back.
-    else if (shopOpen && !layoutOpen && SmrCheckoutComplete()) CloseCheckout(true);
+    else if (shopOpen && settingsScreen == SettingsScreen::Closed && SmrCheckoutComplete()) CloseCheckout(true);
 }
 
 float PixelScale(float, float) { return 1.0f; }
@@ -123,12 +169,12 @@ bool NoticeShown()
 {
     return (loadoutOpen || KillCardShowing(killClock()) ||
         (api->game_state(mod) == HF_STATE_MISSION && SmrGetAutoStimView().visible)) &&
-        !shopOpen && !exchangeOpen && !layoutOpen;
+        !HoldingInput() && !exchangeOpen;
 }
 
 static void AutoStimOverlay(float width, float height)
 {
-    if (layoutOpen || shopOpen || exchangeOpen || api->game_state(mod) != HF_STATE_MISSION) return;
+    if (HoldingInput() || exchangeOpen || api->game_state(mod) != HF_STATE_MISSION) return;
     const SmrAutoStimView view = SmrGetAutoStimView();
     if (!view.visible) return;
 
@@ -191,8 +237,38 @@ void Overlay(ImDrawList*, float width, float height)
 
 void Modal(ImDrawList*, float width, float height, float)
 {
-    // A checkout under the layout screen waits hidden; its purchases run in the shop, not in this frame.
-    if (layoutOpen) LayoutFrame(width, height);
+    const ConfigReadGuard configRead;
+    if (configWarningOpen)
+    {
+        const ShopTheme theme;
+        ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(std::min(640.0f, width), std::min(420.0f, height)), ImGuiCond_Always);
+        if (ImGui::Begin("Spend My Resources: configuration needs attention", nullptr,
+                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+        {
+            ImGui::TextWrapped("Your configuration requires attention. Close the game before reviewing files in "
+                "userdata/environment/Local/SpendMyResources under your HellForge installation.");
+            ImGui::BeginChild("Configuration issues", ImVec2(0, -50));
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(SmrConfigAttention());
+            ImGui::PopTextWrapPos();
+            ImGui::EndChild();
+            if (ImGui::Button("Acknowledge"))
+            {
+                SmrAcknowledgeConfigAttention();
+                SetConfigWarning(false);
+            }
+        }
+        ImGui::End();
+        return;
+    }
+    if (settingsScreen != SettingsScreen::Closed && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+        ToggleSettings();
+        return;
+    }
+    if (settingsScreen == SettingsScreen::Config) ConfigFrame(width, height);
+    else if (settingsScreen == SettingsScreen::Layout) LayoutFrame(width, height);
     else if (shopOpen) CheckoutFrame(width, height);
 }
 void SaveStatus(bool, const std::string&) {}

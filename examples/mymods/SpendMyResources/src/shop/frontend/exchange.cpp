@@ -36,6 +36,7 @@ static void ExchangeArrow(int count)
 
 void Frame(ImDrawList*, float width, float height, float)
 {
+    const ConfigReadGuard configRead;
     if (shopOpen) return;
     const ShopTheme theme;
     PreparePanel(PositionPanel::Exchange, width, height);

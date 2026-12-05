@@ -23,6 +23,7 @@ static constexpr Shortcut shortcuts[] = {
     {VK_F11, "F11"}, {VK_F12, "F12"}
 };
 static bool shortcutSaveFailed;
+static bool positionSaveFailed;
 
 static const Shortcut* FindShortcut(unsigned key)
 {
@@ -40,7 +41,6 @@ struct LayoutPreview
     bool grabbed, moved;
 };
 static LayoutPreview layoutPreviews[IM_ARRAYSIZE(panelPositions)];
-bool layoutOpen;
 static bool layoutKeyWasDown;
 static bool LayoutKeyDown(unsigned key)
 {
@@ -171,7 +171,7 @@ static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey)
 
 void SavePanelPositions()
 {
-    SaveSettings(hf_overlay_hotkey.load(), layoutHotkey);
+    positionSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey);
 }
 
 bool SetShortcut(bool exchange, unsigned key)
@@ -190,6 +190,7 @@ bool SetShortcut(bool exchange, unsigned key)
     }
     else layoutHotkey = key;
     shortcutSaveFailed = false;
+    positionSaveFailed = false;
     return true;
 }
 
@@ -247,19 +248,13 @@ void TrackPanel(PositionPanel panel)
 
 void OpenLayout()
 {
-    if (exchangeOpen)
-    {
-        closeWindow();
-        exchangeOpen = false;
-    }
     for (LayoutPreview& preview : layoutPreviews) preview = {};
-    SetScreens(shopOpen, true);
+    SetScreens(shopOpen, SettingsScreen::Layout);
 }
 
 // A panel that was not dragged keeps what it had: its saved position, or its default spot.
 void CloseLayout()
 {
-    SetScreens(shopOpen, false);
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
         panelPositions[i].initialized = false;
@@ -268,6 +263,7 @@ void CloseLayout()
         panelPositions[i].hasPosition = true;
     }
     SavePanelPositions();
+    SetScreens(shopOpen, SettingsScreen::Config);
 }
 
 void FollowLayoutKey()
@@ -275,9 +271,7 @@ void FollowLayoutKey()
     const bool down = layoutKeyDown(layoutHotkey);
     const bool pressed = down && !layoutKeyWasDown;
     layoutKeyWasDown = down;
-    if (!pressed) return;
-    if (layoutOpen) CloseLayout();
-    else OpenLayout();
+    if (pressed) ToggleSettings();
 }
 
 static void LayoutPanel(PositionPanel panel, float width, float height)
@@ -359,19 +353,21 @@ static void ShortcutCombo(const char* label, bool exchange)
     }
 }
 
-static void LayoutHelp()
+void LayoutShortcuts()
 {
-    ImGui::SetNextWindowPos(ImVec2(20, 200), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("UI panel layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+    ShortcutCombo("Exchange key", true);
+    ShortcutCombo("Settings key", false);
+    if (shortcutSaveFailed) ImGui::TextUnformatted("Could not save the shortcut. Previous key kept.");
+}
+
+void LayoutSaveStatus()
+{
+    if (positionSaveFailed)
     {
-        ImGui::TextUnformatted("Drag the panels to move them.");
-        ImGui::Text("Press %s or Esc to save positions and leave.", LayoutKeyLabel());
-        ShortcutCombo("Exchange key", true);
-        ShortcutCombo("Layout key", false);
-        if (shortcutSaveFailed) ImGui::TextUnformatted("Could not save the shortcut. Previous key kept.");
+        ImGui::TextUnformatted("Could not save panel positions.");
+        ImGui::SameLine();
+        if (ImGui::Button("Retry")) SavePanelPositions();
     }
-    ImGui::End();
 }
 
 void LayoutFrame(float width, float height)
@@ -379,7 +375,13 @@ void LayoutFrame(float width, float height)
     const ShopTheme theme;
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(width, height), IM_COL32(0, 0, 0, 110));
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i) LayoutPanel(static_cast<PositionPanel>(i), width, height);
-    LayoutHelp();
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) CloseLayout();
+    ImGui::SetNextWindowPos(ImVec2(20, 200), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("UI panel layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+    {
+        ImGui::TextUnformatted("Drag the panels to move them.");
+        ImGui::Text("Press %s or Esc to save positions and return to settings.", LayoutKeyLabel());
+    }
+    ImGui::End();
 }
 }

@@ -43,6 +43,7 @@
 #include "canvas.h"
 #include "hellforge_mod.h"
 #include "icons.h"
+#include "input_capture.h"
 #include "local_stats.h"
 #include "sounds.h"
 
@@ -60,7 +61,6 @@ typedef HRESULT(STDMETHODCALLTYPE* ResizeBuffersFn)(IDXGISwapChain3*, UINT, UINT
 typedef void(STDMETHODCALLTYPE* ExecuteFn)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 typedef BOOL(WINAPI* ClipCursorFn)(const RECT*);
 typedef BOOL(WINAPI* SetCursorPosFn)(int, int);
-typedef UINT(WINAPI* RawInputBufferFn)(PRAWINPUT, PUINT, UINT);
 
 static const HfApi* g_api;
 static HfMod* g_mod;
@@ -70,7 +70,7 @@ static ResizeBuffersFn g_resize, g_resize11;
 static ExecuteFn g_execute;
 static ClipCursorFn g_clipCursor;
 static SetCursorPosFn g_setCursorPos;
-static RawInputBufferFn g_rawInputBuffer;
+static editorinput::RawInputBufferFn g_rawInputBuffer;
 
 static CRITICAL_SECTION g_lock;   /* ImGui: the window thread's messages and the render thread's frames */
 static volatile LONG g_open;      /* the window is shown */
@@ -268,12 +268,6 @@ static void SaveTick()
 
 /* ---- input ------------------------------------------------------------------------------------------------------ */
 
-static bool InputMessage(UINT message)
-{
-    return (message >= WM_KEYFIRST && message <= WM_KEYLAST) || (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) ||
-        message == WM_INPUT || message == WM_MOUSEHOVER || message == WM_MOUSELEAVE || message == WM_NCMOUSEMOVE;
-}
-
 /* The editor's sounds are posted on the window's thread, the game's main thread, as the game's own menus post theirs. */
 #define WM_EDITOR_SOUND (WM_APP + 0x46)
 
@@ -295,31 +289,6 @@ static void ToggleWindow()
     if (open && g_clipCursor) g_clipCursor(NULL);
 }
 
-/* a button or the wheel where the mouse is (ImGui learns the position only from moves: the first click after opening,
- * before any move, landed nowhere) */
-static void MouseAt(HWND window, UINT message, LPARAM l)
-{
-    if ((message >= WM_LBUTTONDOWN && message <= WM_MBUTTONDBLCLK) || (message >= WM_XBUTTONDOWN && message <= WM_XBUTTONDBLCLK))
-    {
-        ImGui::GetIO().AddMousePosEvent((float)(short)LOWORD(l), (float)(short)HIWORD(l));
-    }
-    else if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL)
-    {
-        POINT at = {(short)LOWORD(l), (short)HIWORD(l)};
-        ScreenToClient(window, &at);
-        ImGui::GetIO().AddMousePosEvent((float)at.x, (float)at.y);
-    }
-}
-
-static bool RawLeftRelease(LPARAM handle)
-{
-    RAWINPUT input = {};
-    UINT size = sizeof input;
-    UINT read = GetRawInputData((HRAWINPUT)handle, RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER));
-    return read >= offsetof(RAWINPUT, data) + sizeof(RAWMOUSE) && read != (UINT)-1 &&
-        input.header.dwType == RIM_TYPEMOUSE && input.data.mouse.usButtonFlags == RI_MOUSE_LEFT_BUTTON_UP;
-}
-
 static LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     if (message == WM_EDITOR_SOUND) return SoundMessage();
@@ -329,56 +298,23 @@ static LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM w, LPARAM l
 #else
     if (message == WM_KEYDOWN && w == VK_F8 && !(l & 0x40000000)) { ToggleWindow(); return 0; }
 #endif
-    if ((g_open || g_modal) && g_ready)
+    const auto route = editorinput::RouteMessage(message, l, (g_open || g_modal) && g_ready);
+    if (route.toOverlay)
     {
         EnterCriticalSection(&g_lock);
-        MouseAt(window, message, l);
+        editorinput::MouseAt(window, message, l);
         ImGui_ImplWin32_WndProcHandler(window, message, w, l);
         LeaveCriticalSection(&g_lock);
-        /* Ready can open the overlay after the game has already seen the press. Keep its release paired. */
-        if (InputMessage(message) && message != WM_LBUTTONUP && !(message == WM_INPUT && RawLeftRelease(l)))
-            return message == WM_INPUT ? DefWindowProcW(window, message, w, l) : 0;
     }
+    if (route.blockGame) return message == WM_INPUT ? DefWindowProcW(window, message, w, l) : 0;
     return CallWindowProcW(g_gameProc, window, message, w, l);
 }
 
 static BOOL WINAPI ClipCursorDetour(const RECT* rect) { return g_open || g_modal ? TRUE : g_clipCursor(rect); }
 static BOOL WINAPI SetCursorPosDetour(int x, int y) { return g_open || g_modal ? TRUE : g_setCursorPos(x, y); }
-static constexpr size_t RawInputStride(size_t bytes)
-{
-    return (bytes + sizeof(ULONG_PTR) - 1) & ~(sizeof(ULONG_PTR) - 1);
-}
-
 static UINT WINAPI RawInputBufferDetour(PRAWINPUT data, PUINT size, UINT header)
 {
-    if ((!g_open && !g_modal) || data == NULL || size == NULL) return g_rawInputBuffer(data, size, header);
-    const size_t capacity = *size;
-    UINT count = g_rawInputBuffer(data, size, header);
-    if (count == (UINT)-1) return count;
-    BYTE* base = reinterpret_cast<BYTE*>(data);
-    size_t offset = 0;
-    UINT kept = 0;
-    for (UINT i = 0; i < count && capacity - offset >= sizeof(RAWINPUTHEADER); ++i)
-    {
-        const auto* input = reinterpret_cast<const RAWINPUT*>(base + offset);
-        const size_t bytes = input->header.dwSize;
-        if (bytes < sizeof(RAWINPUTHEADER) || bytes > capacity - offset) break;
-        const size_t packet = offsetof(RAWINPUT, data) + sizeof(RAWMOUSE);
-        if (input->header.dwType == RIM_TYPEMOUSE && bytes >= packet &&
-            (input->data.mouse.usButtonFlags & RI_MOUSE_LEFT_BUTTON_UP))
-        {
-            RAWINPUT release = {};
-            release.header = input->header;
-            release.header.dwSize = (DWORD)packet;
-            release.data.mouse.usButtonFlags = RI_MOUSE_LEFT_BUTTON_UP;
-            memcpy(base + kept * RawInputStride(packet), &release, packet);
-            ++kept;
-        }
-        const size_t stride = RawInputStride(bytes);
-        if (stride > capacity - offset) break;
-        offset += stride;
-    }
-    return kept;
+    return editorinput::ReadRawInput(g_rawInputBuffer, data, size, header, g_open || g_modal);
 }
 
 /* ---- the game's queue ------------------------------------------------------------------------------------------- */

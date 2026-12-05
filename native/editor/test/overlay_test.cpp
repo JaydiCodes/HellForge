@@ -123,6 +123,7 @@ static char g_logsFolder[MAX_PATH] = "";
 static int g_testPurchases;
 static uint32_t g_shopState = HF_STATE_SHIP;
 static int g_leftPresses, g_leftReleases;
+static bool g_testRawPress;
 static UINT (WINAPI* g_testRawInput)(PRAWINPUT, PUINT, UINT);
 
 static LRESULT CALLBACK TestWindowProc(HWND window, UINT message, WPARAM w, LPARAM l)
@@ -142,8 +143,9 @@ static UINT WINAPI TestRawInput(PRAWINPUT data, PUINT size, UINT)
     packets[2].data.mouse.usButtonFlags = RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_WHEEL;
     packets[2].data.mouse.lLastX = 50;
     if (!data || !size || *size < sizeof packets) return (UINT)-1;
-    memcpy(data, packets, sizeof packets);
-    return 3;
+    const UINT count = g_testRawPress ? 1 : 3;
+    memcpy(data, packets, count * sizeof packets[0]);
+    return count;
 }
 static void Log(HfMod*, const char* format, ...)
 {
@@ -578,7 +580,16 @@ int main(int argc, char** argv)
         while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
         if (shop)
         {
-            if (frame == 9) SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, 100));
+            if (frame == 9)
+            {
+                SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, 100));
+                RAWINPUT packets[3] = {};
+                UINT bytes = sizeof packets;
+                g_testRawPress = true;
+                if (!g_testRawInput || g_testRawInput(packets, &bytes, sizeof(RAWINPUTHEADER)) != 1)
+                { puts("FAIL shop did not pass raw input through before capturing"); failures++; }
+                g_testRawPress = false;
+            }
             if (frame == 10 || frame == 50 || frame == 70 || frame == 100 || frame == 115) Key(window, VK_F2);
             if (frame == 13)
             {
@@ -600,8 +611,15 @@ int main(int argc, char** argv)
             if (frame == 20 || frame == 26) SendMessageW(window, WM_MOUSEMOVE, 0, button);
             if (frame == 21 || frame == 27) SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, button);
             if (frame == 22 || frame == 28) SendMessageW(window, WM_LBUTTONUP, 0, button);
-            if (frame == 29 && g_leftPresses != 1)
-            { puts("FAIL shop clicks reached the game while capturing input"); failures++; }
+            if (frame == 29)
+            {
+                if (g_leftPresses != 1 || g_leftReleases != 1)
+                { puts("FAIL a click that began in the shop reached the game"); failures++; }
+                RAWINPUT packets[3] = {};
+                UINT bytes = sizeof packets;
+                if (!g_testRawInput || g_testRawInput(packets, &bytes, sizeof(RAWINPUTHEADER)) != 0)
+                { puts("FAIL raw input from a click that began in the shop reached the game"); failures++; }
+            }
         }
         else
         {

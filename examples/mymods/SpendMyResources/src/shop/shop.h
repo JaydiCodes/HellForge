@@ -183,7 +183,19 @@ int SmrCheckoutComplete(void);
 int SmrTakeCheckoutRequest(void);
 void SmrFinishCheckout(int ready);
 int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char* result, size_t size);
+int SmrLoadLiveValues(int prices, const char* const* names, unsigned* values, size_t count,
+    size_t builtin_count, char* result, size_t size);
+typedef enum SmrConfigApplyState {
+    SMR_CONFIG_UNCHANGED, SMR_CONFIG_PENDING, SMR_CONFIG_APPLIED, SMR_CONFIG_RESTART, SMR_CONFIG_FAILED
+} SmrConfigApplyState;
+void SmrRequestConfigApply(HfMod* mod, const char* name);
+SmrConfigApplyState SmrConfigApplyStatus(const char* name, char* result, size_t size);
+/* Hold across frontend uses of tuning/catalogue pointers, before taking shop_lock. */
+void SmrLockConfigRead(void);
+void SmrUnlockConfigRead(void);
 void SmrEnsureConfigFiles(HfMod* mod);
+const char* SmrConfigAttention(void);
+void SmrAcknowledgeConfigAttention(void);
 int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,
     SmrModdedEnemy* enemies, size_t* enemy_count, const char* const* builtin_enemy_names,
     size_t builtin_enemy_count, char* result, size_t size);

@@ -1,4 +1,5 @@
 #include "../src/shop/frontend/frontend_internal.h"
+#include "../src/config/config_path.h"
 #include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
 #include "json.h"
@@ -30,6 +31,8 @@ static bool exchangeReady = true, exchangePending;
 static bool checkoutComplete;
 static int purchaseCalls, continueCalls;
 static std::string fixtureLog;
+struct HfMod { const HfApi* api; };
+static HfMod fixtureMod = {&fixtureApi};
 static SmrDestroyerStatus upgrade = {{5000, 40, 20, 3, 50}, 1, SMR_UPGRADE_NONE, SMR_UPGRADE_NONE, 0};
 static SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT] = {
     {}, {{2000, 10, 5, 1, 10}, -66, 50, 0, 0, 0}, {{2000, 10, 5, 1, 10}, 0, 50, 20, 2, 30},
@@ -65,6 +68,15 @@ static void Show(bool on)
 static void Close() { windowClosed = true; }
 
 extern "C" int SmrInit(const HfApi*, HfMod*) { return 0; }
+static std::string appliedConfig;
+extern "C" void SmrLockConfigRead(void) {}
+extern "C" void SmrUnlockConfigRead(void) {}
+extern "C" void SmrRequestConfigApply(HfMod*, const char* name) { appliedConfig = name; }
+extern "C" SmrConfigApplyState SmrConfigApplyStatus(const char*, char* result, size_t size)
+{
+    snprintf(result, size, "%s", appliedConfig.empty() ? "" : "Saved and applied on the ship.");
+    return appliedConfig.empty() ? SMR_CONFIG_UNCHANGED : SMR_CONFIG_APPLIED;
+}
 extern "C" void SmrFinishCheckout(int ready)
 {
     if (ready) CHECK(!modalShown);
@@ -437,15 +449,60 @@ static void DrawLayout()
     ImGui::Render();
 }
 
-static void ActivateLayoutItem(ImGuiWindow* window, const char* label)
+static void ActivateSettingsId(ImGuiWindow* window, ImGuiID id)
 {
     CHECK(window);
     ImGui::NewFrame();
     GImGui->NavWindow = window;
-    GImGui->NavId = GImGui->NavActivateId = GImGui->NavActivateDownId = window->GetID(label);
+    GImGui->NavId = GImGui->NavActivateId = GImGui->NavActivateDownId = GImGui->NavActivatePressedId = id;
+    GImGui->NavActivateFlags = ImGuiActivateFlags_PreferInput;
     GImGui->NavInputSource = ImGuiInputSource_Keyboard;
     editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
     ImGui::Render();
+}
+
+static void ActivateLayoutItem(ImGuiWindow* window, const char* label)
+{
+    CHECK(window);
+    ActivateSettingsId(window, window->GetID(label));
+}
+
+static ImGuiID SettingsTabId(ImGuiWindow* window, const char* tab)
+{
+    CHECK(window);
+    return ImHashStr(tab, 0, window->GetID("Configuration files"));
+}
+
+static void AdjustPanels()
+{
+    CHECK(editorapp::settingsScreen == editorapp::SettingsScreen::Config && modalShown);
+    DrawLayout();
+    ActivateLayoutItem(ImGui::FindWindowByName("Spend My Resources - Settings"), "Adjust panel positions");
+    CHECK(editorapp::settingsScreen == editorapp::SettingsScreen::Layout && modalShown);
+}
+
+static void PressSettingsEscape()
+{
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    DrawLayout();
+}
+
+static void ClickField(ImVec2 point, ImGuiID field, void (*draw)())
+{
+    ImGui::ClearActiveID();
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    draw();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    draw();
+    CHECK(ImGui::GetActiveID() == field);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    draw();
+    draw();
+    CHECK(ImGui::GetActiveID() == field);
 }
 
 static void CheckShortcuts()
@@ -464,17 +521,18 @@ static void CheckShortcuts()
     CHECK(strcmp(hf_overlay_key_label, "F4") == 0 && strcmp(LayoutKeyLabel(), "F5") == 0);
     layoutKeyDown = FixtureF3;
     PressF3();
-    CHECK(layoutOpen && polledLayoutKey == VK_F5);
+    CHECK(settingsScreen == SettingsScreen::Config && polledLayoutKey == VK_F5);
     DrawLayout();
-    ImGuiWindow* settings = ImGui::FindWindowByName("UI panel layout");
-    ActivateLayoutItem(settings, "Exchange key");
+    ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID layoutTab = SettingsTabId(settings, "ui-layout.json");
+    ActivateSettingsId(settings, ImHashStr("Exchange key", 0, layoutTab));
     ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), "F6");
     CHECK(hf_overlay_hotkey == VK_F6);
-    ActivateLayoutItem(settings, "Layout key");
+    ActivateSettingsId(settings, ImHashStr("Settings key", 0, layoutTab));
     ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), "F7");
     CHECK(layoutHotkey == VK_F7);
     PressF3();
-    CHECK(!layoutOpen && polledLayoutKey == VK_F7);
+    CHECK(settingsScreen == SettingsScreen::Closed && polledLayoutKey == VK_F7);
     hf_overlay_hotkey = VK_F2;
     layoutHotkey = VK_F3;
     panelPositionsLoaded = false;
@@ -501,6 +559,56 @@ static void CheckShortcuts()
     panelPositions[PositionIndex(PositionPanel::Checkout)] = {};
     CHECK(DeleteFileW(path.c_str()));
     panelPositionsLoaded = false;
+}
+
+static void CheckConfigEditing()
+{
+    using namespace editorapp;
+    PressF3();
+    DrawLayout();
+    DrawLayout();
+    ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID tab = SettingsTabId(window, "destroyer-upgrades.json");
+    ActivateSettingsId(window, tab);
+    DrawLayout();
+    const ImGuiID childId = ImHashStr("Settings fields", 0, tab);
+    ImGuiWindow* fields = nullptr;
+    for (auto* candidate : GImGui->Windows)
+        if (candidate->Active && candidate->ParentWindow == window && candidate->ChildId == childId)
+            fields = candidate;
+    CHECK(fields);
+    const int orbitalIndex = 0, cooldownIndex = 5;
+    const ImGuiID section = ImHashStr("section", 0, ImHashData(&orbitalIndex, sizeof orbitalIndex, fields->ID));
+    ActivateSettingsId(fields, section);
+    const ImGuiID field = ImHashStr("##value", 0, ImHashData(&cooldownIndex, sizeof cooldownIndex, section));
+    ActivateSettingsId(fields, field);
+    CHECK(ImGui::GetActiveID() == field);
+    const ImVec2 min = fields->NavRectRel[ImGuiNavLayer_Main].Min;
+    ClickField(ImVec2(fields->Pos.x + min.x + 30, fields->Pos.y + min.y + 8), field, DrawLayout);
+    ImGui::GetIO().AddInputCharactersUTF8("-125.5");
+    DrawLayout();
+    const ImGuiID save = ImHashStr("Save this file", 0, tab);
+    ActivateSettingsId(window, save);
+    CHECK(fixtureLog.find("orbital.cooldown_percent must be a number") != std::string::npos);
+    SmrUpgradeTuning values[SMR_UPGRADE_COUNT];
+    char detail[256];
+    CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -66);
+
+    ActivateSettingsId(fields, field);
+    ImGui::GetIO().AddInputCharactersUTF8("-62.5");
+    DrawLayout();
+    AdjustPanels();
+    PressF3();
+    DrawLayout();
+    ActivateSettingsId(window, save);
+    CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -62.5);
+    CHECK(values[SMR_UPGRADE_EAGLE].rearm_seconds == 30);
+    ActivateSettingsId(fields, field);
+    ImGui::GetIO().AddInputCharactersUTF8("-25");
+    DrawLayout();
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+    CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -62.5);
 }
 
 static unsigned DrawOverlayVertices(ImU32* firstColor = nullptr)
@@ -548,9 +656,9 @@ static void CheckAutoStimOverlay()
     editorapp::exchangeOpen = true;
     CHECK(!editorapp::NoticeShown());
     editorapp::exchangeOpen = false;
-    editorapp::layoutOpen = true;
+    editorapp::settingsScreen = editorapp::SettingsScreen::Config;
     CHECK(!editorapp::NoticeShown());
-    editorapp::layoutOpen = false;
+    editorapp::settingsScreen = editorapp::SettingsScreen::Closed;
     fixtureState = HF_STATE_SHIP;
     editorapp::Tick();
     CHECK(!editorapp::NoticeShown() && DrawOverlayVertices() == hiddenVertices);
@@ -566,6 +674,8 @@ static void CheckLayoutScreen()
 {
     using editorapp::PositionIndex;
     using editorapp::PositionPanel;
+    using editorapp::SettingsScreen;
+    using editorapp::settingsScreen;
     auto& positions = editorapp::panelPositions;
     const size_t stimIndex = PositionIndex(PositionPanel::AutoStim);
     const editorapp::PanelPosition savedStimPosition = positions[stimIndex];
@@ -578,12 +688,14 @@ static void CheckLayoutScreen()
     positions[stimIndex] = savedStimPosition;
     editorapp::panelPositionsLoaded = positionsWereLoaded;
     editorapp::layoutKeyDown = FixtureF3;
-    /* F3 covers an open checkout, which waits hidden and returns when the layout screen closes. */
+    /* Checkout stays hidden while either settings screen holds input. */
     pickerOpen = requested = true;
     editorapp::Tick();
     CHECK(editorapp::shopOpen && modalShown);
+    const int heldSince = modalChanges;
     PressF3();
-    CHECK(editorapp::layoutOpen && editorapp::shopOpen && modalShown);
+    CHECK(settingsScreen == SettingsScreen::Config && editorapp::shopOpen && modalShown);
+    AdjustPanels();
     DrawLayout();
     CHECK(ImGui::FindWindowByName("###layout-checkout")->Active &&
         !ImGui::FindWindowByName("Spend My Resources")->Active);
@@ -591,16 +703,18 @@ static void CheckLayoutScreen()
     editorapp::Tick();
     CHECK(editorapp::shopOpen && !automaticReady);
     PressF3();
-    CHECK(!editorapp::layoutOpen && !editorapp::shopOpen && !modalShown && automaticReady);
+    CHECK(settingsScreen == SettingsScreen::Config && editorapp::shopOpen && !automaticReady && modalChanges == heldSince);
+    PressF3();
+    CHECK(settingsScreen == SettingsScreen::Closed && !editorapp::shopOpen && !modalShown && automaticReady);
     requested = true;
     editorapp::Tick();
     PressF3();
+    AdjustPanels();
     DrawLayout();
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
-    DrawLayout();
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
-    CHECK(!editorapp::layoutOpen && editorapp::shopOpen && modalShown);
-    DrawLayout();
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Config && editorapp::shopOpen && modalShown);
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Closed && modalShown);
     CHECK(editorapp::shopOpen && ImGui::FindWindowByName("Spend My Resources")->Active);
     pickerOpen = false;
     editorapp::Tick();
@@ -611,7 +725,8 @@ static void CheckLayoutScreen()
         !positions[PositionIndex(PositionPanel::KillReward)].hasPosition && cost.x == 180 && cost.y == 90);
 
     PressF3();
-    CHECK(editorapp::layoutOpen && modalShown && !editorapp::NoticeShown());
+    CHECK(settingsScreen == SettingsScreen::Config && modalShown && !editorapp::NoticeShown());
+    AdjustPanels();
     DrawLayout();
     DrawLayout();
     const char* previews[] = {
@@ -657,10 +772,10 @@ static void CheckLayoutScreen()
     DrawLayout();
     CHECK(exchange->Pos.x == from.x - 200 && exchange->Pos.y == from.y + 60);
 
-    io.AddKeyEvent(ImGuiKey_Escape, true);
-    DrawLayout();
-    io.AddKeyEvent(ImGuiKey_Escape, false);
-    CHECK(!editorapp::layoutOpen && !modalShown);
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Config && modalShown);
+    PressSettingsEscape();
+    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
     for (auto& position : positions) position = {};
     editorapp::panelPositionsLoaded = false;
     editorapp::LoadPanelPositions();
@@ -674,7 +789,7 @@ static void CheckLayoutScreen()
         !positions[PositionIndex(PositionPanel::KillReward)].hasPosition &&
         positions[PositionIndex(PositionPanel::LoadoutCost)].position.x == 180);
 
-    /* The real exchange opens where its preview was left, and F3 closes the layout screen too. */
+    /* The real exchange opens where its preview was left, and settings can cover it. */
     editorapp::Opened();
     for (int i = 0; i < 2; ++i)
     {
@@ -686,10 +801,10 @@ static void CheckLayoutScreen()
     CHECK(real->Pos.x == saved.position.x && real->Pos.y == saved.position.y);
     windowClosed = false;
     PressF3();
-    CHECK(windowClosed && !editorapp::exchangeOpen && editorapp::layoutOpen && modalShown);
+    CHECK(windowClosed && !editorapp::exchangeOpen && settingsScreen == SettingsScreen::Config && modalShown);
     DrawLayout();
     PressF3();
-    CHECK(!editorapp::layoutOpen && !modalShown);
+    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
 }
 
 static void STDMETHODCALLTYPE ExecuteTestLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
@@ -1010,11 +1125,41 @@ static void CheckExchangeText(const char* first, const char* second = nullptr, c
     ImGui::Render();
 }
 
+static void DrawExchange()
+{
+    ImGui::NewFrame();
+    editorapp::Frame(nullptr, 1280, 720, 1.0f / 60);
+    ImGui::Render();
+}
+
 static void CheckExchangeControls(const char* screenshot)
 {
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
     CHECK(window);
     CheckExchangeText("Give: Requisition slips", "Receive: Common samples", "Exchange rate (one batch):");
+    const ImGuiID batches = ImHashStr("", 0, window->GetID("Batches"));
+    // The batch input sits below the currency rows in this fixed-size fixture.
+    ClickField(ImVec2(window->Pos.x + 24, window->Pos.y + 336), batches, DrawExchange);
+    auto& io = ImGui::GetIO();
+    for (ImGuiKey key : {ImGuiKey_End, ImGuiKey_Backspace})
+    {
+        io.AddKeyEvent(key, true);
+        DrawExchange();
+        io.AddKeyEvent(key, false);
+        DrawExchange();
+    }
+    io.AddInputCharacter('2');
+    DrawExchange();
+    CheckExchangeText("Give 100 Receive 2");
+    io.AddKeyEvent(ImGuiKey_Backspace, true);
+    DrawExchange();
+    io.AddKeyEvent(ImGuiKey_Backspace, false);
+    io.AddInputCharacter('1');
+    DrawExchange();
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    DrawExchange();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    DrawExchange();
     if (screenshot)
     {
         GImGui->NavId = 0;
@@ -1433,19 +1578,20 @@ int main(int argc, char** argv)
     }
     fixtureApi.game_state = FixtureState;
     fixtureApi.log = CaptureLog;
+    wchar_t temporary[MAX_PATH];
+    const DWORD temporaryLength = GetTempPathW(MAX_PATH, temporary);
+    CHECK(temporaryLength > 0 && temporaryLength < MAX_PATH);
+    const auto fixtureData = std::wstring(temporary) + L"HellForge-SpendMyResources-" +
+        std::to_wstring(GetCurrentProcessId());
+    CHECK(CreateDirectoryW(fixtureData.c_str(), nullptr) && SetEnvironmentVariableW(L"LOCALAPPDATA", fixtureData.c_str()));
     CheckIconCachePaths();
     editorapp::Host host = {};
-    host.api = &fixtureApi; host.modal = Show; host.close = Close;
+    host.api = &fixtureApi; host.mod = &fixtureMod; host.modal = Show; host.close = Close;
     const bool expectGameIcons = argc >= 3 && strcmp(argv[2], "-") != 0;
     if (expectGameIcons) host.modsFolder = argv[2];
     if (argc == 4) host.modFolder = argv[3];
     editorapp::Init(host);
     ImGui::CreateContext();
-    wchar_t temporary[MAX_PATH];
-    const DWORD temporaryLength = GetTempPathW(MAX_PATH, temporary);
-    CHECK(temporaryLength > 0 && temporaryLength < MAX_PATH);
-    editorapp::panelPositionsPath = std::wstring(temporary) + L"HellForge-SpendMyResources-" +
-        std::to_wstring(GetCurrentProcessId()) + L".json";
     for (auto& position : editorapp::panelPositions) position = {};
     hf_overlay_hotkey = VK_F2;
     hf_overlay_key_label = "F2";
@@ -1458,8 +1604,24 @@ int main(int argc, char** argv)
     unsigned char* pixels;
     int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    SmrEnsureConfigFiles(&fixtureMod);
+    CHECK(!SmrConfigAttention()[0]);
+    const auto ratesPath = SmrUserDataFolder() + L"\\exchange-rates.json";
+    CHECK(hfjson::WriteAtomically(ratesPath, "{broken"));
+    SmrEnsureConfigFiles(&fixtureMod);
+    CHECK(!CanOpenOverlay(&fixtureApi, nullptr));
+    editorapp::Tick();
+    CHECK(modalShown && !editorapp::NoticeShown());
+    Draw();
+    ImGuiWindow* configWindow = ImGui::FindWindowByName("Spend My Resources: configuration needs attention");
+    CHECK(configWindow && configWindow->Active);
+    CheckModalText("Your configuration requires attention.", "exchange-rates.json.backup", "Acknowledge");
+    ActivateLayoutItem(configWindow, "Acknowledge");
+    CHECK(!SmrConfigAttention()[0] && !modalShown && CanOpenOverlay(&fixtureApi, nullptr));
+    CHECK(DeleteFileW((ratesPath + L".backup").c_str()));
     CHECK(CanOpenOverlay(&fixtureApi, nullptr) && hf_overlay_hotkey == VK_F2);
     CheckShortcuts();
+    CheckConfigEditing();
     fixtureState = HF_STATE_MISSION;
     CHECK(!CanOpenOverlay(&fixtureApi, nullptr));
     editorapp::Tick();
@@ -1693,6 +1855,10 @@ int main(int argc, char** argv)
     CheckAutoStimOverlay();
     CheckLayoutScreen();
     ImGui::DestroyContext();
-    DeleteFileW(editorapp::panelPositionsPath.c_str());
-    puts("PASS frontend: animated controls, Auto-Stim indicator, F3 panel layout, checkout, and F2 exchange.");
+    CHECK(DeleteFileW(editorapp::panelPositionsPath.c_str()));
+    const auto settingsFolder = SmrUserDataFolder();
+    for (size_t i = 0; const char* name = ConfigFileName(i); ++i)
+        CHECK(DeleteFileW((settingsFolder + L"\\" + hfjson::Wide(name)).c_str()));
+    CHECK(RemoveDirectoryW(settingsFolder.c_str()) && RemoveDirectoryW(fixtureData.c_str()));
+    puts("PASS frontend: F3 settings and layout, config warnings, animated controls, Auto-Stim, checkout, F2 exchange.");
 }

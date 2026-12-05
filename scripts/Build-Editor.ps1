@@ -236,9 +236,11 @@ if($SpendMyResources){
     $dll=Join-Path $out 'spend_my_resources.dll'
     $frontend=@(
         'shop\shop_frontend.cpp','shop\frontend\widgets.cpp','shop\frontend\layout.cpp',
+        'shop\frontend\config.cpp',
         'shop\frontend\kill_counter.cpp','shop\frontend\checkout.cpp','shop\frontend\destroyer_panel.cpp',
         'shop\frontend\helldiver_panel.cpp','shop\frontend\equipment_panel.cpp','shop\frontend\exchange.cpp'
     )|ForEach-Object {Join-Path $src $_}
+    $frontend+=Join-Path $imgui 'misc\cpp\imgui_stdlib.cpp'
     $storage=@(
         'config\config_path.cpp','config\prices.cpp','config\modded_content.cpp','config\upgrade_config.cpp','currency\currency_ledger.cpp'
     )|ForEach-Object {Join-Path $src $_}
@@ -303,13 +305,14 @@ if($SpendMyResources){
         & $zig c++ -target x86_64-windows-gnu -O1 -std=c++17 -Wall -Werror -Wno-unused-parameter `
             -I (Join-Path $project 'native/mod-sdk') -I $editor -I $src -I $objects `
             (Join-Path $mod 'test/modded_content_test.cpp') (Join-Path $src 'config\modded_content.cpp') `
+            (Join-Path $src 'config\prices.cpp') (Join-Path $src 'config\upgrade_config.cpp') `
             (Join-Path $src 'config\config_path.cpp') (Join-Path $editor 'json.cpp') -o $moddedContentTest
         if($LASTEXITCODE){throw 'The modded content fixture did not compile.'}
         & $moddedContentTest $blueprints.FullName
         if($LASTEXITCODE){throw 'The modded content fixture failed.'}
         $checkoutTest=Join-Path $testOut 'checkout_frontend_test.exe'
-        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $editor `
-            (Join-Path $mod 'test/checkout_frontend_test.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @built `
+        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $editor -I $objects `
+            (Join-Path $mod 'test/checkout_frontend_test.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage @built `
             -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -o $checkoutTest
         if($LASTEXITCODE){throw 'The checkout frontend fixture did not compile.'}
         $fixture=(New-Item -ItemType Directory -Path (Join-Path $testOut ('smr-icons-'+[guid]::NewGuid()))).FullName
