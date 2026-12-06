@@ -1,6 +1,9 @@
 #include "stratagem_catalog.h"
 
-enum { STRATAGEM_EDIT_LIMIT = 4 };
+enum {
+    STRATAGEM_EDIT_LIMIT = 4,
+    STRATAGEM_USES_FOR = 0x879550, STRATAGEM_USES_LOAD = 0x66F102, STRATAGEM_CUSTOMIZATION = 0x33264F8
+};
 _Static_assert(STRATAGEM_UPGRADE_COUNT <= SMR_MAX_STRATAGEM_UPGRADE_ROWS, "Stratagem checkout capacity");
 
 static const HfField kSentryCapacity = HF_FIELD(WeaponMagazine, capacity);
@@ -17,14 +20,45 @@ typedef struct StratagemEdit {
     const HfField* field;
     HfValue value;
 } StratagemEdit;
-static struct {
+typedef struct StratagemUpgradeState {
     StratagemEdit edits[STRATAGEM_EDIT_LIMIT];
     size_t count;
-    int applied;
-} stratagem_active[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_TIER_COUNT];
+    int applied, needs_starting_uses;
+} StratagemUpgradeState;
+static StratagemUpgradeState stratagem_active[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_TIER_COUNT];
 static SmrStratagemTuning stratagem_tuning;
 static int stratagem_config_loaded;
 static int railcannon_checkout_available;
+static SmrItemSet eagle_checkout_available;
+static uint32_t (*stratagem_uses_for)(uintptr_t customization, uint64_t peer, uint32_t type, char flag);
+
+static void InitEagleUses(HfMod* mod)
+{
+    const HfApi* api = HF_API(mod);
+    const uintptr_t game = api->module_base("game.dll", NULL);
+    if (!api->write_u32_if || !game ||
+        !api->code_matches(game + STRATAGEM_USES_FOR, "40 53 55 56 57 41 56 48 81 EC 40 0A 00 00") ||
+        !api->code_matches(game + STRATAGEM_USES_LOAD, "48 8B 0D EF 73 CB 02") ||
+        !api->code_matches(game + 0x135C32E, "8B 94 1F C0 01 00 00"))
+    {
+        api->log(mod, "Extra Eagle Use unavailable: native starting charge calculation or slot layout did not match.");
+        return;
+    }
+    stratagem_uses_for = (uint32_t (*)(uintptr_t, uint64_t, uint32_t, char))(game + STRATAGEM_USES_FOR);
+}
+
+static SmrItemSet EagleCheckoutTypes(HfMod* mod, const SmrItemSet* equipped)
+{
+    SmrItemSet ready = {0};
+    for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+    {
+        const StratagemUpgrade* upgrade = &kStratagemUpgrades[i];
+        if (upgrade->first[SMR_TIER_SUPER] == SMR_STRAT_EAGLE_REPEAT &&
+            SmrItemSetHas(equipped, upgrade->type) && EagleFollowupAvailable(mod, upgrade->type))
+            SmrItemSetAdd(&ready, upgrade->type);
+    }
+    return ready;
+}
 
 static int StratagemSelectionOpen(void)
 {
@@ -47,6 +81,7 @@ SmrStratagemStatus SmrStratagems(void)
         SmrStratagemRow* row = &status.rows[status.count++];
         row->type = upgrade->type;
         row->config_index = i;
+        row->eagle_repeat_available = SmrItemSetHas(&eagle_checkout_available, upgrade->type);
         memcpy(row->first, upgrade->first, sizeof row->first);
         memcpy(row->last, upgrade->last, sizeof row->last);
         memcpy(row->selected, stratagem_selected.rows[i], sizeof row->selected);
@@ -67,6 +102,7 @@ int SmrSelectStratagem(HfMod* mod, uint32_t type, SmrHelldiverTier tier, SmrStra
         const StratagemUpgrade* upgrade = &kStratagemUpgrades[i];
         if (type != upgrade->type || !SmrItemSetHas(&checkout_stratagems, type) || !upgrade->first[tier] ||
             stratagem_purchased.rows[i][tier] || (effect == SMR_STRAT_RAILCANNON_REPEAT && !railcannon_checkout_available) ||
+            (effect == SMR_STRAT_EAGLE_REPEAT && !SmrItemSetHas(&eagle_checkout_available, type)) ||
             (effect && (effect < upgrade->first[tier] || effect > upgrade->last[tier]))) continue;
         stratagem_selected.rows[i][tier] = effect;
         allowed = 1;
@@ -131,7 +167,10 @@ static int PlanStratagem(HfMod* mod, size_t index, SmrStratagemEffect effect,
     case SMR_STRAT_HEALTH:
         return AddStratagemEdit(mod, payload, &kSentryHealth, 1 + amount / 100, 0, edits, count);
     case SMR_STRAT_EAGLE_USE:
-        return AddStratagemEdit(mod, upgrade->type, &kUses, 1, amount, edits, count);
+        return stratagem_uses_for && AddStratagemEdit(mod, upgrade->type, &kUses, 1, amount, edits, count);
+    case SMR_STRAT_EAGLE_REPEAT:
+        return EagleFollowupAvailable(mod, upgrade->type) &&
+            AddStratagemEdit(mod, upgrade->type, &kCallIn, 1, amount, edits, count);
     case SMR_STRAT_RAILCANNON_REPEAT:
         return RailcannonAvailable(mod);
     case SMR_STRAT_LASER_DAMAGE:
@@ -182,7 +221,33 @@ static void UndoStratagemEdits(HfMod* mod, const StratagemEdit* edits, size_t co
     }
 }
 
-static void ApplyStratagems(HfMod* mod, const uint32_t* types, uint32_t slots, int preparing)
+static int ApplyEagleStartingUses(HfMod* mod, uintptr_t loadout, const uint32_t* types, uint32_t slots, uint32_t type)
+{
+    const HfApi* api = HF_API(mod);
+    const uint64_t peer = LocalPeer(mod);
+    const uintptr_t customization = Pointer(api, game_base + STRATAGEM_CUSTOMIZATION);
+    if (!peer || !customization) return 0;
+    /* The starting counter can be cached before the settings edit. Use the game's adjusted total,
+       not an increment, so native ship bonuses and an already-upgraded counter are preserved. */
+    const uint32_t expected = stratagem_uses_for(customization, peer, type, 0);
+    if (!expected || expected == UINT32_MAX) return 0;
+    for (uint32_t i = 0; i < slots; ++i)
+    {
+        if (types[i] != type) continue;
+        const uintptr_t slot = loadout + STRATAGEM_SLOTS + i * STRATAGEM_STRIDE;
+        ExtraGrantEntry entry;
+        if (api->read(slot, &entry, sizeof entry) || entry.type != type) return 0;
+        if (entry.mission_grant) continue;
+        if (entry.uses >= expected) return 1;
+        if (!entry.uses || api->write_u32_if(mod, slot + offsetof(ExtraGrantEntry, uses), entry.uses, expected))
+            return 0;
+        api->log(mod, "Eagle %u starting uses: %u -> %u.", type, entry.uses, expected);
+        return 1;
+    }
+    return 0;
+}
+
+static void ApplyStratagems(HfMod* mod, uintptr_t loadout, const uint32_t* types, uint32_t slots, int preparing)
 {
     StratagemPicks picks;
     AcquireSRWLockShared(&shop_lock);
@@ -191,18 +256,31 @@ static void ApplyStratagems(HfMod* mod, const uint32_t* types, uint32_t slots, i
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
     {
         const StratagemUpgrade* upgrade = &kStratagemUpgrades[i];
-        if (!ContainsPick(types, slots, upgrade->type)) continue;
+        const int equipped = ContainsPick(types, slots, upgrade->type);
         for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
         {
             const SmrStratagemEffect effect = picks.rows[i][tier];
-            if (!effect || stratagem_active[i][tier].applied || (effect == SMR_STRAT_RAILCANNON_REPEAT && preparing))
-                continue;
+            StratagemUpgradeState* active = &stratagem_active[i][tier];
             if (effect == SMR_STRAT_EAGLE_USE && !preparing)
             {
-                ShopMessage(mod, "Too late to change Eagle uses; purchase retained for a later mission.");
+                if (active->needs_starting_uses)
+                {
+                    if (equipped && ApplyEagleStartingUses(mod, loadout, types, slots, upgrade->type))
+                        active->needs_starting_uses = 0;
+                    else
+                    {
+                        UndoStratagemEdits(mod, active->edits, active->count);
+                        *active = (StratagemUpgradeState){0};
+                        ShopMessage(mod, "Could not set starting Eagle uses; purchase retained for a later mission.");
+                    }
+                }
+                else if (equipped && !active->applied)
+                    ShopMessage(mod, "Too late to change Eagle uses; purchase retained for a later mission.");
                 continue;
             }
-            StratagemEdit* edits = stratagem_active[i][tier].edits;
+            if (!equipped || !effect || active->applied || (effect == SMR_STRAT_RAILCANNON_REPEAT && preparing))
+                continue;
+            StratagemEdit* edits = active->edits;
             size_t count, applied = 0;
             if (PlanStratagem(mod, i, effect, edits, &count))
             {
@@ -211,11 +289,15 @@ static void ApplyStratagems(HfMod* mod, const uint32_t* types, uint32_t slots, i
                         break;
                 if (applied == count)
                 {
-                    stratagem_active[i][tier].count = count;
-                    stratagem_active[i][tier].applied = 1;
+                    active->count = count;
+                    active->applied = 1;
+                    active->needs_starting_uses = effect == SMR_STRAT_EAGLE_USE;
                     if (effect == SMR_STRAT_RAILCANNON_REPEAT)
                         railcannon_delay_ms = (unsigned)SmrStratagemEffectValue(&stratagem_tuning, i, effect,
                             SMR_STRAT_VALUE_AMOUNT);
+                    if (effect == SMR_STRAT_EAGLE_REPEAT)
+                        eagle_delay[upgrade->type] = (unsigned)SmrStratagemEffectValue(&stratagem_tuning, i, effect,
+                            SMR_STRAT_VALUE_DURATION);
                     HF_API(mod)->log(mod, "%s upgrade active (tier %u).", SmrExtraName(upgrade->type), (unsigned)tier + 1);
                     continue;
                 }
@@ -229,15 +311,16 @@ static void ApplyStratagems(HfMod* mod, const uint32_t* types, uint32_t slots, i
 static void FinishStratagems(HfMod* mod, int consume)
 {
     FinishRailcannon(mod);
+    FinishEagles(mod);
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
         for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
         {
-            size_t count = stratagem_active[i][tier].count;
-            if (!stratagem_active[i][tier].applied) continue;
-            UndoStratagemEdits(mod, stratagem_active[i][tier].edits, count);
-            stratagem_active[i][tier].count = 0;
-            stratagem_active[i][tier].applied = 0;
-            if (consume)
+            StratagemUpgradeState* active = &stratagem_active[i][tier];
+            if (!active->applied) continue;
+            const int used = !active->needs_starting_uses;
+            UndoStratagemEdits(mod, active->edits, active->count);
+            *active = (StratagemUpgradeState){0};
+            if (consume && used)
             {
                 AcquireSRWLockExclusive(&shop_lock);
                 stratagem_purchased.rows[i][tier] = SMR_STRAT_NONE;

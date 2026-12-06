@@ -3,22 +3,28 @@
 
 namespace editorapp
 {
+static constexpr struct {
+    const char* label;
+    const char* name;
+    const char* description;
+} kEffects[SMR_STRAT_EFFECT_COUNT] = {
+    {"", "", ""},
+    {"AM", "Extra Ammo", "The sentry can fire for longer before it runs out of ammo or overheats."},
+    {"HP", "Reinforced", "The sentry can withstand more damage."},
+    {"USE", "Extra Eagle Use", "The Eagle carries additional charges into the mission and after rearming."},
+    {"DMG", "Damage", "Tunes the laser for damage, changing its duration and tracking speed."},
+    {"DUR", "Duration", "Tunes the laser for sustained fire, changing its damage and tracking speed."},
+    {"TRK", "Tracking", "Tunes the laser for target tracking, changing its damage and duration."},
+    {"2X", "Follow-up Strike", "Calls another Railcannon Strike at the same location. Solo only."},
+    {"2X", "Follow-up Run", "Calls another Eagle pass with a shifted target and heading. Solo only."},
+};
+
 const char* StratagemEffectName(SmrStratagemEffect effect)
 {
-    switch (effect)
-    {
-    case SMR_STRAT_AMMO: return "Extra Ammo";
-    case SMR_STRAT_HEALTH: return "Reinforced";
-    case SMR_STRAT_EAGLE_USE: return "Extra Eagle Use";
-    case SMR_STRAT_LASER_DAMAGE: return "Damage";
-    case SMR_STRAT_LASER_DURATION: return "Duration";
-    case SMR_STRAT_LASER_TRACKING: return "Tracking";
-    case SMR_STRAT_RAILCANNON_REPEAT: return "Follow-up Strike";
-    default: return "";
-    }
+    return effect > SMR_STRAT_NONE && effect < SMR_STRAT_EFFECT_COUNT ? kEffects[effect].name : "";
 }
 
-static void DescribeEffect(const SmrStratagemRow& row, SmrStratagemEffect effect, const SmrStratagemTuning& tuning)
+static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect, const SmrStratagemTuning& tuning)
 {
     const double amount = SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_AMOUNT);
     switch (effect)
@@ -28,10 +34,16 @@ static void DescribeEffect(const SmrStratagemRow& row, SmrStratagemEffect effect
             row.type == HF_STRATAGEM_ALAS98_LASER_SENTRY ? "heat" : "ammo");
         break;
     case SMR_STRAT_HEALTH: ImGui::TextWrapped("+%g%% health", amount); break;
-    case SMR_STRAT_EAGLE_USE: ImGui::TextWrapped("+%g use%s per rearm", amount, amount == 1 ? "" : "s"); break;
+    case SMR_STRAT_EAGLE_USE:
+        ImGui::TextWrapped("+%g use%s at deployment and after each rearm", amount, amount == 1 ? "" : "s");
+        break;
     case SMR_STRAT_RAILCANNON_REPEAT:
-        ImGui::TextWrapped("Calls another Railcannon Strike at the same location %.3f s after activation. Solo only.",
-            amount / 1000);
+        ImGui::TextWrapped("Follow-up delay: %.3f s after activation.", amount / 1000);
+        break;
+    case SMR_STRAT_EAGLE_REPEAT:
+        ImGui::TextWrapped("Call-in time: %+g s.", amount);
+        ImGui::TextWrapped("Follow-up delay: %.3f s after activation.",
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_DURATION) / 1000);
         break;
     case SMR_STRAT_LASER_DAMAGE:
     case SMR_STRAT_LASER_DURATION:
@@ -46,57 +58,97 @@ static void DescribeEffect(const SmrStratagemRow& row, SmrStratagemEffect effect
     }
 }
 
-static void StratagemTier(const SmrStratagemStatus& status, const SmrStratagemRow& row, SmrHelldiverTier tier, bool pending)
+static bool SoloRequired(const SmrStratagemStatus& status, const SmrStratagemRow& row, SmrStratagemEffect effect)
 {
+    return (effect == SMR_STRAT_RAILCANNON_REPEAT && !status.railcannon_available) ||
+        (effect == SMR_STRAT_EAGLE_REPEAT && !row.eagle_repeat_available);
+}
+
+static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row, SmrHelldiverTier tier, bool pending,
+    StratagemPreview& preview, StratagemPreview& hovered)
+{
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float tileOffset = ImGui::CalcTextSize("Super").x + 2 * style.ItemSpacing.x;
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float side = std::max(ImGui::GetFrameHeight() * 1.6f,
+        ImGui::CalcTextSize("DMG").x + 2 * style.FramePadding.x);
     ImGui::PushID(tier);
-    ImGui::TextUnformatted(kHelldiverTiers[tier]);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", kHelldiverTiers[tier]);
+    ImGui::SameLine(tileOffset);
+    const float tileX = ImGui::GetCursorPosX();
     const auto purchased = row.purchased[tier];
-    auto selected = row.selected[tier];
-    auto preview = purchased ? purchased : selected ? selected : row.first[tier];
-    SmrStratagemEffect hovered = SMR_STRAT_NONE;
-    const bool blocked = row.type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE && !status.railcannon_available;
-    const bool enabled = status.available && !pending && !purchased && (!blocked || selected);
+    auto& selected = row.selected[tier];
     for (int i = row.first[tier]; i <= row.last[tier]; ++i)
     {
         const auto effect = static_cast<SmrStratagemEffect>(i);
-        const char* label = StratagemEffectName(effect);
-        const float width = std::max(ImGui::GetFrameHeight() * 2.5f,
-            ImGui::CalcTextSize(label).x + 2 * ImGui::GetStyle().FramePadding.x);
-        if (i > row.first[tier] && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <
-                ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
-            ImGui::SameLine();
-        ImGui::BeginDisabled(!enabled);
-        if (UpgradeTile(label, width, purchased == effect || selected == effect) && enabled)
+        if (i > row.first[tier])
         {
-            const auto pick = selected == effect ? SMR_STRAT_NONE : effect;
-            if (SmrSelectStratagem(mod, row.type, tier, pick))
-            {
-                selected = pick;
-                preview = pick ? pick : row.first[tier];
-            }
+            if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + side <= right) ImGui::SameLine();
+            else ImGui::SetCursorPosX(tileX);
         }
+        const auto pick = selected == effect ? SMR_STRAT_NONE : effect;
+        const bool enabled = status.available && !pending && !purchased && (!pick || !SoloRequired(status, row, effect));
+        ImGui::BeginDisabled(!enabled);
+        const bool pressed = UpgradeTile(kEffects[effect].label, side, purchased == effect || selected == effect);
+        if (pressed && enabled && SmrSelectStratagem(mod, row.type, tier, pick)) selected = pick;
         ImGui::EndDisabled();
-        if (ImGui::IsItemFocused()) preview = effect;
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) hovered = effect;
-    }
-    const auto effect = hovered ? hovered : preview;
-    DescribeEffect(row, effect, status.tuning);
-    if (blocked) ImGui::TextWrapped("Requires a supported solo session.");
-    if (purchased) ImGui::TextWrapped("Already purchased: %s", StratagemEffectName(purchased));
-    else
-    {
-        if (selected) ImGui::TextWrapped("Selected for purchase: %s", StratagemEffectName(selected));
-        ImGui::TextUnformatted("Cost:");
-        ImGui::SameLine();
-        unsigned price[CURRENCY_COUNT];
-        for (size_t c = 0; c < CURRENCY_COUNT; ++c)
-            price[c] = SmrStratagemPrice(&status.tuning, row.config_index, tier, effect, c);
-        UpgradeCostValues(price, status.balance);
+        if (pressed || (ImGui::GetIO().NavVisible && ImGui::IsItemFocused()))
+            preview = {row.type, tier, effect};
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_NoNavOverride))
+            hovered = {row.type, tier, effect};
     }
     ImGui::PopID();
 }
 
-void StratagemPanel(const SmrStratagemStatus& status, bool pending)
+static const SmrStratagemRow& ResolvePreview(const SmrStratagemStatus& status, StratagemPreview& preview)
+{
+    for (size_t i = 0; preview.effect && i < status.count; ++i)
+    {
+        const auto& row = status.rows[i];
+        if (row.type == preview.type && preview.effect >= row.first[preview.tier] && preview.effect <= row.last[preview.tier])
+            return row;
+    }
+    // A loadout change can remove the previewed stratagem.
+    const auto& row = status.rows[0];
+    for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
+        if (row.first[tier])
+        {
+            const auto effect = row.purchased[tier] ? row.purchased[tier] :
+                row.selected[tier] ? row.selected[tier] : row.first[tier];
+            preview = {row.type, static_cast<SmrHelldiverTier>(tier), effect};
+            break;
+        }
+    return row;
+}
+
+static void StratagemDetails(const SmrStratagemStatus& status, const SmrStratagemRow& row, StratagemPreview preview)
+{
+    const auto tier = preview.tier;
+    const auto effect = preview.effect;
+    ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+    ImGui::TextWrapped("%s", SmrExtraName(row.type));
+    ImGui::TextWrapped("%s: %s", kHelldiverTiers[tier], StratagemEffectName(effect));
+    ImGui::PopStyleColor();
+    if (UpgradeStatsToggle(upgradeDetailViews.stratagemStats)) StratagemStats(row, effect, status.tuning);
+    else ImGui::TextWrapped("%s", kEffects[effect].description);
+    ImGui::Separator();
+    if (SoloRequired(status, row, effect)) ImGui::TextWrapped("Requires a supported solo session.");
+    const auto purchased = row.purchased[tier], selected = row.selected[tier];
+    if (purchased) ImGui::TextWrapped("Already purchased: %s", StratagemEffectName(purchased));
+    else
+    {
+        if (selected) ImGui::TextWrapped("Selected for purchase: %s", StratagemEffectName(selected));
+        if (!status.available) ImGui::TextDisabled("Upgrade selection unavailable.");
+        ImGui::TextUnformatted("Cost:");
+        unsigned price[CURRENCY_COUNT];
+        for (size_t c = 0; c < CURRENCY_COUNT; ++c)
+            price[c] = SmrStratagemPrice(&status.tuning, row.config_index, tier, effect, c);
+        UpgradeCostValues(price, status.balance, true);
+    }
+}
+
+void StratagemPanel(SmrStratagemStatus& status, bool pending)
 {
     if (!status.configured)
     {
@@ -108,16 +160,35 @@ void StratagemPanel(const SmrStratagemStatus& status, bool pending)
         ImGui::TextWrapped("No upgrades available for your equipped stratagems.");
         return;
     }
-    ImGui::TextWrapped("Pick one upgrade per tier per stratagem for one mission.");
-    for (size_t i = 0; i < status.count; ++i)
+    ImGui::TextWrapped("Pick one upgrade per tier for one mission. Click again to clear.");
+    const ImVec2 available = ImGui::GetContentRegionAvail();
+    const float height = std::max(1.0f, available.y - ImGui::GetTextLineHeightWithSpacing());
+    auto& saved = upgradeDetailViews.stratagem;
+    StratagemPreview preview = saved, hovered = {};
+    if (ImGui::BeginChild("Stratagem upgrades", ImVec2(available.x * 0.55f, height), ImGuiChildFlags_Borders))
     {
-        const auto& row = status.rows[i];
-        ImGui::PushID(static_cast<int>(row.type));
-        ImGui::SeparatorText(SmrExtraName(row.type));
-        for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
-            if (row.first[tier]) StratagemTier(status, row, static_cast<SmrHelldiverTier>(tier), pending);
-        ImGui::PopID();
+        for (size_t i = 0; i < status.count; ++i)
+        {
+            auto& row = status.rows[i];
+            ImGui::PushID(static_cast<int>(row.type));
+            if (i) ImGui::Separator();
+            ImGui::TextWrapped("%s", SmrExtraName(row.type));
+            for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
+                if (row.first[tier])
+                    StratagemTier(status, row, static_cast<SmrHelldiverTier>(tier), pending, preview, hovered);
+            ImGui::PopID();
+        }
     }
+    ImGui::EndChild();
+    if (hovered.effect) preview = hovered;
+    const auto& row = ResolvePreview(status, preview);
+    if (preview.type != saved.type || preview.tier != saved.tier || preview.effect != saved.effect)
+        ImGui::SetNextWindowScroll(ImVec2(-1, 0));
+    saved = preview;
+    ImGui::SameLine();
+    if (ImGui::BeginChild("Stratagem details", ImVec2(0, height), ImGuiChildFlags_Borders))
+        StratagemDetails(status, row, preview);
+    ImGui::EndChild();
 }
 
 void StratagemActions(const SmrStratagemStatus& status, bool pending)

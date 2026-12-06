@@ -39,6 +39,7 @@ static double orbital_cooldown = 100, barrage_cooldown = 50, support_cooldown = 
 static double eagle_cooldown = 8, second_eagle_cooldown = 10, eagle_call_in = 3, second_eagle_call_in = 4;
 static double sentry_cooldown = 90, rearm_cooldown = 120, sentry_uses = 4, support_uses = 3;
 static double eagle_uses = 3, second_eagle_uses = 2;
+static unsigned starting_uses_writes;
 static const HfField* refused_field;
 static int live_sets;
 static int stim_limb_refused_logs, stim_limb_unavailable_logs;
@@ -265,6 +266,7 @@ static int OriginalInput(uintptr_t button, uintptr_t input)
 }
 static int Hook(HfMod* unused, uintptr_t target, void* detour, void** original)
 {
+    if (target == (uintptr_t)image + EAGLE_TARGET_PLAN && detour == (void*)EagleObserveTargets) return 1;
     CHECK(target == (uintptr_t)image + READY_INPUT && detour == (void*)ReadyInput);
     if (hook_refused) return 1;
     *original = (void*)OriginalInput;
@@ -388,7 +390,9 @@ int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size
     *tuning = (SmrStratagemTuning){.price = {
         [SMR_TIER_PLUS] = {[COMMON_SAMPLES] = 15}, [SMR_TIER_ELITE] = {[RARE_SAMPLES] = 10},
         [SMR_TIER_SUPER] = {[SUPER_SAMPLES] = 5}},
-        .ammo_percent = 20, .health_percent = 25, .laser_bonus_percent = 33, .laser_penalty_percent = 15, .eagle_uses = 1};
+        .ammo_percent = 20, .health_percent = 25, .laser_bonus_percent = 33, .laser_penalty_percent = 15,
+        .eagle_call_in_extra_seconds = 2, .eagle_follow_up_delay_ms = 750, .railcannon_follow_up_delay_ms = 2000,
+        .eagle_uses = 1};
     return 1;
 }
 int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT], char* result, size_t size)
@@ -517,6 +521,23 @@ static void WaitFor(int state)
 }
 static void Put32(unsigned char* at, uint32_t value) { memcpy(at, &value, 4); }
 static void PutPointer(unsigned offset, void* pointer) { memcpy(image + offset, &pointer, sizeof pointer); }
+static int WriteU32If(HfMod* unused, uintptr_t at, uint32_t expected, uint32_t value)
+{
+    uint32_t actual;
+    if (Read(at, &actual, sizeof actual) || actual != expected) return 1;
+    Put32((unsigned char*)at, value);
+    ++starting_uses_writes;
+    return 0;
+}
+
+static uint32_t NativeStartingUses(uintptr_t customization, uint64_t peer, uint32_t type, char flag)
+{
+    CHECK(customization == (uintptr_t)manager && peer == local.peer && !flag);
+    if (type == HF_STRATAGEM_EAGLE_AIRSTRIKE) return (uint32_t)eagle_uses + 1;
+    CHECK(type == HF_STRATAGEM_EAGLE_500KG_BOMB);
+    return (uint32_t)second_eagle_uses;
+}
+
 static unsigned char* PickerCard(void) { return picker_screen + READY_CARD; }
 static void SetPickerSelection(unsigned char* loadout)
 {
@@ -1714,6 +1735,12 @@ static void TestStratagems(void)
     unsigned char* loadout = history + LOADOUT;
     for (size_t i = 1; i < 4; ++i) Put32(loadout + STRATAGEM_SLOTS + i * STRATAGEM_STRIDE, picks[i]);
     Put32(loadout + STRATAGEM_COUNT, 4);
+    unsigned char* eagle_left = loadout + STRATAGEM_SLOTS + offsetof(ExtraGrantEntry, uses);
+    unsigned char* other_left = eagle_left + STRATAGEM_STRIDE;
+    unsigned char* remote_left = eagle_left + RECORD_STRIDE;
+    Put32(eagle_left, 4);
+    Put32(remote_left - offsetof(ExtraGrantEntry, uses), eagle);
+    Put32(remote_left, 4);
     Tick();
     OpenCheckout();
     CHECK(SmrStratagems().count == 4);
@@ -1769,12 +1796,21 @@ static void TestStratagems(void)
         HelldiverNow(laser_payload, &kLaserDuration) == 10 && EquipmentValue(ORBITAL_LASER_DAMAGE, 4)->now == 9);
     UpgradeStateChanged(&mod, &cancel, NULL);
     CHECK(eagle_uses == 3 && second_eagle_uses == 2 && HelldiverNow(sentry_payload, &kSentryCapacity) == 10);
+    CHECK(*(uint32_t*)eagle_left == 4);
     CHECK(StratagemPicksAny(&stratagem_purchased));
 
     refused_field = &kLaserDurable;
     UpgradeStateChanged(&mod, &prepare, NULL);
+    Put32(other_left, 3);
+    const unsigned before_start = starting_uses_writes;
     game_state = HF_STATE_MISSION;
     MissionStart(&mod, NULL, NULL);
+    CHECK(*(uint32_t*)eagle_left == 6 && *(uint32_t*)other_left == 3 && *(uint32_t*)remote_left == 4);
+    CHECK(starting_uses_writes == before_start + 1 && eagle_uses == 5 && second_eagle_uses == 3);
+    Put32(eagle_left, 5);
+    const HfPlayerEvent respawn = {.local = 1, .peer = local.peer};
+    PlayerSpawn(&mod, &respawn, NULL);
+    CHECK(*(uint32_t*)eagle_left == 5 && starting_uses_writes == before_start + 1);
     CHECK(HelldiverNow(laser_payload, &kLaserTracking) == 10 && EquipmentValue(ORBITAL_LASER_DAMAGE, 4)->now == 6);
     MissionEnd(&mod, NULL, NULL);
     CHECK(!access[sentry_access] && eagle_uses == 3 && second_eagle_uses == 2 &&
@@ -1792,7 +1828,7 @@ static void TestStratagems(void)
     stratagem_tuning.sample_costs[laser_index][SMR_STRAT_LASER_TRACKING] = (SmrSampleOverride){0};
     memset(stratagem_tuning.effects, 0, sizeof stratagem_tuning.effects);
     ResetExchange();
-    puts("PASS stratagems: stacked per-pick tiers, checkout revalidation, mission rollback and retained upgrades.");
+    puts("PASS stratagems: stacked tiers, starting and refill Eagle uses, checkout revalidation and rollback.");
 }
 
 static int SlotContent(HfMod* mod, uint32_t index, HfContent* out)
@@ -2554,6 +2590,95 @@ static uintptr_t RailcannonFunction(HfMod* mod, const char* name)
 static uint32_t RailcannonAvatar(HfMod* mod, uint32_t network) { return network == 7 ? railcannon_avatar : UINT32_MAX; }
 static ULONGLONG WINAPI RailcannonClock(void) { return railcannon_now; }
 
+static unsigned eagle_fixture_attempt, eagle_fixture_valid_at;
+static uint8_t EagleFixturePlan(void* manager, uint64_t resource, const float* origin, const float* target,
+    const void* variant, float* start, uint8_t a, uint8_t b)
+{
+    float angle = (++eagle_fixture_attempt == eagle_fixture_valid_at ? 9 : 80) / eagle_degrees;
+    start[0] = target[0] - 800 * cosf(angle);
+    start[1] = target[1] - 800 * sinf(angle);
+    start[2] = 1000;
+    return 1;
+}
+
+static void TestEagleApproach(void)
+{
+    EagleApproachPlan previous = eagle_approach;
+    eagle_approach = EagleFixturePlan;
+    const EagleCall call = {.start = {-800, 0, 1000}, .approach_origin = {-10, 0, 0}};
+    float target[3], start[3], turn;
+    eagle_fixture_attempt = 0;
+    eagle_fixture_valid_at = 2;
+    CHECK(EaglePlanApproach(NULL, &call, 0, 5, 10 / eagle_degrees, target, start, &turn));
+    CHECK(eagle_fixture_attempt == 2 && target[0] == 5 && fabsf(turn - 9) < 0.01f);
+    eagle_fixture_attempt = eagle_fixture_valid_at = 0;
+    CHECK(!EaglePlanApproach(NULL, &call, 0, 5, 10 / eagle_degrees, target, start, &turn));
+    CHECK(eagle_fixture_attempt == 4);
+    eagle_approach = previous;
+}
+
+static void TestEagleCheckout(void)
+{
+    ResetExchange();
+    const uint32_t eagle = HF_STRATAGEM_EAGLE_AIRSTRIKE, other = HF_STRATAGEM_EAGLE_500KG_BOMB;
+    uint64_t payload = UINT64_C(0x2EA01CB1676ACA29);
+    HfStratagemSettings row = {.type = eagle, .delivery = DELIVERY_EAGLE, .payload = (uintptr_t)&payload, .payload_count = 1};
+    Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
+    PutPointer(0x5000 + eagle * sizeof(uintptr_t), &row);
+    eagle_listening = 1;
+    access[PriceIndex("Eagle Airstrike")] = 1;
+    access[PriceIndex("Eagle 500kg Bomb")] = 1;
+    Pick(HF_ITEM_AR23_LIBERATOR, eagle);
+    Put32(history + LOADOUT + STRATAGEM_SLOTS + STRATAGEM_STRIDE, other);
+    Put32(history + LOADOUT + STRATAGEM_COUNT, 2);
+    unsigned char* eagle_left = history + LOADOUT + STRATAGEM_SLOTS + offsetof(ExtraGrantEntry, uses);
+    Put32(eagle_left, 4);
+    session_role = HF_SESSION_HOST;
+    Tick();
+    OpenCheckout();
+    CHECK(!SmrSelectStratagem(&mod, eagle, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT));
+    session_role = HF_SESSION_SOLO;
+    Tick();
+    CHECK(!SmrSelectStratagem(&mod, other, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT));
+    CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT));
+    CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE));
+    CHECK(BuyCheckout());
+    session_role = HF_SESSION_HOST;
+    Tick();
+    CHECK(!wallet_writes && !SmrCheckoutComplete());
+    session_role = HF_SESSION_SOLO;
+    Tick();
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(wallet_writes == 1 && Amount(kCurrencies[SUPER_SAMPLES].id) == 45);
+
+    const HfStateEvent prep = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
+    const HfStateEvent abort = {.from = HF_STATE_PREPARE_MISSION, .to = HF_STATE_SHIP};
+    const double before = eagle_call_in, other_before = second_eagle_call_in;
+    game_state = HF_STATE_PREPARE_MISSION;
+    UpgradeStateChanged(&mod, &prep, NULL);
+    CHECK(eagle_delay[eagle] == 750 && !eagle_delay[other]);
+    CHECK(eagle_call_in == before + 2 && second_eagle_call_in == other_before && eagle_uses == 4);
+    game_state = HF_STATE_SHIP;
+    UpgradeStateChanged(&mod, &abort, NULL);
+    CHECK(!eagle_delay[eagle] && eagle_call_in == before && StratagemPicksAny(&stratagem_purchased));
+    upgrade_purchased = SMR_UPGRADE_EAGLE;
+    game_state = HF_STATE_PREPARE_MISSION;
+    UpgradeStateChanged(&mod, &prep, NULL);
+    game_state = HF_STATE_MISSION;
+    MissionStart(&mod, NULL, NULL);
+    const double destroyer_extra = SmrGetUpgradeTuning(SMR_UPGRADE_EAGLE)->call_in_extra_seconds;
+    CHECK(eagle_call_in == before + destroyer_extra + 2 && second_eagle_call_in == other_before + destroyer_extra);
+    CHECK(eagle_delay[eagle] == 750 && wallet_writes == 1 && *(uint32_t*)eagle_left == 5);
+    game_state = HF_STATE_SHIP;
+    MissionEnd(&mod, NULL, NULL);
+    CHECK(!eagle_delay[eagle] && !StratagemPicksAny(&stratagem_purchased) && eagle_call_in == before);
+    PutPointer(0x5000 + eagle * sizeof(uintptr_t), NULL);
+    eagle_listening = 0;
+    ResetExchange();
+    puts("PASS Eagle: solo purchase, Elite stacks, selected call-in, abort rollback and mission consumption.");
+}
+
 static void TestRailcannon(void)
 {
     CHECK(stratagem_callback);
@@ -2675,6 +2800,7 @@ int main(int argc, char** argv)
     for (size_t i = 0; i < CURRENCY_COUNT; ++i)
         Put32(manager + INVENTORY_RECORDS + i * INVENTORY_STRIDE + 4, kCurrencies[i].id);
     api.version = 16; api.size = sizeof api; api.log = Log; api.read = Read;
+    api.write_u32_if = WriteU32If;
     api.module_base = Base; api.build_id = Build; api.game_state = State; api.code_matches = Matches;
     api.global = Global; api.subscribe = Subscribe; api.on = OnEvent; api.on_game_thread = OnTick;
     api.hook = Hook;
@@ -2698,6 +2824,8 @@ int main(int argc, char** argv)
     }
     prices_refused = 0;
     CHECK(SmrInit(&api, &mod) == 0 && config_file_checks == 3);
+    stratagem_uses_for = NativeStartingUses;
+    PutPointer(STRATAGEM_CUSTOMIZATION, manager);
     CHECK(entities_ready_callback);
     entities_ready_callback(&mod, HF_EVENT_ENTITIES_READY, NULL);
     pins_match = 0;
@@ -2744,6 +2872,8 @@ int main(int argc, char** argv)
     if (argc == 2 && !strcmp(argv[1], "--stratagems"))
     {
         TestStratagems();
+        TestEagleApproach();
+        TestEagleCheckout();
         TestRailcannon();
         return 0;
     }
@@ -2767,6 +2897,8 @@ int main(int argc, char** argv)
     TestHelldiver();
     TestEquipment();
     TestStratagems();
+    TestEagleApproach();
+    TestEagleCheckout();
     TestRailcannon();
     TestExtraSlot();
     TestExchanges();

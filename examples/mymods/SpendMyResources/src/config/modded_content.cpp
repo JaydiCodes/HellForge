@@ -180,6 +180,7 @@ static void ApplyDynamicOverrides(HfMod* caller, const HfApi* api, const std::ws
     }
     for (const auto& member : document.members)
     {
+        if (!prices && member.first == kDefaultKillRewardKey) continue;
         unsigned value;
         if (!WholeNumber(member.second, prices ?
                 std::numeric_limits<unsigned>::max() / SMR_MAX_RESTRICTED_ITEMS : SMR_KILL_MAX_VALUE, &value))

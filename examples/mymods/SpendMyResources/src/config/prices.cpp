@@ -104,15 +104,33 @@ static int ReadKillRewards(const std::wstring& path, const char* const* names, u
     }
     if (document.kind != Value::Object)
     {
-        snprintf(result, size, "Expected an object of enemy names and their Requisition values.");
+        snprintf(result, size, "Expected an object of Requisition rewards with an optional default.");
         return 0;
     }
-    std::vector<unsigned> loaded(count, SMR_KILL_DEFAULT_VALUE);
+    unsigned defaultReward = SMR_KILL_DEFAULT_VALUE;
+    bool defaultListed = false;
+    std::vector<unsigned> loaded(count);
     std::vector<bool> listed(count);
     std::vector<bool> titleListed(moddedTitles ? count : 0);
     for (size_t i = builtinCount; i < count; ++i) loaded[i] = values[i];
     for (const auto& member : document.members)
     {
+        if (member.first == kDefaultKillRewardKey)
+        {
+            if (defaultListed)
+            {
+                snprintf(result, size, "Duplicate kill reward setting: %s.", kDefaultKillRewardKey);
+                return 0;
+            }
+            if (!ReadAmount(member.second, SMR_KILL_MAX_VALUE, defaultReward))
+            {
+                snprintf(result, size, "Invalid value for %s: use a whole number from 0 to %u.",
+                    kDefaultKillRewardKey, SMR_KILL_MAX_VALUE);
+                return 0;
+            }
+            defaultListed = true;
+            continue;
+        }
         size_t index = 0;
         bool matchesTitle = false;
         for (; index < count; ++index)
@@ -151,7 +169,8 @@ static int ReadKillRewards(const std::wstring& path, const char* const* names, u
         if (matchesTitle) titleListed[index] = true;
         else listed[index] = true;
     }
-    for (size_t i = 0; i < count; ++i) values[i] = loaded[i];
+    for (size_t i = 0; i < count; ++i)
+        values[i] = i < builtinCount && !listed[i] ? defaultReward : loaded[i];
     return 1;
 }
 

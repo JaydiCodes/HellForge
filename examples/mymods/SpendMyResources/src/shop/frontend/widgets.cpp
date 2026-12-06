@@ -192,13 +192,13 @@ void DrawCurrencyAmount(size_t currency, uint64_t amount)
     ImGui::Text("%llu", static_cast<unsigned long long>(amount));
 }
 
-void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT])
+void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT], bool stacked)
 {
     bool first = true;
     for (size_t i : kUpgradeCurrencies)
     {
         if (!price[i]) continue;
-        if (!first) ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x);
+        if (!first && !stacked) ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x);
         DrawCurrencyIcon(i);
         if (balance[i] < price[i]) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
         ImGui::Text("%u / %u", price[i], balance[i]);

@@ -45,7 +45,7 @@ static int LogLoadout(HfMod* mod, uintptr_t loadout, const char* when)
     ApplyUpgrade(mod, loadout, 0);
     ApplyHelldiver(mod, loadout);
     ApplyEquipment(mod, weapons[0]);
-    ApplyStratagems(mod, stratagems, count, 0);
+    ApplyStratagems(mod, loadout, stratagems, count, 0);
     return 1;
 }
 
@@ -120,14 +120,14 @@ static void ExtraSlotTick(HfMod* mod, float dt)
 
 static void UpgradeStateChanged(HfMod* mod, const HfStateEvent* event, void* user)
 {
-    /* The SDK marks uses as mission-timed; do not set them after deployment. */
+    /* The settings limit must be in place before deployment; starting counts are checked on the committed loadout. */
     if (event->to == HF_STATE_PREPARE_MISSION && event->from != HF_STATE_MISSION)
     {
         uintptr_t loadout = ReadLocalLoadout(mod);
         ApplyUpgrade(mod, loadout, 1);
         ApplyHelldiver(mod, loadout);
         uint32_t picks[MAX_STRATAGEMS], slots;
-        if (ReadStratagems(HF_API(mod), loadout, picks, &slots)) ApplyStratagems(mod, picks, slots, 1);
+        if (ReadStratagems(HF_API(mod), loadout, picks, &slots)) ApplyStratagems(mod, loadout, picks, slots, 1);
     }
     else if (event->from == HF_STATE_PREPARE_MISSION && event->to != HF_STATE_MISSION)
     {

@@ -22,4 +22,5 @@ bool ReadEditableConfig(const char* name, hfjson::Value& document, std::string& 
 bool SaveEditableConfig(const char* name, const hfjson::Value& document, std::string& error);
 bool ValidatePriceConfig(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides);
 bool ValidateConfigFile(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides = false);
+inline constexpr char kDefaultKillRewardKey[] = "default";
 bool KnownKillReward(const std::string& name);

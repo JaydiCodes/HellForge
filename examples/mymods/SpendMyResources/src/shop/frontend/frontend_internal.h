@@ -109,14 +109,21 @@ void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float coold
 void DrawCurrencyGraphic(size_t currency, ImVec2 min, float side);
 void DrawCurrencyIcon(size_t currency, const char* detail = "wallet balance / cost");
 void DrawCurrencyAmount(size_t currency, uint64_t amount);
-void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT]);
+void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT], bool stacked = false);
 
 enum class CheckoutPanel { Destroyer, Helldiver, Equipment, Stratagems, Purchase };
 extern CheckoutPanel checkoutPanel;
 extern float tabIndicator;
+struct StratagemPreview
+{
+    uint32_t type;
+    SmrHelldiverTier tier;
+    SmrStratagemEffect effect;
+};
 struct UpgradeDetailViews
 {
-    bool destroyer, helldiver, equipment[SMR_TIER_COUNT];
+    bool destroyer, helldiver, equipment[SMR_TIER_COUNT], stratagemStats;
+    StratagemPreview stratagem;
 };
 extern UpgradeDetailViews upgradeDetailViews;
 extern size_t destroyerSelection;
@@ -140,7 +147,7 @@ void HelldiverActions(bool pending);
 void EquipmentPanel(bool pending);
 void EquipmentActions(bool pending);
 const char* StratagemEffectName(SmrStratagemEffect effect);
-void StratagemPanel(const SmrStratagemStatus& status, bool pending);
+void StratagemPanel(SmrStratagemStatus& status, bool pending);
 void StratagemActions(const SmrStratagemStatus& status, bool pending);
 ImVec2 CheckoutSize(float width, float height);
 void CheckoutFrame(float width, float height);

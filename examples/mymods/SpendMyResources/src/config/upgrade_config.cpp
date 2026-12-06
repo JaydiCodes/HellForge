@@ -553,6 +553,8 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         {"duration_percent", laser, SMR_STRAT_VALUE_DURATION, -99, 1000},
         {"tracking_percent", laser, SMR_STRAT_VALUE_TRACKING, -99, 1000},
         {"delay_ms", 1u << SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT, 1, 86400000, true},
+        {"call_in_extra_seconds", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_AMOUNT, 0, 60},
+        {"delay_ms", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DURATION, 1, 86400000, true},
     };
     if (!EquipmentObject(object, path, why)) return false;
     for (const auto& value : object.members)
@@ -582,7 +584,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
     bool effectValues, SmrStratagemTuning& tuning, std::string& why)
 {
     constexpr const char* effects[SMR_STRAT_EFFECT_COUNT] = {
-        "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike"
+        "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike", "follow_up_run"
     };
     if (!EquipmentObject(object, path, why)) return false;
     for (const auto& stratagem : object.members)
@@ -630,14 +632,19 @@ static int ReadStratagemConfig(const std::wstring& path, SmrStratagemTuning* tun
     constexpr struct {
         const char* key;
         SmrHelldiverTier tier;
-        double max;
+        double min, max;
         double SmrStratagemTuning::* field;
+        bool whole = false;
     } fields[] = {
-        {"sentry_ammo_percent", SMR_TIER_PLUS, 1000, &SmrStratagemTuning::ammo_percent},
-        {"sentry_health_percent", SMR_TIER_ELITE, 1000, &SmrStratagemTuning::health_percent},
-        {"eagle_extra_uses", SMR_TIER_ELITE, 100, nullptr},
-        {"laser_bonus_percent", SMR_TIER_SUPER, 1000, &SmrStratagemTuning::laser_bonus_percent},
-        {"laser_penalty_percent", SMR_TIER_SUPER, 99, &SmrStratagemTuning::laser_penalty_percent},
+        {"sentry_ammo_percent", SMR_TIER_PLUS, 0, 1000, &SmrStratagemTuning::ammo_percent},
+        {"sentry_health_percent", SMR_TIER_ELITE, 0, 1000, &SmrStratagemTuning::health_percent},
+        {"eagle_extra_uses", SMR_TIER_ELITE, 1, 100, nullptr, true},
+        {"laser_bonus_percent", SMR_TIER_SUPER, 0, 1000, &SmrStratagemTuning::laser_bonus_percent},
+        {"laser_penalty_percent", SMR_TIER_SUPER, 0, 99, &SmrStratagemTuning::laser_penalty_percent},
+        {"eagle_call_in_extra_seconds", SMR_TIER_SUPER, 0, 60, &SmrStratagemTuning::eagle_call_in_extra_seconds},
+        {"eagle_follow_up_delay_ms", SMR_TIER_SUPER, 1, 86400000, &SmrStratagemTuning::eagle_follow_up_delay_ms, true},
+        {"railcannon_follow_up_delay_ms", SMR_TIER_SUPER, 1, 86400000,
+            &SmrStratagemTuning::railcannon_follow_up_delay_ms, true},
     };
     SmrStratagemTuning loaded = {};
     if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why) ||
@@ -679,7 +686,7 @@ static int ReadStratagemConfig(const std::wstring& path, SmrStratagemTuning* tun
             if (field.tier != tier) continue;
             const auto* value = section->Find(field.key);
             double number;
-            if (!value || !ReadConfigNumber(*value, field.field ? 0 : 1, field.max, !field.field, &number))
+            if (!value || !ReadConfigNumber(*value, field.min, field.max, field.whole, &number))
             {
                 snprintf(result, size, "Missing or invalid stratagem setting: %s.%s.", tiers[tier], field.key);
                 return 0;

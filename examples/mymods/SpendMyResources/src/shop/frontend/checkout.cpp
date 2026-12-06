@@ -185,7 +185,7 @@ void CheckoutFrame(float width, float height)
         const bool hasCharges = requisition != 0 || HasOtherCurrencyCharge(price);
         const SmrDestroyerStatus upgrade = destroyer ? SmrDestroyer(mod) : SmrDestroyerStatus{};
         const SmrHelldiverStatus helldiver = helldiverTab ? SmrHelldiver(mod) : SmrHelldiverStatus{};
-        const SmrStratagemStatus stratagems = stratagemTab ? SmrStratagems() : SmrStratagemStatus{};
+        SmrStratagemStatus stratagems = stratagemTab ? SmrStratagems() : SmrStratagemStatus{};
         const std::string totalText = purchase ? PurchaseTotal(requisition, price) : std::string{};
         const float spacing = ImGui::GetStyle().ItemSpacing.y;
         float footer = ImGui::GetFrameHeightWithSpacing() + spacing;

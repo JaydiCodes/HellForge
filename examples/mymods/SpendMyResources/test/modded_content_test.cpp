@@ -134,13 +134,13 @@ static void CheckSeeding(HfMod* mod, const std::wstring& legacy, const std::wstr
     CHECK(hfjson::WriteAtomically(prices, hfjson::Write(merged)));
     WriteFile(catalog, "{\"author.test-pack\":{\"weapons\":{\"rifle\":750}}}");
     const auto rewards = userData + L"\\kill-rewards.json";
-    WriteFile(rewards, "{\"author.test-pack:brute\":12,\"retired_enemy\":99}");
+    WriteFile(rewards, "{\"default\":9,\"author.test-pack:brute\":12,\"retired_enemy\":99}");
     SmrEnsureConfigFiles(mod);
     CHECK(hfjson::ReadFile(prices, &actual) && hfjson::Parse(actual, &merged, &why));
     CHECK(merged.GetNumber("R-36 Eruptor") == 123 && merged.GetNumber(kWeapon) == 456);
     CHECK(hfjson::ReadFile(catalog, &actual) && actual.find("\"rifle\"") != std::string::npos);
     CHECK(hfjson::ReadFile(rewards, &actual) && hfjson::Parse(actual, &merged, &why));
-    CHECK(merged.GetNumber(kEnemy) == 12 && !merged.Find("retired_enemy"));
+    CHECK(merged.GetNumber("default") == 9 && merged.GetNumber(kEnemy) == 12 && !merged.Find("retired_enemy"));
     CHECK(DeleteFileW((rewards + L".backup").c_str()));
     WriteFile(rewards, "{\"author.test-pack:brute\":-1}");
     SmrEnsureConfigFiles(mod);
@@ -214,13 +214,14 @@ static void CheckEditorSaves(const std::wstring& userData)
     CHECK(hfjson::ReadFile(path, &actual) && actual == original);
 
     draft.At(kEnemy) = hfjson::Value::MakeNumber(25, true);
+    draft.At("default") = hfjson::Value::MakeNumber(8, true);
     HANDLE locked = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(locked != INVALID_HANDLE_VALUE);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("Cannot replace") != std::string::npos);
     CHECK(CloseHandle(locked));
     CHECK(hfjson::ReadFile(path, &actual) && actual == original);
     CHECK(SaveEditableConfig(name, draft, error) && ReadEditableConfig(name, draft, error));
-    CHECK(draft.GetNumber(kEnemy) == 25);
+    CHECK(draft.GetNumber(kEnemy) == 25 && draft.GetNumber("default") == 8);
 }
 
 static void CheckOptionPrices(HfMod* mod, const std::wstring& userData)
@@ -262,7 +263,7 @@ static void CheckOptionPrices(HfMod* mod, const std::wstring& userData)
     CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("API.sample_cost") != std::string::npos);
 }
 
-static void CheckStratagemSettings(HfMod* mod)
+static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
 {
     constexpr const char* name = "stratagem-upgrades.json";
     hfjson::Value draft;
@@ -270,20 +271,40 @@ static void CheckStratagemSettings(HfMod* mod)
     char detail[256];
     SmrStratagemTuning tuning;
     CHECK(ReadEditableConfig(name, draft, error));
+    draft.At("super").At("sample_costs").At("Eagle Airstrike").At("follow_up_run") = hfjson::Value::MakeNumber(3, true);
+    draft.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run").At("call_in_extra_seconds") =
+        hfjson::Value::MakeNumber(6.5, false);
+    for (const char* key : {"eagle_call_in_extra_seconds", "eagle_follow_up_delay_ms", "railcannon_follow_up_delay_ms"})
+        draft.At("super").Erase(key);
+    CHECK(hfjson::WriteAtomically(userData + L"\\stratagem-upgrades.json", hfjson::Write(draft)));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0] && ReadEditableConfig(name, draft, error));
+    auto& super = draft.At("super");
+    CHECK(super.GetNumber("eagle_call_in_extra_seconds") == 2 &&
+        super.GetNumber("eagle_follow_up_delay_ms") == 750 && super.GetNumber("railcannon_follow_up_delay_ms") == 2000);
+    super.At("eagle_call_in_extra_seconds") = hfjson::Value::MakeNumber(3.5, false);
+    super.At("eagle_follow_up_delay_ms") = hfjson::Value::MakeNumber(850.5, false);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("super.eagle_follow_up_delay_ms") != std::string::npos);
+    super.At("eagle_follow_up_delay_ms") = hfjson::Value::MakeNumber(850, true);
+    super.At("railcannon_follow_up_delay_ms") = hfjson::Value::MakeNumber(2500, true);
     draft.At("elite").At("eagle_extra_uses") = hfjson::Value::MakeNumber(1.5, false);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("eagle_extra_uses") != std::string::npos);
     draft.At("elite").At("eagle_extra_uses") = hfjson::Value::MakeNumber(2, true);
     draft.At("elite").At("requisition") = hfjson::Value::MakeNumber(50, true);
-    auto& super = draft.At("super").At("sample_costs");
-    super.At("Orbital Railcannon Strike").At("follow_up_strike") = hfjson::Value::MakeNumber(9, true);
-    super.At("Orbital Laser").At("tracking") = hfjson::Value::MakeNumber(0, true);
-    super.At("Orbital Laser").At("damage") = hfjson::Value::MakeNumber(12, true);
+    auto& costs = super.At("sample_costs");
+    costs.At("Orbital Railcannon Strike").At("follow_up_strike") = hfjson::Value::MakeNumber(9, true);
+    costs.At("Orbital Laser").At("tracking") = hfjson::Value::MakeNumber(0, true);
+    costs.At("Orbital Laser").At("damage") = hfjson::Value::MakeNumber(12, true);
     draft.At("plus").Erase("effects");
-    auto& effects = draft.At("super").At("effects");
+    auto& effects = super.At("effects");
     auto& delay = effects.At("Orbital Railcannon Strike").At("follow_up_strike").At("delay_ms");
     delay = hfjson::Value::MakeNumber(0, true);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("follow_up_strike.delay_ms") != std::string::npos);
-    delay = hfjson::Value::MakeNumber(3250, true);
+    delay = hfjson::Value{};
+    auto& eagle = effects.At("Eagle Airstrike").At("follow_up_run");
+    eagle.At("delay_ms") = hfjson::Value::MakeNumber(750.5, false);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("Eagle Airstrike.follow_up_run.delay_ms") != std::string::npos);
+    eagle.At("delay_ms") = hfjson::Value::MakeNumber(925, true);
     auto& laser = effects.At("Orbital Laser").At("tracking");
     laser.At("duration_percent") = hfjson::Value::MakeNumber(-1, true);
     laser.At("damage_percent") = hfjson::Value::MakeNumber(0, true);
@@ -296,10 +317,22 @@ static void CheckStratagemSettings(HfMod* mod)
         tuning.price[SMR_TIER_ELITE][RARE_SAMPLES] == 10);
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
     {
+        if (kStratagemUpgrades[i].type == HF_STRATAGEM_EAGLE_AIRSTRIKE)
+        {
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT, SUPER_SAMPLES) == 3);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 6.5);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DURATION) == 925);
+        }
+        if (kStratagemUpgrades[i].type == HF_STRATAGEM_EAGLE_110MM_ROCKET_PODS)
+        {
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT, SUPER_SAMPLES) == 5);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 3.5);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DURATION) == 850);
+        }
         if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE)
         {
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_RAILCANNON_REPEAT, SUPER_SAMPLES) == 9);
-            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 3250);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 2500);
         }
         if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_LASER)
         {
@@ -339,7 +372,7 @@ int main(int argc, char** argv)
     puts("PASS config migration: installation ignored, added and removed fields, custom values, backups, invalid data recovery.");
     CheckEditorSaves(userData);
     CheckOptionPrices(&mod, userData);
-    CheckStratagemSettings(&mod);
+    CheckStratagemSettings(&mod, userData);
     puts("PASS upgrade config: per-option prices and effects, migration, inheritance, and invalid overrides.");
 
     WriteFile(catalog_path, "{\"author.test-pack\":{\"enemies\":{\"brute\":25},\"weapons\":{\"rifle\":750},"
@@ -369,17 +402,18 @@ int main(int argc, char** argv)
         enemies[0].value == 45);
 
     WriteFile(price_path, "{\"author.test-pack:gunship\":1700}");
-    WriteFile(reward_path, "{}");
-    const char* enemyKeys[] = {enemies[0].key};
+    WriteFile(reward_path, "{\"default\":8}");
+    const char* enemyKeys[] = {"Hive Lord", enemies[0].key};
     const char* enemyTitles[] = {enemies[0].name};
+    unsigned liveRewards[] = {0, declaredRewards[0]};
     CHECK(SmrLoadLiveValues(1, keys + SMR_BUILTIN_PRICE_COUNT, declaredPrices + SMR_BUILTIN_PRICE_COUNT, 2, 0,
         nullptr, result, sizeof result));
     CHECK(declaredPrices[SMR_BUILTIN_PRICE_COUNT] == 850 && declaredPrices[SMR_BUILTIN_PRICE_COUNT + 1] == 1700);
-    CHECK(SmrLoadLiveValues(0, enemyKeys, declaredRewards, enemy_count, 0, enemyTitles, result, sizeof result));
-    CHECK(declaredRewards[0] == 35);
+    CHECK(SmrLoadLiveValues(0, enemyKeys, liveRewards, 2, 1, enemyTitles, result, sizeof result));
+    CHECK(liveRewards[0] == 8 && liveRewards[1] == 35);
     WriteFile(reward_path, "{\"author.test-pack:brute-title\":60}");
-    CHECK(SmrLoadLiveValues(0, enemyKeys, declaredRewards, enemy_count, 0, enemyTitles, result, sizeof result));
-    CHECK(declaredRewards[0] == 60);
+    CHECK(SmrLoadLiveValues(0, enemyKeys, liveRewards, 2, 1, enemyTitles, result, sizeof result));
+    CHECK(liveRewards[0] == 1 && liveRewards[1] == 60);
 
     CHECK(DeleteFileW(catalog_path.c_str()));
     CHECK(CreateDirectoryW(catalog_path.c_str(), nullptr));

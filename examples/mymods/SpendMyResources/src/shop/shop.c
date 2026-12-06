@@ -82,6 +82,7 @@ static void UpdateShop(HfMod* mod, float dt)
     ExtraSlotTick(mod, dt);
     HelldiverTick(mod, dt);
     RailcannonTick(mod);
+    EagleTick(mod);
     KillsTick(mod);
     ApplyPendingConfigs(mod);
     if (shop_failed) return;
@@ -121,8 +122,10 @@ static void UpdateShop(HfMod* mod, float dt)
     SmrItemSet equipped = {0}, stratagems = {0};
     uint32_t primary = 0;
     int selection_read = ReadEquippedItems(mod, &equipped, &primary, &stratagems);
-    int railcannon_ready = selection_read && SmrItemSetHas(&stratagems, HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) &&
-        api->game_state(mod) == HF_STATE_SHIP && RailcannonAvailable(mod);
+    int checking_upgrades = selection_read && api->game_state(mod) == HF_STATE_SHIP;
+    int railcannon_ready = checking_upgrades && SmrItemSetHas(&stratagems, HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) &&
+        RailcannonAvailable(mod);
+    const SmrItemSet eagle_ready = checking_upgrades ? EagleCheckoutTypes(mod, &stratagems) : (SmrItemSet){0};
     unsigned balance = 0;
     int ready = manager && ItemRecord(api, manager, REQUISITION, &balance);
     AcquireSRWLockExclusive(&shop_lock);
@@ -132,6 +135,7 @@ static void UpdateShop(HfMod* mod, float dt)
     int state = charge.state;
     UpdateCheckoutLoadout(equipped, primary, stratagems, selection_read);
     railcannon_checkout_available = railcannon_ready;
+    eagle_checkout_available = eagle_ready;
     PruneStratagemSelection();
     ReleaseSRWLockExclusive(&shop_lock);
     if (became_ready && state == CHARGE_IDLE)

@@ -11,6 +11,7 @@
 #include "gameplay/helldiver.c"
 #include "gameplay/equipment.c"
 #include "gameplay/railcannon.c"
+#include "gameplay/eagle.c"
 #include "gameplay/stratagems.c"
 #include "shop/ready_gate.c"
 #include "gameplay/missions.c"
@@ -109,6 +110,8 @@ int SmrInit(const HfApi* api, HfMod* mod)
         hf_on_game_thread(mod, ShopTick, NULL))
         return 1;
     InitRailcannon(mod);
+    InitEagles(mod);
+    InitEagleUses(mod);
     AcquireSRWLockExclusive(&shop_lock);
     config_runtime_ready = 1;
     ReleaseSRWLockExclusive(&shop_lock);

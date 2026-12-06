@@ -250,7 +250,7 @@ static void TestKillRewards(const std::wstring& shippedPath, const std::wstring&
         listed += value != nullptr;
         CHECK(values[i] == (value ? shipped.GetNumber(names[i]) : SMR_KILL_DEFAULT_VALUE));
     }
-    CHECK(listed == shipped.members.size());
+    CHECK(listed + 1 == shipped.members.size() && shipped.GetNumber("default") == 1);
 
     Value valid;
     valid.kind = Value::Object;
@@ -275,7 +275,22 @@ static void TestKillRewards(const std::wstring& shippedPath, const std::wstring&
         CHECK(!ReadKillRewards(tempPath, names, values.data(), kEnemyCount, result, sizeof result) && result[0]);
         CHECK(values[0] == 0 && values[1] == SMR_KILL_MAX_VALUE && values[2] == SMR_KILL_DEFAULT_VALUE);
     }
-    puts("PASS kill rewards config: shipped enemy values, defaults, zero and maximum, strict validation.");
+
+    for (unsigned fallback : {static_cast<unsigned>(SMR_KILL_MAX_VALUE), 0u})
+    {
+        valid.At("default") = Value::MakeNumber(fallback, true);
+        CHECK(WriteAtomically(tempPath, Write(valid)));
+        CHECK(ReadKillRewards(tempPath, names, values.data(), kEnemyCount, result, sizeof result));
+        CHECK(values[0] == 0 && values[1] == SMR_KILL_MAX_VALUE && values[2] == fallback);
+    }
+    for (const char* invalid : {R"({"default":-1})", R"({"default":"5"})", R"({"default":1000001})",
+            R"({"default":2,"default":3})"})
+    {
+        CHECK(WriteAtomically(tempPath, invalid));
+        CHECK(!ReadKillRewards(tempPath, names, values.data(), kEnemyCount, result, sizeof result) && strstr(result, "default"));
+        CHECK(values[0] == 0 && values[1] == SMR_KILL_MAX_VALUE && values[2] == 0);
+    }
+    puts("PASS kill rewards config: legacy and custom fallbacks, per-enemy rewards, and strict validation.");
 }
 
 static std::vector<double> EquipmentSnapshot()

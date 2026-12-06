@@ -74,7 +74,18 @@
     "super_samples": 5,
     "laser_bonus_percent": 33,
     "laser_penalty_percent": 15,
+    "eagle_call_in_extra_seconds": 2,
+    "eagle_follow_up_delay_ms": 750,
+    "railcannon_follow_up_delay_ms": 2000,
     "effects": {
+      "Eagle 110mm Rocket Pods": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle 500kg Bomb": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle Cluster Bomb": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle Gas Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle Napalm Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle Smoke Strike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle Strafing Run": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
       "Orbital Laser": {
         "damage": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
         "duration": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
@@ -83,6 +94,14 @@
       "Orbital Railcannon Strike": {"follow_up_strike": {"delay_ms": null}}
     },
     "sample_costs": {
+      "Eagle 110mm Rocket Pods": {"follow_up_run": -1},
+      "Eagle 500kg Bomb": {"follow_up_run": -1},
+      "Eagle Airstrike": {"follow_up_run": -1},
+      "Eagle Cluster Bomb": {"follow_up_run": -1},
+      "Eagle Gas Airstrike": {"follow_up_run": -1},
+      "Eagle Napalm Airstrike": {"follow_up_run": -1},
+      "Eagle Smoke Strike": {"follow_up_run": -1},
+      "Eagle Strafing Run": {"follow_up_run": -1},
       "Orbital Laser": {"damage": -1, "duration": -1, "tracking": -1},
       "Orbital Railcannon Strike": {"follow_up_strike": -1}
     }

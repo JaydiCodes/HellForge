@@ -1196,7 +1196,6 @@
       "stratagem.cooldown": 210
     },
     "Eagle Airstrike": {
-      "eagle.airstrike_pattern": 3,
       "eagle.rearm_time": 120
     },
     "Eagle Napalm Airstrike": {

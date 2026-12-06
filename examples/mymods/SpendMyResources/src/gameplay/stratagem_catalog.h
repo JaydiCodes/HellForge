@@ -8,8 +8,8 @@ typedef struct StratagemUpgrade {
     SmrStratagemEffect first[SMR_TIER_COUNT], last[SMR_TIER_COUNT];
 } StratagemUpgrade;
 
-#define EAGLE(type, name) {HF_STRATAGEM_##type, name, 0, {SMR_STRAT_NONE, SMR_STRAT_EAGLE_USE}, \
-    {SMR_STRAT_NONE, SMR_STRAT_EAGLE_USE}}
+#define EAGLE(type, name) {HF_STRATAGEM_##type, name, 0, {SMR_STRAT_NONE, SMR_STRAT_EAGLE_USE, SMR_STRAT_EAGLE_REPEAT}, \
+    {SMR_STRAT_NONE, SMR_STRAT_EAGLE_USE, SMR_STRAT_EAGLE_REPEAT}}
 #define SENTRY(type, name, payload) {HF_STRATAGEM_##type, name, HF_ENTITY_##payload, \
     {SMR_STRAT_AMMO, SMR_STRAT_HEALTH}, {SMR_STRAT_AMMO, SMR_STRAT_HEALTH}}
 static const StratagemUpgrade kStratagemUpgrades[] = {

@@ -166,9 +166,9 @@ int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result
 typedef enum SmrStratagemEffect {
     SMR_STRAT_NONE, SMR_STRAT_AMMO, SMR_STRAT_HEALTH, SMR_STRAT_EAGLE_USE,
     SMR_STRAT_LASER_DAMAGE, SMR_STRAT_LASER_DURATION, SMR_STRAT_LASER_TRACKING, SMR_STRAT_RAILCANNON_REPEAT,
-    SMR_STRAT_EFFECT_COUNT
+    SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_EFFECT_COUNT
 } SmrStratagemEffect;
-enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 20, SMR_RAILCANNON_DEFAULT_DELAY_MS = 2000 };
+enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 20 };
 typedef struct SmrSampleOverride { unsigned amount; int set; } SmrSampleOverride;
 typedef enum SmrStratagemValue {
     SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING, SMR_STRAT_VALUE_COUNT
@@ -180,6 +180,7 @@ typedef struct SmrStratagemOverrides {
 typedef struct SmrStratagemTuning {
     unsigned price[SMR_TIER_COUNT][CURRENCY_COUNT];
     double ammo_percent, health_percent, laser_bonus_percent, laser_penalty_percent;
+    double eagle_call_in_extra_seconds, eagle_follow_up_delay_ms, railcannon_follow_up_delay_ms;
     unsigned eagle_uses;
     SmrSampleOverride sample_costs[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
     SmrStratagemOverrides effects[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
@@ -194,7 +195,9 @@ static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, s
     case SMR_STRAT_AMMO: return tuning->ammo_percent;
     case SMR_STRAT_HEALTH: return tuning->health_percent;
     case SMR_STRAT_EAGLE_USE: return tuning->eagle_uses;
-    case SMR_STRAT_RAILCANNON_REPEAT: return SMR_RAILCANNON_DEFAULT_DELAY_MS;
+    case SMR_STRAT_RAILCANNON_REPEAT: return tuning->railcannon_follow_up_delay_ms;
+    case SMR_STRAT_EAGLE_REPEAT:
+        return field == SMR_STRAT_VALUE_DURATION ? tuning->eagle_follow_up_delay_ms : tuning->eagle_call_in_extra_seconds;
     default:
         return ((effect == SMR_STRAT_LASER_DAMAGE && field == SMR_STRAT_VALUE_AMOUNT) ||
             (effect == SMR_STRAT_LASER_DURATION && field == SMR_STRAT_VALUE_DURATION) ||
@@ -211,6 +214,7 @@ static inline unsigned SmrStratagemPrice(const SmrStratagemTuning* tuning, size_
 typedef struct SmrStratagemRow {
     uint32_t type;
     size_t config_index;
+    int eagle_repeat_available;
     SmrStratagemEffect first[SMR_TIER_COUNT], last[SMR_TIER_COUNT];
     SmrStratagemEffect selected[SMR_TIER_COUNT], purchased[SMR_TIER_COUNT];
 } SmrStratagemRow;

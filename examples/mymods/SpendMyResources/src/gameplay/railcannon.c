@@ -38,17 +38,17 @@ static unsigned railcannon_delay_ms;
 static int railcannon_dispatching, railcannon_listening;
 static ULONGLONG (WINAPI* railcannon_clock)(void) = GetTickCount64;
 
-static HfSession RailcannonSession(HfMod* mod)
+static HfSession FollowupSession(HfMod* mod)
 {
     HfSession session = {.role = HF_SESSION_JOINER};
     HF_API(mod)->session(mod, &session);
     return session;
 }
 
-static const char* ReadRailcannonContext(HfMod* mod, RailcannonContext* context)
+static const char* ReadFollowupAvatar(HfMod* mod, uint32_t* avatar, uint32_t* version)
 {
     const HfApi* api = HF_API(mod);
-    HfSession session = RailcannonSession(mod);
+    HfSession session = FollowupSession(mod);
     if (session.role != HF_SESSION_SOLO) return "a solo session is required";
 
     uintptr_t players = (uintptr_t)hf_global_PlayerManager(mod);
@@ -57,10 +57,18 @@ static const char* ReadRailcannonContext(HfMod* mod, RailcannonContext* context)
         return "the session does not have exactly one player";
     if (api->read(players + SOLO_AVATAR_NETWORK, &network, sizeof network) || !network || network >= 0x7FFF)
         return "the local Helldiver is not available";
-    context->avatar = api->entity_of_network(mod, network);
-    if (!context->avatar || context->avatar == UINT32_MAX) return "the local Helldiver is not available";
+    *avatar = api->entity_of_network(mod, network);
+    if (!*avatar || *avatar == UINT32_MAX) return "the local Helldiver is not available";
 
-    context->version = session.version;
+    *version = session.version;
+    return NULL;
+}
+
+static const char* ReadRailcannonContext(HfMod* mod, RailcannonContext* context)
+{
+    const HfApi* api = HF_API(mod);
+    const char* reason = ReadFollowupAvatar(mod, &context->avatar, &context->version);
+    if (reason) return reason;
     uintptr_t game = api->module_base("game.dll", NULL);
     if (!game || api->read(game + RAILCANNON_MANAGER_CELL, &context->manager, sizeof context->manager) ||
         !context->manager) return "the stratagem manager is not available";
@@ -106,7 +114,7 @@ static int ReviewedRailcannonRow(const HfApi* api)
 
 static int RailcannonAvailable(HfMod* mod)
 {
-    return railcannon_listening && RailcannonSession(mod).role == HF_SESSION_SOLO &&
+    return railcannon_listening && FollowupSession(mod).role == HF_SESSION_SOLO &&
         ReviewedRailcannonRow(HF_API(mod)) && hf_fn_ActivateStratagemBeacon(mod);
 }
 
