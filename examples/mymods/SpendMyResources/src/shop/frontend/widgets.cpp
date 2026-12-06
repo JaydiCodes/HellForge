@@ -205,6 +205,7 @@ void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned bala
         if (balance[i] < price[i]) ImGui::PopStyleColor();
         first = false;
     }
+    if (first) ImGui::TextUnformatted("No charge");
 }
 
 void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float size)

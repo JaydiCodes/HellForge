@@ -55,7 +55,7 @@ int SmrQuoteLoadout(HfMod* mod, SmrLoadoutQuote* out)
     uintptr_t game = shop_failed ? 0 : game_base;
     ReleaseSRWLockShared(&shop_lock);
     SmrItemSet equipped;
-    if (!game || !ReadRestrictedItems(HF_API(mod), ReadPickerLoadout(mod, game), &equipped, NULL))
+    if (!game || !ReadRestrictedItems(HF_API(mod), ReadPickerLoadout(mod, game), &equipped, NULL, NULL))
         return 0;
     AcquireSRWLockShared(&shop_lock);
     int valid = !shop_failed;
@@ -81,6 +81,7 @@ static void UpdateShop(HfMod* mod, float dt)
     const HfApi* api = HF_API(mod);
     ExtraSlotTick(mod, dt);
     HelldiverTick(mod, dt);
+    RailcannonTick(mod);
     KillsTick(mod);
     ApplyPendingConfigs(mod);
     if (shop_failed) return;
@@ -117,9 +118,11 @@ static void UpdateShop(HfMod* mod, float dt)
     if (shop_failed) return;
     ProcessKillReward(mod, manager);
     if (shop_failed) return;
-    SmrItemSet equipped = {0};
+    SmrItemSet equipped = {0}, stratagems = {0};
     uint32_t primary = 0;
-    int selection_read = ReadEquippedItems(mod, &equipped, &primary);
+    int selection_read = ReadEquippedItems(mod, &equipped, &primary, &stratagems);
+    int railcannon_ready = selection_read && SmrItemSetHas(&stratagems, HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) &&
+        api->game_state(mod) == HF_STATE_SHIP && RailcannonAvailable(mod);
     unsigned balance = 0;
     int ready = manager && ItemRecord(api, manager, REQUISITION, &balance);
     AcquireSRWLockExclusive(&shop_lock);
@@ -127,7 +130,9 @@ static void UpdateShop(HfMod* mod, float dt)
     inventory_ready = ready;
     wallet = balance;
     int state = charge.state;
-    UpdateCheckoutLoadout(equipped, primary, selection_read);
+    UpdateCheckoutLoadout(equipped, primary, stratagems, selection_read);
+    railcannon_checkout_available = railcannon_ready;
+    PruneStratagemSelection();
     ReleaseSRWLockExclusive(&shop_lock);
     if (became_ready && state == CHARGE_IDLE)
         ShopMessage(mod, "Purchases charge your saved Spend My Resources wallet.");

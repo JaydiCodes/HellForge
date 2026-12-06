@@ -391,7 +391,6 @@ static void SendKeptChoices()
         if (IsMount(row) && g_mounts.count(MountKey(row))) SendMount(row);
 }
 
-static std::wstring IconFile(const std::string& folder, const std::string& resource);
 void Init(const Host& host)
 {
     g_host = host;
@@ -409,7 +408,7 @@ void Init(const Host& host)
     int iconCount = icons::Load(folder + L"\\game-icons.bin");
     /* level 11's icon: the game has none, the bundled Hell Forge difficulty brings its own (its data spec's image) */
     if (!host.modsFolder.empty())
-        if (std::wstring file = IconFile(host.modsFolder + "\\hell-forge", "skyeshade/hell_forge/icons/hell_forge"); !file.empty())
+        if (std::wstring file = icons::ModIconFile(host.modsFolder + "\\hell-forge", "skyeshade/hell_forge/icons/hell_forge"); !file.empty())
             icons::AddImage(icons::DIFFICULTY, "11", file);
     std::string error;
     localstats::SetModFile(folder + L"\\mod-stats.json");
@@ -420,37 +419,6 @@ void Init(const Host& host)
     host.api->log(host.mod, "editor: %s; %d game icons%s", g_catalogOk ? (std::to_string(g_catalog.objects.size()) + " objects, " +
         std::to_string(g_catalog.rows.size()) + " fields (read in " + std::to_string(loading) + " ms)").c_str() : g_catalogError.c_str(), iconCount,
         HasGetLive() ? "" : "; this HellForge has no get_live (values are not shown)");
-}
-
-/* The resource of that name with an icon in a mod's data (its patches' resources), or nullptr. */
-static const hfjson::Value* IconResource(const hfjson::Value& data, const std::string& resource)
-{
-    const hfjson::Value* patches = data.Find("patches");
-    if (patches == nullptr) return nullptr;
-    for (const hfjson::Value& p : patches->items)
-        if (const hfjson::Value* resources = p.Find("resources"))
-            for (const hfjson::Value& r : resources->items)
-                if (r.GetString("name") == resource && !r.GetString("icon").empty()) return &r;
-    return nullptr;
-}
-
-/* An icon's file in the mod's folder (its slashes Windows'), or "" when its path leaves the folder. */
-static std::wstring IconPath(const std::wstring& root, const std::string& icon)
-{
-    std::wstring file = hfjson::Wide(icon);
-    for (wchar_t& c : file) if (c == L'/') c = L'\\';
-    return file.find(L"..") == std::wstring::npos ? root + L"\\" + file : L"";
-}
-
-/* The PNG a mod's data builds an icon resource from (its hellforge-data.json: {"icon": file, "name": resource}), or "". */
-static std::wstring IconFile(const std::string& folder, const std::string& resource)
-{
-    std::string text, why;
-    hfjson::Value data;
-    std::wstring root = hfjson::Wide(folder);
-    if (!hfjson::ReadFile(root + L"\\hellforge-data.json", &text) || !hfjson::Parse(text, &data, &why)) return L"";
-    const hfjson::Value* r = IconResource(data, resource);
-    return r != nullptr ? IconPath(root, r->GetString("icon")) : L"";
 }
 
 /* Every content the mods added (SDK 7, HfApi.content). */
@@ -606,8 +574,9 @@ static std::string StratagemNav(const HfContent& s, const Object* like)
 static void SetPageIcon(Object* o, const HfContent& s)
 {
     if (s.icon == nullptr || s.folder == nullptr) return;
-    std::wstring file = IconFile(s.folder, s.icon);
-    if (!file.empty() && icons::AddStratagem(s.icon, file)) { o->icon = "stratagem"; o->sprite = s.icon; }
+    bool autoMasks;
+    std::wstring file = icons::ModIconFile(s.folder, s.icon, &autoMasks);
+    if (!file.empty() && icons::AddStratagem(s.icon, file, autoMasks)) { o->icon = "stratagem"; o->sprite = s.icon; }
     else g_host.api->log(g_host.mod, "editor: %s: its icon's image was not found in its mod's data; it shows the page's", s.name);
 }
 

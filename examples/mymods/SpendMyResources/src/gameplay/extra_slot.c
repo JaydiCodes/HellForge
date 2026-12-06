@@ -24,12 +24,14 @@ static struct {
 static const struct { uint32_t type; const char* name; } extra_names[] = {
 #include "smr_extra_names.inc"
 };
-_Static_assert(sizeof extra_names / sizeof extra_names[0] <= SMR_MAX_EXTRA_CHOICES, "Vanilla stratagem catalogue size");
+_Static_assert(sizeof extra_names / sizeof extra_names[0] <= SMR_VANILLA_STRATAGEM_MAX, "Vanilla stratagem catalogue size");
 static const uint64_t extra_package_catalogue[] = {
 #include "smr_package_catalogue.inc"
 };
 static SmrExtraChoice extra_options[SMR_MAX_EXTRA_CHOICES];
 static size_t extra_option_count;
+static uint32_t extra_pick_stable;
+static char extra_pick_name[sizeof ((SmrDestroyerStatus*)0)->extra_name];
 static struct {
     uint64_t peer;
     uintptr_t loadout;
@@ -37,11 +39,26 @@ static struct {
     int finished;
 } extra_deployment;
 
+static const SmrExtraChoice* ExtraOption(uint32_t type)
+{
+    for (size_t i = 0; i < extra_option_count; ++i)
+        if (extra_options[i].type == type) return &extra_options[i];
+    return NULL;
+}
+
 const char* SmrExtraName(uint32_t type)
 {
     for (size_t i = 0; i < sizeof extra_names / sizeof extra_names[0]; ++i)
         if (extra_names[i].type == type) return extra_names[i].name;
     return NULL;
+}
+
+static void SetExtraSelection(const SmrExtraChoice* choice)
+{
+    extra_pick = choice ? choice->type : 0;
+    extra_pick_stable = choice ? choice->stable_id : 0;
+    if (choice) snprintf(extra_pick_name, sizeof extra_pick_name, "%s", choice->name);
+    else extra_pick_name[0] = '\0';
 }
 
 size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity)
@@ -76,11 +93,18 @@ static void InitExtraSlot(HfMod* mod)
 
 static uintptr_t ExtraRow(const HfApi* api, uint32_t type, HfStratagemSettings* row)
 {
-    int32_t displacement;
-    uintptr_t lea = game_base + EXTRA_TABLE_LEA;
-    if (!type || type > SMR_MAX_EXTRA_CHOICES || api->read(lea + 3, &displacement, sizeof displacement)) return 0;
-    /* Follow the same table as the native package collector, including HellForge's relocated table. */
-    uintptr_t at = Pointer(api, lea + 7 + displacement + (uintptr_t)type * sizeof(uintptr_t));
+    if (!type) return 0;
+    uintptr_t at;
+    if (type > SMR_VANILLA_STRATAGEM_MAX)
+        at = api->stratagem_row ? api->stratagem_row(type) : 0;
+    else
+    {
+        int32_t displacement;
+        uintptr_t lea = game_base + EXTRA_TABLE_LEA;
+        if (api->read(lea + 3, &displacement, sizeof displacement)) return 0;
+        /* Follow the same table as the native package collector, even if HellForge moved it. */
+        at = Pointer(api, lea + 7 + displacement + (uintptr_t)type * sizeof(uintptr_t));
+    }
     return at && !api->read(at, row, sizeof *row) && row->type == type ? at : 0;
 }
 
@@ -113,8 +137,8 @@ static uintptr_t EligibleExtra(const HfApi* api, uintptr_t inventory, const uint
     if (!at || row->delivery == DELIVERY_MISSION || row->delivery == DELIVERY_REARM || row->hud_type == HUD_MISSION ||
         row->hud_type > HUD_SPECIAL || !row->stable_id || !row->uses || !row->code_length || row->code_length > 9 ||
         !extra_native.available(inventory, type)) return 0;
-    /* HellForge's load_package refuses an uncatalogued call-in package, so checkout could never load this pick. */
-    if (row->package && !ExtraPackageCatalogued(row->package)) return 0;
+    /* Mod packages are not in the vanilla catalogue; only the loader can validate them at checkout. */
+    if (type <= SMR_VANILLA_STRATAGEM_MAX && row->package && !ExtraPackageCatalogued(row->package)) return 0;
     if (ExtraNeedsRearm(row, picks, count))
     {
         HfStratagemSettings rearm;
@@ -146,7 +170,27 @@ static void RefreshExtraOptions(HfMod* mod)
         {
             HfStratagemSettings row;
             if (EligibleExtra(api, inventory, picks, count, extra_names[i].type, &row))
-                options[size++] = (SmrExtraChoice){extra_names[i].type, extra_names[i].name, row.hud_type + 1};
+                options[size++] = (SmrExtraChoice){row.type, extra_names[i].name, row.hud_type + 1, row.stable_id, 0, NULL};
+        }
+        if (api->content && api->stratagem_row)
+        {
+            for (uint32_t i = 0;; ++i)
+            {
+                HfContent entry = {sizeof entry};
+                if (!api->content(mod, i, &entry)) break;
+                if (entry.kind != HF_KIND_STRATAGEM || entry.id <= SMR_VANILLA_STRATAGEM_MAX || entry.id > UINT32_MAX)
+                    continue;
+                HfStratagemSettings row;
+                if (!EligibleExtra(api, inventory, picks, count, (uint32_t)entry.id, &row)) continue;
+                if (size == SMR_MAX_EXTRA_CHOICES)
+                {
+                    api->log(mod, "Extra Stratagem Slot: the picker has no room for more modded stratagems.");
+                    break;
+                }
+                const char* name = entry.title && entry.title[0] ? entry.title : entry.name;
+                options[size++] = (SmrExtraChoice){row.type, name, row.hud_type + 1, row.stable_id,
+                    entry.base <= SMR_VANILLA_STRATAGEM_MAX ? (uint32_t)entry.base : 0, entry.icon};
+            }
         }
     }
     AcquireSRWLockExclusive(&shop_lock);
@@ -155,11 +199,10 @@ static void RefreshExtraOptions(HfMod* mod)
     ReleaseSRWLockExclusive(&shop_lock);
 }
 
-static int ExtraOptionListed(uint32_t type)
+static int ExtraIdentityMatches(uint32_t stable, const HfStratagemSettings* row)
 {
-    for (size_t i = 0; i < extra_option_count; ++i)
-        if (extra_options[i].type == type) return 1;
-    return 0;
+    /* Live mod changes can reuse a custom type for a different stratagem. */
+    return row->type <= SMR_VANILLA_STRATAGEM_MAX || row->stable_id == stable;
 }
 
 static int ExtraPackages(HfMod* mod, uintptr_t at, const HfStratagemSettings* row)

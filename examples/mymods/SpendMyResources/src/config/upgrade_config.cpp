@@ -2,12 +2,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <array>
 #include <cfloat>
 #include "json.h"
 #include "config_path.h"
 #include "../shop/shop.h"
 #include "../gameplay/equipment_catalog.h"
+#include "../gameplay/stratagem_catalog.h"
 
 static int ReadUpgradeConfig(const std::wstring& path, SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT],
     char* result, size_t size)
@@ -131,6 +133,18 @@ static constexpr const char* kCurrencyKeys[CURRENCY_COUNT] = {
     "requisition", "common_samples", "rare_samples", "super_samples", "forge_credits"
 };
 
+static bool ReadSampleOverride(const hfjson::Value* value, SmrSampleOverride& cost)
+{
+    cost = {};
+    if (!value || (value->kind == hfjson::Value::Number && value->text == "-1")) return true;
+    double amount;
+    if (!ReadConfigNumber(*value, 0, UINT32_MAX, true, &amount)) return false;
+    cost = {static_cast<unsigned>(amount), 1};
+    return true;
+}
+
+static constexpr const char* kSampleCostRange = " must be -1 (inherit) or a whole number from 0 to 4294967295.";
+
 static int ReadExchangeRates(const std::wstring& path, unsigned points[CURRENCY_COUNT], char* result, size_t size)
 {
     using namespace hfjson;
@@ -236,6 +250,7 @@ static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuni
         }
         seenTiers |= 1u << tier;
         unsigned price[CURRENCY_COUNT] = {}, seenCurrencies = 0, seenPerks = 0;
+        SmrSampleOverride sampleCosts[SMR_PERK_COUNT] = {};
         for (const auto& entry : section.second.members)
         {
             size_t c = 0;
@@ -269,8 +284,24 @@ static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuni
             }
             seenPerks |= 1u << perk;
             unsigned seen = 0;
+            bool seenSampleCost = false;
             for (const auto& setting : entry.second.members)
             {
+                if (setting.first == "sample_cost")
+                {
+                    if (seenSampleCost)
+                    {
+                        snprintf(result, size, "Duplicate setting: %s.%s.sample_cost.", tiers[tier], perks[perk]);
+                        return 0;
+                    }
+                    if (!ReadSampleOverride(&setting.second, sampleCosts[perk]))
+                    {
+                        snprintf(result, size, "%s.%s.sample_cost%s", tiers[tier], perks[perk], kSampleCostRange);
+                        return 0;
+                    }
+                    seenSampleCost = true;
+                    continue;
+                }
                 size_t i = 0;
                 while (i < sizeof fields / sizeof fields[0] && setting.first != fields[i].name) ++i;
                 if (i == sizeof fields / sizeof fields[0] || !(fields[i].perks & (1u << perk)) || (seen & (1u << i)))
@@ -326,6 +357,7 @@ static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuni
                 return 0;
             }
             memcpy(loaded[perk].price, price, sizeof price);
+            if (sampleCosts[perk].set) loaded[perk].price[SmrTierSample(tier)] = sampleCosts[perk].amount;
         }
     }
     for (unsigned tier = 0; tier < SMR_TIER_COUNT; ++tier)
@@ -367,6 +399,8 @@ static bool EquipmentObject(const hfjson::Value& value, const std::string& path,
 }
 
 using EquipmentValues = std::vector<std::pair<double*, double>>;
+using EquipmentPrice = std::array<unsigned, CURRENCY_COUNT>;
+using EquipmentPrices = std::vector<std::pair<SmrEquipmentChoice*, EquipmentPrice>>;
 
 static bool ReadEquipmentChoice(const hfjson::Value& object, const SmrEquipmentChoice& choice,
     const std::string& path, EquipmentValues& values, std::string& why)
@@ -388,7 +422,7 @@ static bool ReadEquipmentChoice(const hfjson::Value& object, const SmrEquipmentC
         }
         values.emplace_back(&edit.value, number);
     }
-    if (object.members.size() != choice.edit_count)
+    if (object.members.size() != choice.edit_count + (object.Find("sample_cost") ? 1 : 0))
     {
         why = "Unknown setting in " + path;
         return false;
@@ -397,9 +431,10 @@ static bool ReadEquipmentChoice(const hfjson::Value& object, const SmrEquipmentC
 }
 
 static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGroup& group,
-    const std::string& path, std::array<unsigned, CURRENCY_COUNT>& price, EquipmentValues& values, std::string& why)
+    const std::string& path, EquipmentPrices& prices, EquipmentValues& values, std::string& why)
 {
     if (!EquipmentObject(object, path, why)) return false;
+    EquipmentPrice price = {};
     bool priced = false;
     size_t choices = 0;
     for (const auto& member : object.members)
@@ -433,6 +468,19 @@ static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGro
         why = "Missing price or upgrade choice in " + path;
         return false;
     }
+    for (size_t i = 0; i < group.count; ++i)
+    {
+        auto& choice = group.choices[i];
+        SmrSampleOverride cost;
+        if (!ReadSampleOverride(object.Find(choice.title)->Find("sample_cost"), cost))
+        {
+            why = path + "." + choice.title + ".sample_cost" + kSampleCostRange;
+            return false;
+        }
+        auto resolved = price;
+        if (cost.set) resolved[SmrTierSample(group.tier)] = cost.amount;
+        prices.emplace_back(&choice, resolved);
+    }
     return true;
 }
 
@@ -443,7 +491,7 @@ static int ReadEquipmentConfig(const std::wstring& path, SmrEquipmentGroup* grou
     Value document;
     std::string text, why;
     constexpr const char* tiers[SMR_TIER_COUNT] = {"plus", "elite", "super"};
-    std::vector<std::array<unsigned, CURRENCY_COUNT>> prices(count);
+    EquipmentPrices prices;
     std::vector<bool> seen(count);
     EquipmentValues values;
     if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why) ||
@@ -461,7 +509,7 @@ static int ReadEquipmentConfig(const std::wstring& path, SmrEquipmentGroup* grou
                 why = "Unknown equipment tier: " + name;
                 goto failed;
             }
-            if (!ReadEquipmentTier(tier.second, groups[i], name, prices[i], values, why)) goto failed;
+            if (!ReadEquipmentTier(tier.second, groups[i], name, prices, values, why)) goto failed;
             seen[i] = true;
         }
     }
@@ -472,7 +520,7 @@ static int ReadEquipmentConfig(const std::wstring& path, SmrEquipmentGroup* grou
             goto failed;
         }
     for (const auto& value : values) *value.first = value.second;
-    for (size_t i = 0; i < count; ++i) memcpy(groups[i].price, prices[i].data(), sizeof groups[i].price);
+    for (const auto& price : prices) memcpy(price.first->price, price.second.data(), sizeof price.first->price);
     if (size) result[0] = '\0';
     return 1;
 failed:
@@ -484,6 +532,188 @@ extern "C" int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, c
 {
     const auto path = ConfigPath(L"equipment-upgrades.json", result, size);
     return !path.empty() && ReadEquipmentConfig(path, groups, count, result, size);
+}
+
+static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemEffect effect, const std::string& path,
+    SmrStratagemOverrides& overrides, std::string& why)
+{
+    constexpr unsigned laser = (1u << SMR_STRAT_LASER_DAMAGE) | (1u << SMR_STRAT_LASER_DURATION) |
+        (1u << SMR_STRAT_LASER_TRACKING);
+    constexpr struct {
+        const char* key;
+        unsigned effects;
+        SmrStratagemValue field;
+        double min, max;
+        bool whole = false;
+    } fields[] = {
+        {"ammo_percent", 1u << SMR_STRAT_AMMO, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
+        {"health_percent", 1u << SMR_STRAT_HEALTH, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
+        {"extra_uses", 1u << SMR_STRAT_EAGLE_USE, SMR_STRAT_VALUE_AMOUNT, 1, 100, true},
+        {"damage_percent", laser, SMR_STRAT_VALUE_AMOUNT, -99, 1000},
+        {"duration_percent", laser, SMR_STRAT_VALUE_DURATION, -99, 1000},
+        {"tracking_percent", laser, SMR_STRAT_VALUE_TRACKING, -99, 1000},
+        {"delay_ms", 1u << SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT, 1, 86400000, true},
+    };
+    if (!EquipmentObject(object, path, why)) return false;
+    for (const auto& value : object.members)
+    {
+        const auto field = std::find_if(std::begin(fields), std::end(fields), [&](const auto& candidate) {
+            return (candidate.effects & (1u << effect)) && value.first == candidate.key;
+        });
+        if (field == std::end(fields))
+        {
+            why = "Unknown effect setting: " + path + "." + value.first + ".";
+            return false;
+        }
+        if (value.second.IsNull()) continue;
+        if (!ReadConfigNumber(value.second, field->min, field->max, field->whole, &overrides.values[field->field]))
+        {
+            why = "Invalid effect value: " + path + "." + value.first + " (expected null or a " +
+                (field->whole ? "whole number" : "number") + " from " + std::to_string(static_cast<int>(field->min)) +
+                " to " + std::to_string(static_cast<int>(field->max)) + ").";
+            return false;
+        }
+        overrides.set |= 1u << field->field;
+    }
+    return true;
+}
+
+static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const std::string& path,
+    bool effectValues, SmrStratagemTuning& tuning, std::string& why)
+{
+    constexpr const char* effects[SMR_STRAT_EFFECT_COUNT] = {
+        "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike"
+    };
+    if (!EquipmentObject(object, path, why)) return false;
+    for (const auto& stratagem : object.members)
+    {
+        size_t i = 0;
+        while (i < STRATAGEM_UPGRADE_COUNT && stratagem.first != kStratagemUpgrades[i].name) ++i;
+        const auto name = path + "." + stratagem.first;
+        if (i == STRATAGEM_UPGRADE_COUNT || !kStratagemUpgrades[i].first[tier])
+        {
+            why = "No upgrade at this tier for " + name + ".";
+            return false;
+        }
+        if (!EquipmentObject(stratagem.second, name, why)) return false;
+        const auto& upgrade = kStratagemUpgrades[i];
+        for (const auto& option : stratagem.second.members)
+        {
+            size_t effect = upgrade.first[tier];
+            while (effect <= upgrade.last[tier] && option.first != effects[effect]) ++effect;
+            if (effect > upgrade.last[tier])
+            {
+                why = "Unknown option: " + name + "." + option.first + ".";
+                return false;
+            }
+            if (effectValues)
+            {
+                if (!ReadStratagemEffectValues(option.second, static_cast<SmrStratagemEffect>(effect),
+                        name + "." + option.first, tuning.effects[i][effect], why)) return false;
+            }
+            else if (!ReadSampleOverride(&option.second, tuning.sample_costs[i][effect]))
+            {
+                why = name + "." + option.first + kSampleCostRange;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static int ReadStratagemConfig(const std::wstring& path, SmrStratagemTuning* tuning, char* result, size_t size)
+{
+    using namespace hfjson;
+    Value document;
+    std::string text, why;
+    constexpr const char* tiers[] = {"plus", "elite", "super"};
+    constexpr struct {
+        const char* key;
+        SmrHelldiverTier tier;
+        double max;
+        double SmrStratagemTuning::* field;
+    } fields[] = {
+        {"sentry_ammo_percent", SMR_TIER_PLUS, 1000, &SmrStratagemTuning::ammo_percent},
+        {"sentry_health_percent", SMR_TIER_ELITE, 1000, &SmrStratagemTuning::health_percent},
+        {"eagle_extra_uses", SMR_TIER_ELITE, 100, nullptr},
+        {"laser_bonus_percent", SMR_TIER_SUPER, 1000, &SmrStratagemTuning::laser_bonus_percent},
+        {"laser_penalty_percent", SMR_TIER_SUPER, 99, &SmrStratagemTuning::laser_penalty_percent},
+    };
+    SmrStratagemTuning loaded = {};
+    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why) ||
+        !EquipmentObject(document, "stratagems", why))
+    {
+        snprintf(result, size, "%s", why.c_str());
+        return 0;
+    }
+    if (document.members.size() != SMR_TIER_COUNT)
+    {
+        snprintf(result, size, "Expected plus, elite and super stratagem tiers.");
+        return 0;
+    }
+    for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+    {
+        const auto* section = document.Find(tiers[tier]);
+        if (!section || !EquipmentObject(*section, tiers[tier], why))
+        {
+            snprintf(result, size, "Missing or invalid stratagem tier: %s. %s", tiers[tier], why.c_str());
+            return 0;
+        }
+        size_t read = 0;
+        bool priced = false;
+        for (size_t c = 0; c < CURRENCY_COUNT; ++c)
+            if (const auto* value = section->Find(kCurrencyKeys[c]))
+            {
+                double number;
+                if (!ReadConfigNumber(*value, 0, UINT32_MAX, true, &number))
+                {
+                    snprintf(result, size, "Invalid stratagem price: %s.%s.", tiers[tier], kCurrencyKeys[c]);
+                    return 0;
+                }
+                loaded.price[tier][c] = static_cast<unsigned>(number);
+                priced |= number > 0;
+                ++read;
+            }
+        for (const auto& field : fields)
+        {
+            if (field.tier != tier) continue;
+            const auto* value = section->Find(field.key);
+            double number;
+            if (!value || !ReadConfigNumber(*value, field.field ? 0 : 1, field.max, !field.field, &number))
+            {
+                snprintf(result, size, "Missing or invalid stratagem setting: %s.%s.", tiers[tier], field.key);
+                return 0;
+            }
+            if (field.field) loaded.*field.field = number;
+            else loaded.eagle_uses = static_cast<unsigned>(number);
+            ++read;
+        }
+        for (const char* key : {"sample_costs", "effects"})
+            if (const auto* options = section->Find(key))
+            {
+                if (!ReadStratagemOptions(*options, tier, std::string(tiers[tier]) + "." + key,
+                        !strcmp(key, "effects"), loaded, why))
+                {
+                    snprintf(result, size, "%s", why.c_str());
+                    return 0;
+                }
+                ++read;
+            }
+        if (!priced || read != section->members.size())
+        {
+            snprintf(result, size, "Missing positive price or unknown setting in stratagem tier: %s.", tiers[tier]);
+            return 0;
+        }
+    }
+    *tuning = loaded;
+    if (size) result[0] = '\0';
+    return 1;
+}
+
+extern "C" int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size)
+{
+    const auto path = ConfigPath(L"stratagem-upgrades.json", result, size);
+    return !path.empty() && ReadStratagemConfig(path, tuning, result, size);
 }
 
 bool ValidateConfigFile(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides)
@@ -502,6 +732,11 @@ bool ValidateConfigFile(const char* name, const std::wstring& path, char* result
     }
     if (!strcmp(name, "equipment-upgrades.json"))
         return ReadEquipmentConfig(path, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, size) != 0;
+    if (!strcmp(name, "stratagem-upgrades.json"))
+    {
+        SmrStratagemTuning tuning;
+        return ReadStratagemConfig(path, &tuning, result, size) != 0;
+    }
     if (!strcmp(name, "exchange-rates.json"))
     {
         unsigned points[CURRENCY_COUNT];

@@ -14,7 +14,7 @@ SmrEquipmentStatus SmrEquipment(void)
     {
         const SmrEquipmentGroup* group = &kEquipmentGroups[i];
         if (group->primary != checkout_primary) continue;
-        status.tiers[group->tier] = (SmrEquipmentTierStatus){group, group->price,
+        status.tiers[group->tier] = (SmrEquipmentTierStatus){group,
             equipment_selected[i], equipment_purchased[i], EquipmentSelectionOpen() && !equipment_purchased[i]};
     }
     memcpy(status.balance, currency_amount, sizeof status.balance);

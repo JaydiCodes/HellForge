@@ -176,7 +176,10 @@ static void ExtraTile(const SmrExtraChoice& choice, ImU32 tint, float side, bool
         const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
         const ImVec2 center((min.x + max.x) / 2, (min.y + max.y) / 2);
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        if (!DrawGameStratagemIcon(choice.name, tint, center, side * 0.84f))
+        const char* baseIcon = choice.base ? SmrExtraName(choice.base) :
+            choice.type <= SMR_VANILLA_STRATAGEM_MAX ? choice.name : nullptr;
+        if (!DrawGameStratagemIcon(choice.icon, tint, center, side * 0.84f) &&
+            !DrawGameStratagemIcon(baseIcon, tint, center, side * 0.84f))
         {
             const char* caption = choice.name;
             if (std::strncmp(caption, "Eagle ", 6) == 0) caption += 6;
@@ -256,8 +259,8 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
     if (upgrade.purchased)
     {
         ImGui::TextWrapped("%s already purchased for your next mission.", UpgradeName(upgrade.purchased));
-        if (upgrade.purchased == SMR_UPGRADE_EXTRA_SLOT)
-            if (const char* name = SmrExtraName(upgrade.extra)) ImGui::TextWrapped("Extra stratagem: %s", name);
+        if (upgrade.purchased == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra_name[0])
+            ImGui::TextWrapped("Extra stratagem: %s", upgrade.extra_name);
     }
     else if (upgrade.selected)
         ImGui::TextWrapped("Selected for purchase: %s", UpgradeName(upgrade.selected));

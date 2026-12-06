@@ -190,7 +190,21 @@ static void AutoStimOverlay(float width, float height)
         (1.0f - ready) * pulse);
 }
 
-void AddModContent() {}
+void AddModContent()
+{
+    if (!api->content) return;
+    for (uint32_t i = 0;; ++i)
+    {
+        HfContent entry{};
+        entry.size = sizeof entry;
+        if (!api->content(mod, i, &entry)) break;
+        if (entry.kind != HF_KIND_STRATAGEM || !entry.icon || !entry.icon[0]) continue;
+        bool autoMasks = false;
+        const auto file = icons::ModIconFile(entry.folder ? entry.folder : "", entry.icon, &autoMasks);
+        if ((file.empty() || !icons::AddStratagem(entry.icon, file, autoMasks)) && api->log)
+            api->log(mod, "Extra Stratagem Slot: icon %s could not be loaded; using the base icon or name.", entry.icon);
+    }
+}
 void ModsChanged() {}
 
 void Overlay(ImDrawList*, float width, float height)

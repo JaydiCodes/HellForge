@@ -35,17 +35,22 @@ static int purchaseCalls, continueCalls;
 static std::string fixtureLog;
 struct HfMod { const HfApi* api; };
 static HfMod fixtureMod = {&fixtureApi};
-static SmrDestroyerStatus upgrade = {{5000, 40, 20, 3, 50}, 1, SMR_UPGRADE_NONE, SMR_UPGRADE_NONE, 0};
+static SmrDestroyerStatus upgrade = {{5000, 40, 20, 3, 50}, 1, SMR_UPGRADE_NONE, SMR_UPGRADE_NONE, 0, {}};
 static SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT] = {
     {}, {{2000, 10, 5, 1, 10}, -66, 50, 0, 0, 0}, {{2000, 10, 5, 1, 10}, 0, 50, 20, 2, 30},
     {{2000, 10, 5, 1, 10}, -66, 50, 0, 0, 0}, {{2000, 2, 0, 1, 7}, -62.5, -25, 0, 0, 0},
     {{2000, 10, 5, 1, 50}, 0, 10, 0, 0, 0},
 };
+static constexpr uint32_t kCustomExtra = 150;
+static constexpr char kCustomIcon[] = "fixture/icons/custom";
+static char customModFolder[MAX_PATH * 4];
 static constexpr SmrExtraChoice extraChoices[] = {
-    {HF_STRATAGEM_EAGLE_500KG_BOMB, "Eagle 500kg Bomb", HF_CATEGORY_OFFENSIVE},
-    {HF_STRATAGEM_EAGLE_AIRSTRIKE, "Eagle Airstrike", HF_CATEGORY_OFFENSIVE},
-    {HF_STRATAGEM_MS11_SOLO_SILO, "MS-11 Solo Silo", HF_CATEGORY_SUPPLY},
-    {HF_STRATAGEM_AG16_GATLING_SENTRY, "A/G-16 Gatling Sentry", HF_CATEGORY_DEFENSIVE},
+    {HF_STRATAGEM_EAGLE_500KG_BOMB, "Eagle 500kg Bomb", HF_CATEGORY_OFFENSIVE, 0, 0, nullptr},
+    {HF_STRATAGEM_EAGLE_AIRSTRIKE, "Eagle Airstrike", HF_CATEGORY_OFFENSIVE, 0, 0, nullptr},
+    {HF_STRATAGEM_MS11_SOLO_SILO, "MS-11 Solo Silo", HF_CATEGORY_SUPPLY, 0, 0, nullptr},
+    {HF_STRATAGEM_AG16_GATLING_SENTRY, "A/G-16 Gatling Sentry", HF_CATEGORY_DEFENSIVE, 0, 0, nullptr},
+    {kCustomExtra, "Custom Eagle", HF_CATEGORY_OFFENSIVE, 1, HF_STRATAGEM_EAGLE_AIRSTRIKE, kCustomIcon},
+    {151, "Inherited Eagle", HF_CATEGORY_OFFENSIVE, 2, HF_STRATAGEM_EAGLE_AIRSTRIKE, nullptr},
 };
 static bool quoteValid = true;
 static SmrLoadoutQuote loadoutQuote = {2000, 1000, 1, 2, {{"R-36 Eruptor", 0}, {"MS-11 Solo Silo", 2000}}};
@@ -69,6 +74,43 @@ static void Show(bool on)
 }
 static void Close() { windowClosed = true; }
 
+static int CustomStratagemContent(HfMod*, uint32_t index, HfContent* entry)
+{
+    CHECK(entry->size == sizeof *entry);
+    if (index) return 0;
+    entry->kind = HF_KIND_STRATAGEM;
+    entry->id = kCustomExtra;
+    entry->name = "fixture/custom-eagle";
+    entry->folder = customModFolder;
+    entry->icon = kCustomIcon;
+    return 1;
+}
+
+static void RegisterCustomStratagemIcon(const std::wstring& folder)
+{
+    CHECK(WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), -1, customModFolder, sizeof customModFolder, nullptr, nullptr));
+    const auto spec = folder + L"\\hellforge-data.json", image = folder + L"\\fixture.bmp";
+    CHECK(hfjson::WriteAtomically(spec, R"({"patches":[{"resources":[{"name":"fixture/icons/custom","icon":"fixture.bmp","prepare":"auto"}]}]})"));
+    BYTE pixels[4 * 4 * 3];
+    for (int i = 0; i < 16; ++i)
+    {
+        const bool white = i >= 8;
+        pixels[3 * i] = white ? 238 : 85;
+        pixels[3 * i + 1] = white ? 255 : 100;
+        pixels[3 * i + 2] = white ? 255 : 220;
+    }
+    const BITMAPINFOHEADER header = {sizeof header, 4, 4, 1, 24, BI_RGB};
+    const BITMAPFILEHEADER bmp = {0x4D42, sizeof bmp + sizeof header + sizeof pixels, 0, 0, sizeof bmp + sizeof header};
+    std::string bytes(reinterpret_cast<const char*>(&bmp), sizeof bmp);
+    bytes.append(reinterpret_cast<const char*>(&header), sizeof header);
+    bytes.append(reinterpret_cast<const char*>(pixels), sizeof pixels);
+    CHECK(hfjson::WriteAtomically(image, bytes));
+    fixtureApi.content = CustomStratagemContent;
+    editorapp::AddModContent();
+    CHECK(icons::Find(icons::STRATAGEM, kCustomIcon) && icons::Find(icons::STRATAGEM_WHITE, kCustomIcon));
+    CHECK(DeleteFileW(spec.c_str()) && DeleteFileW(image.c_str()));
+}
+
 extern "C" int SmrInit(const HfApi*, HfMod*) { return 0; }
 static std::string appliedConfig;
 extern "C" void SmrLockConfigRead(void) {}
@@ -87,7 +129,13 @@ extern "C" void SmrFinishCheckout(int ready)
     automaticReady = ready != 0;
 }
 extern "C" int SmrTakeCheckoutRequest() { bool value = requested; requested = false; return value; }
-extern "C" SmrDestroyerStatus SmrDestroyer(HfMod*) { return upgrade; }
+extern "C" SmrDestroyerStatus SmrDestroyer(HfMod*)
+{
+    SmrDestroyerStatus status = upgrade;
+    if (const char* name = SmrExtraName(status.extra))
+        std::snprintf(status.extra_name, sizeof status.extra_name, "%s", name);
+    return status;
+}
 static SmrEquipmentStatus equipment = {{}, {}, 1};
 extern "C" SmrEquipmentStatus SmrEquipment(void) { return equipment; }
 extern "C" int SmrSelectEquipment(HfMod*, const SmrEquipmentGroup* group, unsigned choice)
@@ -133,9 +181,22 @@ extern "C" int SmrSelectUpgrade(HfMod*, SmrUpgrade selected, uint32_t extra)
 }
 extern "C" const char* SmrExtraName(uint32_t type)
 {
+    if (type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) return "Orbital Railcannon Strike";
     for (const auto& choice : extraChoices)
         if (choice.type == type) return choice.name;
     return nullptr;
+}
+static SmrStratagemStatus stratagems;
+extern "C" SmrStratagemStatus SmrStratagems(void) { return stratagems; }
+extern "C" int SmrSelectStratagem(HfMod*, uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect)
+{
+    for (size_t i = 0; i < stratagems.count; ++i)
+        if (stratagems.rows[i].type == type)
+        {
+            stratagems.rows[i].selected[tier] = effect;
+            return 1;
+        }
+    return 0;
 }
 extern "C" size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity)
 {
@@ -728,6 +789,45 @@ static void CheckConfigEditing()
     CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
 }
 
+static void CheckInheritedEffectEditing()
+{
+    constexpr const char* name = "stratagem-upgrades.json";
+    PressF3();
+    DrawLayout();
+    ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID tab = SettingsTabId(window, name);
+    ActivateSettingsId(window, tab);
+    DrawLayout();
+    ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
+    ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
+    ImGuiID section = fields->ID;
+    for (const char* key : {"super", "effects", "Orbital Railcannon Strike", "follow_up_strike"})
+    {
+        section = ImHashStr("section", 0, ImHashStr(key, 0, section));
+        ActivateSettingsId(fields, section);
+    }
+    const ImGuiID row = ImHashStr("delay_ms", 0, section);
+    const ImGuiID field = ImHashStr("##value", 0, row);
+    ActivateSettingsId(fields, field);
+    CHECK(ImGui::GetActiveID() == field);
+    ImGui::GetIO().AddInputCharactersUTF8("3250");
+    DrawLayout();
+    const ImGuiID save = toolbar->GetID("Save this file");
+    ActivateSettingsId(toolbar, save);
+    hfjson::Value config;
+    std::string error;
+    CHECK(ReadEditableConfig(name, config, error));
+    const auto delay = [&]() -> const hfjson::Value* {
+        return config.At("super").At("effects").At("Orbital Railcannon Strike").At("follow_up_strike").Find("delay_ms");
+    };
+    CHECK(delay() && delay()->AsNumber() == 3250);
+    ActivateSettingsId(fields, ImHashStr("##reset-setting", 0, row));
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) && delay() && delay()->IsNull());
+    PressSettingsEscape();
+    CHECK(!modalShown);
+}
+
 static void CheckCustomConfigReset()
 {
     constexpr const char* name = "modded-content.json";
@@ -1127,6 +1227,8 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     else Draw();
     CHECK(ImGui::GetDrawData()->TotalVtxCount > 0);
     unsigned atlasIndices = 0, currencyIndices = 0, currencyByType[CURRENCY_COUNT] = {};
+    unsigned customIndices[2] = {};
+    const icons::Icon* customLayers[] = {icons::Find(icons::STRATAGEM, kCustomIcon), icons::Find(icons::STRATAGEM_WHITE, kCustomIcon)};
     const ImDrawData& data = *ImGui::GetDrawData();
     for (const ImDrawList* list : data.CmdLists)
         for (const ImDrawCmd& command : list->CmdBuffer)
@@ -1137,8 +1239,13 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
                 {
                     unsigned vertex = list->IdxBuffer[command.IdxOffset + i] + command.VtxOffset;
                     CHECK(vertex < static_cast<unsigned>(list->VtxBuffer.Size));
-                    const int currency = CurrencyIndexForUv(list->VtxBuffer[vertex].uv);
+                    const ImVec2 uv = list->VtxBuffer[vertex].uv;
+                    const int currency = CurrencyIndexForUv(uv);
                     if (currency >= 0) { ++currencyIndices; ++currencyByType[currency]; }
+                    for (size_t layer = 0; layer < IM_ARRAYSIZE(customLayers); ++layer)
+                        if (const auto* icon = customLayers[layer]; icon &&
+                            uv.x >= icon->uv0.x && uv.x <= icon->uv1.x && uv.y >= icon->uv0.y && uv.y <= icon->uv1.y)
+                            ++customIndices[layer];
                 }
             }
     if (exchange)
@@ -1149,8 +1256,10 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     }
     else
     {
-        const unsigned expectedIcons = editorapp::checkoutPanel == editorapp::CheckoutPanel::Helldiver ? 7 : (4 + 4) * 2;
-        const unsigned expectedGameIndices = expectGameIcons ? expectedIcons * 6u : 0;
+        const bool destroyer = editorapp::checkoutPanel == editorapp::CheckoutPanel::Destroyer;
+        const unsigned expectedIcons = destroyer ? (4 + 4 + 1) * 2 : 7;
+        const unsigned expectedGameIndices = (expectGameIcons ? expectedIcons * 6u : 0) + (destroyer ? 12u : 0);
+        CHECK(customIndices[0] == (destroyer ? 6u : 0) && customIndices[1] == customIndices[0]);
         if (atlasIndices - currencyIndices != expectedGameIndices)
             printf("Game icon atlas indices: %u (expected %u)\n", atlasIndices - currencyIndices, expectedGameIndices);
         CHECK(atlasIndices - currencyIndices == expectedGameIndices);
@@ -1211,13 +1320,14 @@ static ImGuiWindow* PanelWindow()
     return window->DC.ChildWindows[0];
 }
 
-static ImRect PressModalButton(ImGuiWindow* window, const char* label, int tier = -1)
+static ImRect PressModalButton(ImGuiWindow* window, const char* label, int tier = -1, int type = -1)
 {
     ImGui::GetIO().DeltaTime = 1.0f / 60;
     ImGui::NewFrame();
     GImGui->NavWindow = window;
+    const ImGuiID tierId = type < 0 ? window->GetID(tier) : ImHashData(&tier, sizeof tier, window->GetID(type));
     GImGui->NavId = GImGui->NavActivateId = GImGui->NavActivateDownId =
-        tier < 0 ? window->GetID(label) : ImHashStr(label, 0, window->GetID(tier));
+        tier < 0 ? window->GetID(label) : ImHashStr(label, 0, tierId);
     GImGui->NavInputSource = ImGuiInputSource_Keyboard;
     editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
     ImGui::Render();
@@ -1793,20 +1903,20 @@ static void CheckEquipmentTab()
         "damage.durable_damage", "Durable damage", 654}};
     static EquipmentEdit api[] = {{HF_DAMAGE_R4_HYENA, HF_FIELD_AT(DamageInfo, armor_penetration, 0),
         "damage.ap_direct", "Direct penetration", 5}};
-    static const SmrEquipmentChoice choices[] = {
-        {"FDI", "FDI fixture description.", fdi, 1}, {"API", "API fixture description.", api, 1}
+    static SmrEquipmentChoice choices[] = {
+        {"FDI", "FDI fixture description.", fdi, 1, {0, 0, 0, 5}},
+        {"API", "API fixture description.", api, 1, {0, 0, 0, 9}}
     };
     static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "R-4 Hyena", SMR_TIER_SUPER, choices, 2};
-    static const unsigned price[CURRENCY_COUNT] = {0, 0, 0, 5};
     auto& row = equipment.tiers[SMR_TIER_SUPER];
-    row = {&group, price, 0, 0, 1};
+    row = {&group, 0, 0, 1};
     CheckModalText("R-4 Hyena", "FDI", "API");
     CheckModalText("FDI fixture description.", "Show Stats", "Cost:", "Durable damage: 654");
     ToggleUpgradeStats(SMR_TIER_SUPER);
     CheckModalText("Durable damage: 654", "Hide Stats", "Cost:", "FDI fixture description.");
     PressModalButton("FDI", true, SMR_TIER_SUPER);
     PressModalButton("API", true, SMR_TIER_SUPER);
-    CheckModalText("Selected for purchase: API", "Direct penetration: 5");
+    CheckModalText("Selected for purchase: API", "Direct penetration: 5", "9 / 0", "5 / 0");
     PressModalButton("Review purchase");
     CheckModalText("R-4 Hyena - Super: API");
     PressModalButton("Equipment");
@@ -1815,9 +1925,9 @@ static void CheckEquipmentTab()
     ToggleUpgradeStats(SMR_TIER_SUPER);
     static EquipmentEdit aphe[] = {{HF_DAMAGE_R36_ERUPTOR, HF_FIELD(DamageInfo, standard_damage),
         "damage.standard_damage", "Direct damage", 225}};
-    static const SmrEquipmentChoice eruptorChoices[] = {{"APHE", "APHE fixture description.", aphe, 1}};
+    static SmrEquipmentChoice eruptorChoices[] = {{"APHE", "APHE fixture description.", aphe, 1, {0, 0, 0, 5}}};
     static const SmrEquipmentGroup eruptor = {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", SMR_TIER_SUPER, eruptorChoices, 1};
-    row = {&eruptor, price, 0, 0, 1};
+    row = {&eruptor, 0, 0, 1};
     CheckModalText("R-36 Eruptor", "APHE fixture description.", "Show Stats", "Direct damage: 225");
     PressModalButton("APHE", true, SMR_TIER_SUPER);
     CheckModalText("Selected for purchase: APHE");
@@ -1826,13 +1936,51 @@ static void CheckEquipmentTab()
     PressModalButton("Equipment");
     PressModalButton("APHE", true, SMR_TIER_SUPER);
     CHECK(!row.selected);
-    row = {&group, price, 0, 0, 1};
+    row = {&group, 0, 0, 1};
     equipment.configured = 0;
     CheckModalText("Equipment upgrades disabled: check equipment-upgrades.json and the mod log.");
     PressModalButton("FDI", true, SMR_TIER_SUPER);
     CHECK(!row.selected);
     equipment = {};
     equipment.configured = 1;
+    PressModalButton("Destroyer");
+    Draw(0.20f);
+}
+
+static void CheckStratagemTab()
+{
+    stratagems.configured = stratagems.available = 1;
+    PressModalButton("Stratagems");
+    CheckModalText("No upgrades available for your equipped stratagems.");
+    stratagems.count = 1;
+    stratagems.tuning.eagle_uses = 1;
+    stratagems.tuning.price[SMR_TIER_ELITE][RARE_SAMPLES] = 10;
+    auto& row = stratagems.rows[0];
+    row.config_index = 1;
+    stratagems.tuning.sample_costs[1][SMR_STRAT_EAGLE_USE] = {17, 1};
+    stratagems.tuning.effects[1][SMR_STRAT_EAGLE_USE] = {{2}, 1u << SMR_STRAT_VALUE_AMOUNT};
+    row.type = HF_STRATAGEM_EAGLE_AIRSTRIKE;
+    row.first[SMR_TIER_ELITE] = row.last[SMR_TIER_ELITE] = SMR_STRAT_EAGLE_USE;
+    CheckModalText("Eagle Airstrike", "Extra Eagle Use", "+2 uses per rearm");
+    PressModalButton(PanelWindow(), "Extra Eagle Use", SMR_TIER_ELITE, row.type);
+    CheckModalText("Selected for purchase: Extra Eagle Use", "17 / 0");
+    PressModalButton("Review purchase");
+    CheckModalText("Eagle Airstrike - Elite: Extra Eagle Use");
+
+    PressModalButton("Stratagems");
+    row = {};
+    row.type = HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE;
+    row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_RAILCANNON_REPEAT;
+    stratagems.tuning.effects[0][SMR_STRAT_RAILCANNON_REPEAT] = {{3250}, 1u << SMR_STRAT_VALUE_AMOUNT};
+    CheckModalText("Follow-up Strike", "Requires a supported solo session.", "3.250 s after activation");
+    PressModalButton(PanelWindow(), "Follow-up Strike", SMR_TIER_SUPER, row.type);
+    CHECK(!row.selected[SMR_TIER_SUPER]);
+    stratagems.railcannon_available = 1;
+    PressModalButton(PanelWindow(), "Follow-up Strike", SMR_TIER_SUPER, row.type);
+    CHECK(row.selected[SMR_TIER_SUPER] == SMR_STRAT_RAILCANNON_REPEAT);
+    PressModalButton("Review purchase");
+    CheckModalText("Orbital Railcannon Strike - Super: Follow-up Strike");
+    stratagems = {};
     PressModalButton("Destroyer");
     Draw(0.20f);
 }
@@ -1910,6 +2058,7 @@ int main(int argc, char** argv)
     if (expectGameIcons) host.modsFolder = argv[2];
     if (argc == 4) host.modFolder = argv[3];
     editorapp::Init(host);
+    RegisterCustomStratagemIcon(fixtureData);
     ImGui::CreateContext();
     for (auto& position : editorapp::panelPositions) position = {};
     hf_overlay_hotkey = VK_F2;
@@ -1947,6 +2096,7 @@ int main(int argc, char** argv)
         "{\"version\":1,\"scale_percent\":100,\"font\":\"ProggyClean\"}"));
     editorapp::LoadPanelPositions();
     CheckConfigEditing();
+    CheckInheritedEffectEditing();
     CheckCustomConfigReset();
     fixtureState = HF_STATE_MISSION;
     CHECK(!CanOpenOverlay(&fixtureApi, nullptr));
@@ -1972,6 +2122,7 @@ int main(int argc, char** argv)
     CHECK(CheckoutWindow()->Flags & ImGuiWindowFlags_NoMove);
     CheckHelldiverTab(argc >= 2 ? argv[1] : nullptr, expectGameIcons);
     CheckEquipmentTab();
+    CheckStratagemTab();
     ImGuiWindow* checkoutWindow = CheckoutWindow();
     const ImVec2 checkoutPos = checkoutWindow->Pos;
     const int opened = modalChanges;
@@ -1999,6 +2150,8 @@ int main(int argc, char** argv)
     CHECK(upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra == HF_STRATAGEM_EAGLE_AIRSTRIKE);
     CHECK(first.Min.y == second.Min.y && first.Max.x < second.Min.x);
     CheckModalText("Selected: Eagle Airstrike");
+    PressExtraTile(kCustomExtra);
+    CheckModalText("Selected: Custom Eagle");
     PressModalButton(" X ##Clear destroyer", true);
     CHECK(!upgrade.selected && !upgrade.extra && !editorapp::destroyerExtra);
     PressModalButton("##Extra Stratagem Slot", true);

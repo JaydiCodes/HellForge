@@ -1,30 +1,20 @@
 TODO:
-- Release new version with current changes once polished
-- public facing calls for other mods to add or deduct values from wallet
-- public facing calls for other mods to adjust configuration values
-  - Exchange rates
-  - KIll rewards
-  - Prices
-- Support modded strategems in extra slot?
 - Are we able to enable host pushing config changes to other players, or joinging players to ask for host changes?
-- Upgrades: Stratagems
 - Random free loadout button
 - Delay between kills and showing req gain
   - Sound played as req counter goes up
 
-- **Empower strats for one operation**
+- **Empower strats for one mission**
 	- Strats
-		- Eagles
+		- Eagles (All eagles can have these upgrades applied and stacked individually)
     		- Elite: +1 Use
-    		- Super: second eagle follows closely for a second run, +10s call-in time
+    		- Super: second eagle follows closely for a second run, +5s call-in time
   		- Orbitals
-    		- Railcannon:
-        		- Super: Fire another shot after the first one, 1 second later.
       		- Orbital Laser:
         		- Super: 1 of either
             		- +33% damage, -15% track speed, -15% duration
             		- +33% duration, -15% track speed, -15% damage
             		- +33% tracking speed, -15% duration, -15% damage
-  		- Turrets:
+  		- Turrets (Same concept as eagles activation **hook**):
     		- Plus: +20% Ammo
     		- Elite: +25% HP

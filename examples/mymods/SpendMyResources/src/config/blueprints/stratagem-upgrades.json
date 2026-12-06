@@ -1,0 +1,90 @@
+{
+  "plus": {
+    "common_samples": 15,
+    "sentry_ammo_percent": 20,
+    "effects": {
+      "A/AC-8 Autocannon Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/FLAM-40 Flame Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/G-16 Gatling Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/GM-17 Gas Mortar Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/LAS-98 Laser Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/M-12 Mortar Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/M-23 EMS Mortar Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/MG-43 Machine Gun Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "A/MLS-4X Rocket Sentry": {"extra_ammo": {"ammo_percent": null}}
+    },
+    "sample_costs": {
+      "A/AC-8 Autocannon Sentry": {"extra_ammo": -1},
+      "A/FLAM-40 Flame Sentry": {"extra_ammo": -1},
+      "A/G-16 Gatling Sentry": {"extra_ammo": -1},
+      "A/GM-17 Gas Mortar Sentry": {"extra_ammo": -1},
+      "A/LAS-98 Laser Sentry": {"extra_ammo": -1},
+      "A/M-12 Mortar Sentry": {"extra_ammo": -1},
+      "A/M-23 EMS Mortar Sentry": {"extra_ammo": -1},
+      "A/MG-43 Machine Gun Sentry": {"extra_ammo": -1},
+      "A/MLS-4X Rocket Sentry": {"extra_ammo": -1}
+    }
+  },
+  "elite": {
+    "rare_samples": 10,
+    "sentry_health_percent": 25,
+    "eagle_extra_uses": 1,
+    "effects": {
+      "A/AC-8 Autocannon Sentry": {"reinforced": {"health_percent": null}},
+      "A/ARC-3 Tesla Tower": {"reinforced": {"health_percent": null}},
+      "A/FLAM-40 Flame Sentry": {"reinforced": {"health_percent": null}},
+      "A/G-16 Gatling Sentry": {"reinforced": {"health_percent": null}},
+      "A/GM-17 Gas Mortar Sentry": {"reinforced": {"health_percent": null}},
+      "A/LAS-98 Laser Sentry": {"reinforced": {"health_percent": null}},
+      "A/M-12 Mortar Sentry": {"reinforced": {"health_percent": null}},
+      "A/M-23 EMS Mortar Sentry": {"reinforced": {"health_percent": null}},
+      "A/MG-43 Machine Gun Sentry": {"reinforced": {"health_percent": null}},
+      "A/MLS-4X Rocket Sentry": {"reinforced": {"health_percent": null}},
+      "Eagle 110mm Rocket Pods": {"extra_eagle_use": {"extra_uses": null}},
+      "Eagle 500kg Bomb": {"extra_eagle_use": {"extra_uses": null}},
+      "Eagle Airstrike": {"extra_eagle_use": {"extra_uses": null}},
+      "Eagle Cluster Bomb": {"extra_eagle_use": {"extra_uses": null}},
+      "Eagle Gas Airstrike": {"extra_eagle_use": {"extra_uses": null}},
+      "Eagle Napalm Airstrike": {"extra_eagle_use": {"extra_uses": null}},
+      "Eagle Smoke Strike": {"extra_eagle_use": {"extra_uses": null}},
+      "Eagle Strafing Run": {"extra_eagle_use": {"extra_uses": null}}
+    },
+    "sample_costs": {
+      "A/AC-8 Autocannon Sentry": {"reinforced": -1},
+      "A/ARC-3 Tesla Tower": {"reinforced": -1},
+      "A/FLAM-40 Flame Sentry": {"reinforced": -1},
+      "A/G-16 Gatling Sentry": {"reinforced": -1},
+      "A/GM-17 Gas Mortar Sentry": {"reinforced": -1},
+      "A/LAS-98 Laser Sentry": {"reinforced": -1},
+      "A/M-12 Mortar Sentry": {"reinforced": -1},
+      "A/M-23 EMS Mortar Sentry": {"reinforced": -1},
+      "A/MG-43 Machine Gun Sentry": {"reinforced": -1},
+      "A/MLS-4X Rocket Sentry": {"reinforced": -1},
+      "Eagle 110mm Rocket Pods": {"extra_eagle_use": -1},
+      "Eagle 500kg Bomb": {"extra_eagle_use": -1},
+      "Eagle Airstrike": {"extra_eagle_use": -1},
+      "Eagle Cluster Bomb": {"extra_eagle_use": -1},
+      "Eagle Gas Airstrike": {"extra_eagle_use": -1},
+      "Eagle Napalm Airstrike": {"extra_eagle_use": -1},
+      "Eagle Smoke Strike": {"extra_eagle_use": -1},
+      "Eagle Strafing Run": {"extra_eagle_use": -1}
+    }
+  },
+  "super": {
+    "super_samples": 5,
+    "laser_bonus_percent": 33,
+    "laser_penalty_percent": 15,
+    "effects": {
+      "Orbital Laser": {
+        "damage": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
+        "duration": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
+        "tracking": {"damage_percent": null, "duration_percent": null, "tracking_percent": null}
+      },
+      "Orbital Railcannon Strike": {"follow_up_strike": {"delay_ms": null}}
+    },
+    "sample_costs": {
+      "Orbital Laser": {"damage": -1, "duration": -1, "tracking": -1},
+      "Orbital Railcannon Strike": {"follow_up_strike": -1}
+    }
+  }
+}

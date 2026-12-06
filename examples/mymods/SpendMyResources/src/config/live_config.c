@@ -1,10 +1,10 @@
 enum {
     CONFIG_PRICES, CONFIG_EXCHANGE, CONFIG_DESTROYER, CONFIG_HELLDIVER, CONFIG_EQUIPMENT,
-    CONFIG_MODDED, CONFIG_KILLS, CONFIG_COUNT
+    CONFIG_MODDED, CONFIG_KILLS, CONFIG_STRATAGEM, CONFIG_COUNT
 };
 static const char* const config_names[CONFIG_COUNT] = {
     "prices.json", "exchange-rates.json", "destroyer-upgrades.json", "helldiver-upgrades.json",
-    "equipment-upgrades.json", "modded-content.json", "kill-rewards.json"
+    "equipment-upgrades.json", "modded-content.json", "kill-rewards.json", "stratagem-upgrades.json"
 };
 static struct {
     SmrConfigApplyState state;
@@ -77,6 +77,7 @@ static int ConfigPurchaseHeld(size_t i)
     if (i == CONFIG_EQUIPMENT)
         for (size_t group = 0; group < EQUIPMENT_GROUP_COUNT; ++group)
             if (equipment_purchased[group] || equipment_applied[group]) return 1;
+    if (i == CONFIG_STRATAGEM) return StratagemPicksAny(&stratagem_purchased);
     return 0;
 }
 
@@ -132,6 +133,8 @@ static int ReloadConfig(size_t i, char* detail, size_t size)
         return SmrLoadHelldiverConfig(helldiver_tuning, detail, size);
     case CONFIG_EQUIPMENT:
         return SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, size);
+    case CONFIG_STRATAGEM:
+        return SmrLoadStratagemConfig(&stratagem_tuning, detail, size);
     default:
         snprintf(detail, size, "This configuration requires a game restart.");
         return 0;
@@ -165,6 +168,7 @@ static int ApplySavedConfig(size_t i, HfMod* mod)
     else if (ReloadConfig(i, detail, sizeof detail))
     {
         if (i == CONFIG_EQUIPMENT) equipment_config_loaded = 1;
+        if (i == CONFIG_STRATAGEM) stratagem_config_loaded = 1;
         config_apply[i].state = SMR_CONFIG_APPLIED;
         snprintf(config_apply[i].message, sizeof config_apply[i].message, "Saved and applied on the ship.");
         applied = 1;

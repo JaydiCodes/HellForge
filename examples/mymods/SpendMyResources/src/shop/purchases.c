@@ -12,7 +12,8 @@ void SmrFinishCheckout(int ready)
         upgrade_selected = SMR_UPGRADE_NONE;
         memset(helldiver_selected, 0, sizeof helldiver_selected);
         memset(equipment_selected, 0, sizeof equipment_selected);
-        if (upgrade_purchased != SMR_UPGRADE_EXTRA_SLOT) extra_pick = 0;
+        memset(&stratagem_selected, 0, sizeof stratagem_selected);
+        if (upgrade_purchased != SMR_UPGRADE_EXTRA_SLOT) SetExtraSelection(NULL);
         InterlockedExchange(&checkout_gate, CHECKOUT_IDLE);
         ReleaseSRWLockExclusive(&shop_lock);
     }
@@ -34,7 +35,7 @@ static void AddUpgradePrice(unsigned total[CURRENCY_COUNT], const unsigned add[C
 }
 
 static int CheckoutUpgradePrice(SmrUpgrade upgrade, const SmrHelldiverPerk perks[SMR_TIER_COUNT],
-    const unsigned equipment[EQUIPMENT_GROUP_COUNT], unsigned price[CURRENCY_COUNT])
+    const unsigned equipment[EQUIPMENT_GROUP_COUNT], const StratagemPicks* stratagems, unsigned price[CURRENCY_COUNT])
 {
     unsigned helldiver[CURRENCY_COUNT];
     int destroyer = UpgradePrice(upgrade, price), any = HelldiverPrice(perks, helldiver);
@@ -42,9 +43,19 @@ static int CheckoutUpgradePrice(SmrUpgrade upgrade, const SmrHelldiverPerk perks
     for (size_t i = 0; i < EQUIPMENT_GROUP_COUNT; ++i)
         if (equipment[i])
         {
-            AddUpgradePrice(price, kEquipmentGroups[i].price);
+            AddUpgradePrice(price, kEquipmentGroups[i].choices[equipment[i] - 1].price);
             any = 1;
         }
+    for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+        for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+            if (stratagems->rows[i][tier])
+            {
+                unsigned option_price[CURRENCY_COUNT];
+                for (size_t c = 0; c < CURRENCY_COUNT; ++c)
+                    option_price[c] = SmrStratagemPrice(&stratagem_tuning, i, tier, stratagems->rows[i][tier], c);
+                AddUpgradePrice(price, option_price);
+                any = 1;
+            }
     return destroyer || any;
 }
 
@@ -69,7 +80,8 @@ SmrCheckoutAction SmrCheckout(unsigned* gear_cost, unsigned upgrade_price[CURREN
     AcquireSRWLockShared(&shop_lock);
     SmrItemSet selected = WithExtraAccess(checkout_equipped);
     UnpaidItems(&selected, gear_cost);
-    int upgrade = CheckoutUpgradePrice(upgrade_selected, helldiver_selected, equipment_selected, upgrade_price);
+    int upgrade = CheckoutUpgradePrice(upgrade_selected, helldiver_selected, equipment_selected,
+        &stratagem_selected, upgrade_price);
     *pending = CheckoutPending();
     SmrCheckoutAction action = CheckoutAction(*gear_cost, upgrade, upgrade_price, *pending);
     ReleaseSRWLockShared(&shop_lock);
@@ -87,7 +99,8 @@ int SmrConfirmCheckout(HfMod* mod, SmrCheckoutAction action)
     unsigned gear_cost, upgrade_price[CURRENCY_COUNT];
     SmrItemSet selected = WithExtraAccess(checkout_equipped);
     SmrItemSet unpaid = UnpaidItems(&selected, &gear_cost);
-    int upgrade = CheckoutUpgradePrice(upgrade_selected, helldiver_selected, equipment_selected, upgrade_price);
+    int upgrade = CheckoutUpgradePrice(upgrade_selected, helldiver_selected, equipment_selected,
+        &stratagem_selected, upgrade_price);
     if (CheckoutGate() != CHECKOUT_OPEN || action == SMR_CHECKOUT_BLOCKED ||
         action != CheckoutAction(gear_cost, upgrade, upgrade_price, CheckoutPending()))
     {
@@ -99,6 +112,7 @@ int SmrConfirmCheckout(HfMod* mod, SmrCheckoutAction action)
     {
         ready_selection = selected;
         ready_primary = checkout_primary;
+        ready_stratagems = (SmrItemSet){0};
         InterlockedExchange(&checkout_gate, CHECKOUT_CONFIRMED);
         ReleaseSRWLockExclusive(&shop_lock);
         return 1;
@@ -111,6 +125,7 @@ int SmrConfirmCheckout(HfMod* mod, SmrCheckoutAction action)
         charge.helldiver[tier] = SmrGetHelldiverTuning(helldiver_selected[tier]) ? helldiver_selected[tier] : SMR_PERK_NONE;
     charge.extra = charge.upgrade == SMR_UPGRADE_EXTRA_SLOT ? extra_pick : 0;
     memcpy(charge.equipment, equipment_selected, sizeof charge.equipment);
+    charge.stratagems = stratagem_selected;
     charge.state = CHARGE_QUEUED;
     ReleaseSRWLockExclusive(&shop_lock);
     ShopMessage(mod, "Processing loadout purchase...");
@@ -135,10 +150,10 @@ static int UpgradeFunded(const HfApi* api, uintptr_t manager, const unsigned pri
 static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, unsigned balance, int state)
 {
     if (state != CHARGE_QUEUED) return;
-    SmrItemSet equipped = {0};
+    SmrItemSet equipped = {0}, equipped_stratagems = {0};
     unsigned gear_cost, upgrade_price[CURRENCY_COUNT], expected[CURRENCY_COUNT];
     uint32_t primary = 0;
-    int readable = ReadEquippedItems(mod, &equipped, &primary);
+    int readable = ReadEquippedItems(mod, &equipped, &primary, &equipped_stratagems);
     AcquireSRWLockShared(&shop_lock);
     SmrItemSet selected = WithExtraAccess(equipped);
     SmrItemSet unpaid = UnpaidItems(&selected, &gear_cost), mask = charge.mask;
@@ -147,11 +162,13 @@ static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, un
     memcpy(upgrade_price, charge.upgrade_price, sizeof upgrade_price);
     SmrUpgrade upgrade = charge.upgrade;
     uint32_t extra = charge.extra;
+    uint32_t extra_stable = extra_pick_stable;
     SmrHelldiverPerk helldiver[SMR_TIER_COUNT];
     memcpy(helldiver, charge.helldiver, sizeof helldiver);
     unsigned equipment[EQUIPMENT_GROUP_COUNT];
     memcpy(equipment, charge.equipment, sizeof equipment);
-    int upgrades = CheckoutUpgradePrice(upgrade, helldiver, equipment, expected);
+    StratagemPicks stratagems = charge.stratagems;
+    int upgrades = CheckoutUpgradePrice(upgrade, helldiver, equipment, &stratagems, expected);
     int upgrade_valid = (!upgrade || (upgrade_selected == upgrade && !upgrade_purchased &&
             (upgrade != SMR_UPGRADE_EXTRA_SLOT || extra == extra_pick))) &&
         !memcmp(expected, upgrade_price, sizeof expected);
@@ -160,6 +177,10 @@ static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, un
     for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
         if (helldiver[tier] && (helldiver_selected[tier] != helldiver[tier] || helldiver_purchased[tier]))
             upgrade_valid = 0;
+    for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+        for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+            if (stratagems.rows[i][tier] && (stratagems.rows[i][tier] != stratagem_selected.rows[i][tier] ||
+                stratagem_purchased.rows[i][tier])) upgrade_valid = 0;
     ReleaseSRWLockShared(&shop_lock);
     const HfApi* api = HF_API(mod);
     uint64_t requisition = SmrRequisitionDue(gear_cost, upgrade_price);
@@ -168,8 +189,8 @@ static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, un
         !SmrItemSetEqual(&unpaid, &mask) ||
         gear_cost != quoted_gear_cost || (requisition && (!balance_ready || balance < requisition)) ||
         (upgrades && (!upgrade_valid || !UpgradeFunded(api, manager, upgrade_price, before) ||
-            (upgrade && !CanApplyUpgrade(mod, upgrade, extra)) || !CanApplyHelldiver(mod, helldiver) ||
-            !CanApplyEquipment(mod, primary, equipment))))
+            (upgrade && !CanApplyUpgrade(mod, upgrade, extra, extra_stable)) || !CanApplyHelldiver(mod, helldiver) ||
+            !CanApplyEquipment(mod, primary, equipment) || !CanApplyStratagems(mod, &equipped_stratagems, &stratagems))))
     {
         AcquireSRWLockExclusive(&shop_lock);
         charge.state = CHARGE_IDLE;
@@ -212,11 +233,19 @@ static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, un
                 equipment_purchased[i] = equipment[i];
                 equipment_selected[i] = 0;
             }
+        for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+            for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+                if (stratagems.rows[i][tier])
+                {
+                    stratagem_purchased.rows[i][tier] = stratagems.rows[i][tier];
+                    stratagem_selected.rows[i][tier] = SMR_STRAT_NONE;
+                }
         for (size_t i = COMMON_SAMPLES; i < CURRENCY_COUNT && upgrades; ++i)
             if (upgrade_price[i]) currency_amount[i] = upgrade_after[i];
         charge.state = CHARGE_IDLE;
         ready_selection = selected;
         ready_primary = primary;
+        ready_stratagems = StratagemPurchaseTypes(&stratagems);
         InterlockedCompareExchange(&checkout_gate, CHECKOUT_CONFIRMED, CHECKOUT_OPEN);
         ReleaseSRWLockExclusive(&shop_lock);
         api->log(mod, "Purchased loadout: %u Req, %u Forge Credits, %u Common, %u Rare and %u Super samples, "

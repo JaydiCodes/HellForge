@@ -79,17 +79,25 @@ typedef struct SmrDestroyerStatus {
     int available;
     SmrUpgrade selected, purchased;
     uint32_t extra;
+    char extra_name[192];
 } SmrDestroyerStatus;
 
-enum { SMR_MAX_EXTRA_CHOICES = 149 };
+enum { SMR_VANILLA_STRATAGEM_MAX = 149, SMR_MAX_EXTRA_CHOICES = SMR_VANILLA_STRATAGEM_MAX + 1024 };
 typedef struct SmrExtraChoice {
     uint32_t type;
     const char* name;
     uint32_t category; /* HF_CATEGORY_... */
+    uint32_t stable_id;
+    uint32_t base;
+    const char* icon;
 } SmrExtraChoice;
 
 /* Helldiver upgrades stack: one perk from each tier. */
 typedef enum SmrHelldiverTier { SMR_TIER_PLUS, SMR_TIER_ELITE, SMR_TIER_SUPER, SMR_TIER_COUNT } SmrHelldiverTier;
+static inline size_t SmrTierSample(size_t tier)
+{
+    return COMMON_SAMPLES + tier;
+}
 typedef enum SmrHelldiverPerk {
     SMR_PERK_NONE,
     SMR_PERK_PRIMARY_TRADEOFF, SMR_PERK_SECONDARY_TRADEOFF, SMR_PERK_GRENADE_KIT,
@@ -102,7 +110,7 @@ static inline SmrHelldiverTier SmrPerkTier(SmrHelldiverPerk perk)
     return perk <= SMR_PERK_GRENADE_KIT ? SMR_TIER_PLUS : perk <= SMR_PERK_ENDURANCE ? SMR_TIER_ELITE : SMR_TIER_SUPER;
 }
 typedef struct SmrHelldiverTuning {
-    unsigned price[CURRENCY_COUNT]; /* The perk's tier price, kCurrencies order. */
+    unsigned price[CURRENCY_COUNT];
     double primary_ammo_percent, secondary_ammo_percent, throwables_percent;
     double armor_percent, sprint_percent, stamina_percent, movement_percent;
     double health_percent, cooldown_seconds, heal_per_second;
@@ -132,18 +140,17 @@ typedef struct SmrEquipmentChoice {
     const char* description;
     EquipmentEdit* edits;
     size_t edit_count;
+    unsigned price[CURRENCY_COUNT];
 } SmrEquipmentChoice;
 typedef struct SmrEquipmentGroup {
     uint32_t primary;
     const char* weapon;
     SmrHelldiverTier tier;
-    const SmrEquipmentChoice* choices;
+    SmrEquipmentChoice* choices;
     size_t count;
-    unsigned price[CURRENCY_COUNT];
 } SmrEquipmentGroup;
 typedef struct SmrEquipmentTierStatus {
     const SmrEquipmentGroup* group; /* NULL when the equipped weapon has no upgrades at this tier. */
-    const unsigned* price;
     unsigned selected, purchased; /* One-based choices; zero means none. */
     int available;
 } SmrEquipmentTierStatus;
@@ -155,6 +162,68 @@ typedef struct SmrEquipmentStatus {
 SmrEquipmentStatus SmrEquipment(void);
 int SmrSelectEquipment(HfMod* mod, const SmrEquipmentGroup* group, unsigned choice);
 int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size);
+
+typedef enum SmrStratagemEffect {
+    SMR_STRAT_NONE, SMR_STRAT_AMMO, SMR_STRAT_HEALTH, SMR_STRAT_EAGLE_USE,
+    SMR_STRAT_LASER_DAMAGE, SMR_STRAT_LASER_DURATION, SMR_STRAT_LASER_TRACKING, SMR_STRAT_RAILCANNON_REPEAT,
+    SMR_STRAT_EFFECT_COUNT
+} SmrStratagemEffect;
+enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 20, SMR_RAILCANNON_DEFAULT_DELAY_MS = 2000 };
+typedef struct SmrSampleOverride { unsigned amount; int set; } SmrSampleOverride;
+typedef enum SmrStratagemValue {
+    SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING, SMR_STRAT_VALUE_COUNT
+} SmrStratagemValue;
+typedef struct SmrStratagemOverrides {
+    double values[SMR_STRAT_VALUE_COUNT];
+    unsigned set;
+} SmrStratagemOverrides;
+typedef struct SmrStratagemTuning {
+    unsigned price[SMR_TIER_COUNT][CURRENCY_COUNT];
+    double ammo_percent, health_percent, laser_bonus_percent, laser_penalty_percent;
+    unsigned eagle_uses;
+    SmrSampleOverride sample_costs[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
+    SmrStratagemOverrides effects[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
+} SmrStratagemTuning;
+static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, size_t index,
+    SmrStratagemEffect effect, SmrStratagemValue field)
+{
+    const SmrStratagemOverrides* overrides = &tuning->effects[index][effect];
+    if (overrides->set & (1u << field)) return overrides->values[field];
+    switch (effect)
+    {
+    case SMR_STRAT_AMMO: return tuning->ammo_percent;
+    case SMR_STRAT_HEALTH: return tuning->health_percent;
+    case SMR_STRAT_EAGLE_USE: return tuning->eagle_uses;
+    case SMR_STRAT_RAILCANNON_REPEAT: return SMR_RAILCANNON_DEFAULT_DELAY_MS;
+    default:
+        return ((effect == SMR_STRAT_LASER_DAMAGE && field == SMR_STRAT_VALUE_AMOUNT) ||
+            (effect == SMR_STRAT_LASER_DURATION && field == SMR_STRAT_VALUE_DURATION) ||
+            (effect == SMR_STRAT_LASER_TRACKING && field == SMR_STRAT_VALUE_TRACKING)) ?
+            tuning->laser_bonus_percent : -tuning->laser_penalty_percent;
+    }
+}
+static inline unsigned SmrStratagemPrice(const SmrStratagemTuning* tuning, size_t index, size_t tier,
+    SmrStratagemEffect effect, size_t currency)
+{
+    SmrSampleOverride cost = tuning->sample_costs[index][effect];
+    return cost.set && currency == SmrTierSample(tier) ? cost.amount : tuning->price[tier][currency];
+}
+typedef struct SmrStratagemRow {
+    uint32_t type;
+    size_t config_index;
+    SmrStratagemEffect first[SMR_TIER_COUNT], last[SMR_TIER_COUNT];
+    SmrStratagemEffect selected[SMR_TIER_COUNT], purchased[SMR_TIER_COUNT];
+} SmrStratagemRow;
+typedef struct SmrStratagemStatus {
+    SmrStratagemRow rows[SMR_MAX_STRATAGEM_UPGRADE_ROWS];
+    size_t count;
+    SmrStratagemTuning tuning;
+    unsigned balance[CURRENCY_COUNT];
+    int available, configured, railcannon_available;
+} SmrStratagemStatus;
+SmrStratagemStatus SmrStratagems(void);
+int SmrSelectStratagem(HfMod* mod, uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect);
+int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size);
 
 SmrHelldiverStatus SmrHelldiver(HfMod* mod);
 int SmrSelectHelldiver(HfMod* mod, SmrHelldiverTier tier, SmrHelldiverPerk perk);

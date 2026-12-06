@@ -45,6 +45,7 @@ static int LogLoadout(HfMod* mod, uintptr_t loadout, const char* when)
     ApplyUpgrade(mod, loadout, 0);
     ApplyHelldiver(mod, loadout);
     ApplyEquipment(mod, weapons[0]);
+    ApplyStratagems(mod, stratagems, count, 0);
     return 1;
 }
 
@@ -58,8 +59,11 @@ static void ExtraSlotTick(HfMod* mod, float dt)
 {
     if (extra_deployment.finished || upgraded_count) return;
     const HfApi* api = HF_API(mod);
+    char name[sizeof extra_pick_name];
     AcquireSRWLockShared(&shop_lock);
     uint32_t type = upgrade_purchased == SMR_UPGRADE_EXTRA_SLOT ? extra_pick : 0;
+    uint32_t stable = extra_pick_stable;
+    memcpy(name, extra_pick_name, sizeof name);
     ReleaseSRWLockShared(&shop_lock);
     if (!type || api->game_state(mod) != HF_STATE_MISSION) return;
     if (dt > 0) extra_deployment.seconds += dt;
@@ -85,7 +89,7 @@ static void ExtraSlotTick(HfMod* mod, float dt)
     }
     HfStratagemSettings row;
     uintptr_t at = EligibleExtra(api, Inventory(api), context.picks, context.count, type, &row);
-    if (!at)
+    if (!at || !ExtraIdentityMatches(stable, &row))
     {
         RetainExtra(mod, "Extra stratagem no longer eligible or mission list full; purchase retained for a later mission.");
         return;
@@ -111,7 +115,7 @@ static void ExtraSlotTick(HfMod* mod, float dt)
     const uint32_t nothing[3] = {0};
     TrackSelectedAccess(mod, nothing, &type, 1);
     api->log(mod, "Extra Stratagem Slot active: %s%s (mission entries %u -> %u).",
-        SmrExtraName(type), added == 2 ? " with Eagle Rearm" : "", context.count, context.count + added);
+        name[0] ? name : SmrExtraName(type), added == 2 ? " with Eagle Rearm" : "", context.count, context.count + added);
 }
 
 static void UpgradeStateChanged(HfMod* mod, const HfStateEvent* event, void* user)
@@ -122,11 +126,14 @@ static void UpgradeStateChanged(HfMod* mod, const HfStateEvent* event, void* use
         uintptr_t loadout = ReadLocalLoadout(mod);
         ApplyUpgrade(mod, loadout, 1);
         ApplyHelldiver(mod, loadout);
+        uint32_t picks[MAX_STRATAGEMS], slots;
+        if (ReadStratagems(HF_API(mod), loadout, picks, &slots)) ApplyStratagems(mod, picks, slots, 1);
     }
     else if (event->from == HF_STATE_PREPARE_MISSION && event->to != HF_STATE_MISSION)
     {
         ResetUpgrade(mod);
         FinishHelldiver(mod);
+        FinishStratagems(mod, 0);
     }
 }
 
@@ -178,11 +185,12 @@ static void MissionEnd(HfMod* mod, const HfStateEvent* event, void* user)
     ResetUpgrade(mod);
     int consumed_helldiver = FinishHelldiver(mod);
     FinishEquipment(mod);
+    FinishStratagems(mod, 1);
     AcquireSRWLockExclusive(&shop_lock);
     if (consumed_upgrade)
     {
         upgrade_purchased = SMR_UPGRADE_NONE;
-        extra_pick = 0;
+        SetExtraSelection(NULL);
     }
     if (consumed_helldiver) memset(helldiver_purchased, 0, sizeof helldiver_purchased);
     for (size_t i = 0; i < loadout_price_count; ++i)

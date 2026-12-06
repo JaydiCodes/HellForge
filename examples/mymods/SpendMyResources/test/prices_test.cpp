@@ -283,10 +283,12 @@ static std::vector<double> EquipmentSnapshot()
     std::vector<double> values;
     for (const auto& group : kEquipmentGroups)
     {
-        for (unsigned price : group.price) values.push_back(price);
         for (size_t c = 0; c < group.count; ++c)
+        {
+            for (unsigned price : group.choices[c].price) values.push_back(price);
             for (size_t e = 0; e < group.choices[c].edit_count; ++e)
                 values.push_back(group.choices[c].edits[e].value);
+        }
     }
     return values;
 }
@@ -303,7 +305,8 @@ static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstr
     CHECK(ReadFile(shippedPath, &text) && Parse(text, &valid, &why));
     for (const auto& group : kEquipmentGroups)
     {
-        CHECK(group.price[SUPER_SAMPLES] == 5 && !group.price[REQUISITION_SLIPS]);
+        for (size_t c = 0; c < group.count; ++c)
+            CHECK(group.choices[c].price[SUPER_SAMPLES] == 5 && !group.choices[c].price[REQUISITION_SLIPS]);
         auto& tier = valid.At(group.weapon).At("super");
         tier.At("requisition") = Value::MakeNumber(250, true);
         tier.At("common_samples") = Value::MakeNumber(3, true);
@@ -325,13 +328,15 @@ static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstr
     for (const auto& group : kEquipmentGroups)
     {
         const unsigned expected[] = {250, 3, 4, 7, 2};
-        CHECK(!memcmp(group.price, expected, sizeof expected));
         for (size_t c = 0; c < group.count; ++c)
+        {
+            CHECK(!memcmp(group.choices[c].price, expected, sizeof expected));
             for (size_t e = 0; e < group.choices[c].edit_count; ++e)
             {
                 const auto& edit = group.choices[c].edits[e];
                 CHECK(edit.value == (edit.field.type == HF_TYPE_F32 ? 2.75 : 17));
             }
+        }
     }
     const auto before = EquipmentSnapshot();
     for (int i = 0; i < 15; ++i)

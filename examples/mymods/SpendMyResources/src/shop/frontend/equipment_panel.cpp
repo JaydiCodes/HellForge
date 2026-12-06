@@ -40,7 +40,7 @@ void EquipmentPanel(bool pending)
             if (UpgradeTile(title, side, row.purchased == i || selected == i) && enabled)
             {
                 const unsigned pick = selected == i ? 0 : i;
-                if (SmrSelectEquipment(mod, &group, pick)) selected = pick;
+                if (SmrSelectEquipment(mod, &group, pick)) preview = selected = pick ? pick : 1;
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemFocused()) preview = i;
@@ -61,7 +61,7 @@ void EquipmentPanel(bool pending)
             else ImGui::TextDisabled("No %s upgrade selected", kHelldiverTiers[group.tier]);
             ImGui::TextUnformatted("Cost:");
             ImGui::SameLine();
-            UpgradeCostValues(row.price, status.balance);
+            UpgradeCostValues(choice.price, status.balance);
         }
         ImGui::PopID();
     }

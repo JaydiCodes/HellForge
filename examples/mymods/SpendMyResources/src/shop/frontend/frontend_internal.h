@@ -111,7 +111,7 @@ void DrawCurrencyIcon(size_t currency, const char* detail = "wallet balance / co
 void DrawCurrencyAmount(size_t currency, uint64_t amount);
 void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT]);
 
-enum class CheckoutPanel { Destroyer, Helldiver, Equipment, Purchase };
+enum class CheckoutPanel { Destroyer, Helldiver, Equipment, Stratagems, Purchase };
 extern CheckoutPanel checkoutPanel;
 extern float tabIndicator;
 struct UpgradeDetailViews
@@ -139,6 +139,9 @@ void HelldiverPanel(const SmrHelldiverStatus& status, bool pending);
 void HelldiverActions(bool pending);
 void EquipmentPanel(bool pending);
 void EquipmentActions(bool pending);
+const char* StratagemEffectName(SmrStratagemEffect effect);
+void StratagemPanel(const SmrStratagemStatus& status, bool pending);
+void StratagemActions(const SmrStratagemStatus& status, bool pending);
 ImVec2 CheckoutSize(float width, float height);
 void CheckoutFrame(float width, float height);
 

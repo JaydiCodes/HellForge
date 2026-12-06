@@ -32,6 +32,7 @@ std::vector<Source> g_sources;
 std::map<std::string, Icon> g_icons;
 Icon g_marks[UI_MARK_COUNT], g_logo;
 int g_height;
+bool g_layoutDirty;
 std::vector<uint32_t> g_pixels; /* level 0 */
 ID3D12Resource* g_texture;
 ID3D11Texture2D* g_texture11;
@@ -68,7 +69,10 @@ void Layout()
         else if (s.kind == MARK) g_marks[atoi(s.name.c_str())] = icon;
         else g_icons[Key(s.kind, s.name)] = icon;
     }
+    g_layoutDirty = false;
 }
+
+void EnsureLayout() { if (g_layoutDirty) Layout(); }
 
 /* An image of game-icons.bin at `at` (moved past it) into the sources; false where the file is cut short or holds what
  * this version does not read. */
@@ -173,10 +177,81 @@ static bool Decode(const std::wstring& path, std::vector<uint32_t>& pixels, UINT
     if (decoder) decoder->Release();
     if (factory) factory->Release();
     if (SUCCEEDED(com)) CoUninitialize();
-    if (!ok) return false;
-    /* halved (box filter) while over 128 pixels */
+    return ok;
+}
+
+static void FitAtlas(std::vector<uint32_t>& pixels, UINT& w, UINT& h)
+{
     while (w > 128 || h > 128) Halve(pixels, w, h);
-    return true;
+}
+
+/* The same red/white reference colours as IconImage.IconMasks in the data builder. */
+static void PrepareMasks(std::vector<uint32_t>& pixels)
+{
+    if (std::none_of(pixels.begin(), pixels.end(), [](uint32_t p) { return (p >> 24) != 255 || ((p >> 16) & 255) > 128; }))
+        return;
+    constexpr int sr = 195, sg = 97, sb = 84, wr = 230, wg = 252, wb = 237;
+    constexpr double ss = sr * sr + sg * sg + sb * sb, ww = wr * wr + wg * wg + wb * wb;
+    constexpr double sw = sr * wr + sg * wg + sb * wb, det = ss * ww - sw * sw;
+    for (uint32_t& p : pixels)
+    {
+        const int alpha = p >> 24;
+        const int r = std::max(0, (static_cast<int>(p & 255) * alpha + 127) / 255 - 25);
+        const int g = std::max(0, (static_cast<int>(p >> 8 & 255) * alpha + 127) / 255 - 3);
+        const int b = std::max(0, (static_cast<int>(p >> 16 & 255) * alpha + 127) / 255 - 1);
+        const int ps = r * sr + g * sg + b * sb, pw = r * wr + g * wg + b * wb;
+        double tint = std::clamp((ps * ww - pw * sw) / det, 0.0, 1.0);
+        double white = std::clamp((pw * ss - ps * sw) / det, 0.0, 1.0);
+        const double scale = 255 / std::max(1.0, tint + white);
+        p = 0xFF000000u | (static_cast<uint32_t>(white * scale + 0.5) << 8) | static_cast<uint32_t>(tint * scale + 0.5);
+    }
+}
+
+static const hfjson::Value* ModIconResource(const hfjson::Value& data, const std::string& resource)
+{
+    const auto* patches = data.Find("patches");
+    if (!patches) return nullptr;
+    for (const auto& patch : patches->items)
+    {
+        const auto* resources = patch.Find("resources");
+        if (!resources) continue;
+        const auto found = std::find_if(resources->items.begin(), resources->items.end(), [&](const auto& entry) {
+            return entry.GetString("name") == resource && !entry.GetString("icon").empty();
+        });
+        if (found != resources->items.end()) return &*found;
+    }
+    return nullptr;
+}
+
+static std::wstring RelativeIconPath(const std::string& file)
+{
+    std::wstring path = hfjson::Wide(file);
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+    if (path.find(L':') != path.npos || path.find(L'\0') != path.npos) return {};
+    for (size_t start = 0;;)
+    {
+        const size_t end = path.find(L'\\', start);
+        const auto part = path.substr(start, end - start);
+        if (part.empty() || part.back() == L'.' || part.back() == L' ') return {};
+        if (end == path.npos) return path;
+        start = end + 1;
+    }
+}
+
+std::wstring ModIconFile(const std::string& folder, const std::string& resource, bool* autoMasks)
+{
+    if (autoMasks) *autoMasks = false;
+    if (folder.empty() || resource.empty()) return {};
+    const std::wstring root = hfjson::Wide(folder);
+    std::string text, why;
+    hfjson::Value data;
+    if (!hfjson::ReadFile(root + L"\\hellforge-data.json", &text) || !hfjson::Parse(text, &data, &why)) return {};
+    const auto* entry = ModIconResource(data, resource);
+    if (!entry) return {};
+    const auto path = RelativeIconPath(entry->GetString("icon"));
+    if (path.empty()) return {};
+    if (autoMasks) *autoMasks = entry->GetString("prepare") == "auto";
+    return root + L"\\" + path;
 }
 
 bool AddImage(Kind kind, const std::string& name, const std::wstring& path)
@@ -185,17 +260,21 @@ bool AddImage(Kind kind, const std::string& name, const std::wstring& path)
     std::vector<uint32_t> pixels;
     UINT w = 0, h = 0;
     if (!Decode(path, pixels, w, h)) return false;
+    FitAtlas(pixels, w, h);
     g_sources.push_back({kind, name, (int)w, (int)h, pixels});
-    Layout();
+    g_icons.emplace(Key(kind, name), Icon{});
+    g_layoutDirty = true;
     return true;
 }
 
-bool AddStratagem(const std::string& name, const std::wstring& path)
+bool AddStratagem(const std::string& name, const std::wstring& path, bool autoMasks)
 {
     if (Uploaded() || g_icons.count(Key(STRATAGEM, name))) return g_icons.count(Key(STRATAGEM, name)) > 0;
     std::vector<uint32_t> pixels;
     UINT w = 0, h = 0;
     if (!Decode(path, pixels, w, h)) return false;
+    if (autoMasks) PrepareMasks(pixels);
+    FitAtlas(pixels, w, h);
     std::vector<uint8_t> layer(pixels.size()), white(pixels.size());
     for (size_t i = 0; i < pixels.size(); i++)
     {
@@ -205,18 +284,20 @@ bool AddStratagem(const std::string& name, const std::wstring& path)
     }
     g_sources.push_back({STRATAGEM, name, (int)w, (int)h, White(layer.data(), layer.size())});
     g_sources.push_back({STRATAGEM_WHITE, name, (int)w, (int)h, White(white.data(), white.size())});
-    Layout();
+    g_icons.emplace(Key(STRATAGEM, name), Icon{});
+    g_layoutDirty = true;
     return true;
 }
 
 const Icon* Find(Kind kind, const std::string& name)
 {
+    EnsureLayout();
     auto found = g_icons.find(Key(kind, name));
     return found != g_icons.end() ? &found->second : nullptr;
 }
 
-const Icon* Mark(int mark) { return mark >= 0 && mark < UI_MARK_COUNT && g_height > 0 ? &g_marks[mark] : nullptr; }
-const Icon* Logo() { return g_height > 0 ? &g_logo : nullptr; }
+const Icon* Mark(int mark) { EnsureLayout(); return mark >= 0 && mark < UI_MARK_COUNT && g_height > 0 ? &g_marks[mark] : nullptr; }
+const Icon* Logo() { EnsureLayout(); return g_height > 0 ? &g_logo : nullptr; }
 
 ImTextureID Texture() { return g_view; }
 
@@ -295,6 +376,7 @@ static bool CopyLevels(ID3D12Device* device, ID3D12CommandQueue* queue, ExecuteF
 bool Upload(ID3D12Device* device, ID3D12CommandQueue* queue, ExecuteFn execute, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE gpu)
 {
     if (Uploaded()) return true;
+    EnsureLayout();
     if (g_height == 0) return false;
     std::vector<std::vector<uint32_t>> levels = MipLevels();
     D3D12_HEAP_PROPERTIES heap = {};
@@ -356,6 +438,7 @@ bool Upload(ID3D12Device* device, ID3D12CommandQueue* queue, ExecuteFn execute, 
 bool Upload11(ID3D11Device* device)
 {
     if (Uploaded()) return true;
+    EnsureLayout();
     if (g_height == 0) return false;
     std::vector<std::vector<uint32_t>> levels = MipLevels();
     D3D11_TEXTURE2D_DESC desc = {};

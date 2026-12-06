@@ -100,7 +100,15 @@ static int ContainsPick(const uint32_t* picks, uint32_t count, uint32_t type)
     return 0;
 }
 
-static int ReadRestrictedItems(const HfApi* api, uintptr_t loadout, SmrItemSet* selected, uint32_t* primary)
+static int ItemSetContains(const SmrItemSet* equipped, const SmrItemSet* required)
+{
+    for (size_t i = 0; i < SMR_ITEM_SET_WORDS; ++i)
+        if ((equipped->words[i] & required->words[i]) != required->words[i]) return 0;
+    return 1;
+}
+
+static int ReadRestrictedItems(const HfApi* api, uintptr_t loadout, SmrItemSet* selected, uint32_t* primary,
+    SmrItemSet* stratagem_set)
 {
     uint32_t count = 0, weapons[3], stratagems[MAX_STRATAGEMS];
     if (!ReadStratagems(api, loadout, stratagems, &count)) return 0;
@@ -108,6 +116,12 @@ static int ReadRestrictedItems(const HfApi* api, uintptr_t loadout, SmrItemSet* 
         if (api->read(loadout + i * WEAPON_STRIDE, &weapons[i], sizeof weapons[i])) return 0;
     memset(selected, 0, sizeof *selected);
     if (primary) *primary = weapons[0];
+    if (stratagem_set)
+    {
+        memset(stratagem_set, 0, sizeof *stratagem_set);
+        for (uint32_t i = 0; i < count; ++i)
+            if (stratagems[i] && stratagems[i] <= SMR_VANILLA_STRATAGEM_MAX) SmrItemSetAdd(stratagem_set, stratagems[i]);
+    }
     for (size_t i = 0; i < loadout_price_count; ++i)
     {
         if (!kLoadoutPrices[i].requisition) continue;
@@ -119,15 +133,16 @@ static int ReadRestrictedItems(const HfApi* api, uintptr_t loadout, SmrItemSet* 
     return 1;
 }
 
-static int ReadEquippedItems(HfMod* mod, SmrItemSet* selected, uint32_t* primary)
+static int ReadEquippedItems(HfMod* mod, SmrItemSet* selected, uint32_t* primary, SmrItemSet* stratagem_set)
 {
-    return ReadRestrictedItems(HF_API(mod), ReadPickerLoadout(mod, game_base), selected, primary);
+    return ReadRestrictedItems(HF_API(mod), ReadPickerLoadout(mod, game_base), selected, primary, stratagem_set);
 }
 
 /* Called under shop_lock: a checkout pick belongs to the item it was made for, not its slot. */
-static void UpdateCheckoutLoadout(SmrItemSet equipped, uint32_t primary, int valid)
+static void UpdateCheckoutLoadout(SmrItemSet equipped, uint32_t primary, SmrItemSet stratagems, int valid)
 {
     checkout_equipped = equipped;
+    checkout_stratagems = stratagems;
     checkout_valid = valid;
     if (checkout_primary != primary || !valid) memset(equipment_selected, 0, sizeof equipment_selected);
     checkout_primary = valid ? primary : 0;

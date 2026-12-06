@@ -28,7 +28,7 @@ static int config_runtime_ready;
 static volatile LONG content_ready;
 static int ContentCatalogueReady(void) { return InterlockedCompareExchange(&content_ready, 0, 0) != 0; }
 static const char* logs_folder;
-static SmrItemSet checkout_equipped, ready_selection;
+static SmrItemSet checkout_equipped, ready_selection, checkout_stratagems, ready_stratagems;
 static uint32_t checkout_primary, ready_primary;
 static int checkout_valid;
 enum { CHECKOUT_IDLE, CHECKOUT_REQUESTED, CHECKOUT_OPEN, CHECKOUT_CONFIRMED, CHECKOUT_RESUME };
@@ -38,6 +38,10 @@ static SmrUpgrade upgrade_selected, upgrade_purchased;
 static uint32_t extra_pick;
 static SmrHelldiverPerk helldiver_selected[SMR_TIER_COUNT], helldiver_purchased[SMR_TIER_COUNT];
 static unsigned equipment_selected[EQUIPMENT_GROUP_COUNT], equipment_purchased[EQUIPMENT_GROUP_COUNT];
+typedef struct StratagemPicks {
+    SmrStratagemEffect rows[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_TIER_COUNT];
+} StratagemPicks;
+static StratagemPicks stratagem_selected, stratagem_purchased;
 static unsigned currency_amount[CURRENCY_COUNT], currency_cap[CURRENCY_COUNT];
 static int exchange_ready, upgrade_funds_ready;
 static struct {
@@ -56,6 +60,7 @@ static struct {
     uint32_t extra;
     SmrHelldiverPerk helldiver[SMR_TIER_COUNT];
     unsigned equipment[EQUIPMENT_GROUP_COUNT];
+    StratagemPicks stratagems;
 } charge;
 
 static int TransactionInProgress(void)

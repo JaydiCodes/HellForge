@@ -1,0 +1,43 @@
+#pragma once
+#include "../shop/shop.h"
+
+typedef struct StratagemUpgrade {
+    uint32_t type;
+    const char* name;
+    HfRef payload;
+    SmrStratagemEffect first[SMR_TIER_COUNT], last[SMR_TIER_COUNT];
+} StratagemUpgrade;
+
+#define EAGLE(type, name) {HF_STRATAGEM_##type, name, 0, {SMR_STRAT_NONE, SMR_STRAT_EAGLE_USE}, \
+    {SMR_STRAT_NONE, SMR_STRAT_EAGLE_USE}}
+#define SENTRY(type, name, payload) {HF_STRATAGEM_##type, name, HF_ENTITY_##payload, \
+    {SMR_STRAT_AMMO, SMR_STRAT_HEALTH}, {SMR_STRAT_AMMO, SMR_STRAT_HEALTH}}
+static const StratagemUpgrade kStratagemUpgrades[] = {
+    EAGLE(EAGLE_110MM_ROCKET_PODS, "Eagle 110mm Rocket Pods"),
+    EAGLE(EAGLE_500KG_BOMB, "Eagle 500kg Bomb"),
+    EAGLE(EAGLE_AIRSTRIKE, "Eagle Airstrike"),
+    EAGLE(EAGLE_CLUSTER_BOMB, "Eagle Cluster Bomb"),
+    EAGLE(EAGLE_GAS_AIRSTRIKE, "Eagle Gas Airstrike"),
+    EAGLE(EAGLE_NAPALM_AIRSTRIKE, "Eagle Napalm Airstrike"),
+    EAGLE(EAGLE_SMOKE_STRIKE, "Eagle Smoke Strike"),
+    EAGLE(EAGLE_STRAFING_RUN, "Eagle Strafing Run"),
+    SENTRY(AAC8_AUTOCANNON_SENTRY, "A/AC-8 Autocannon Sentry", AAC8_AUTOCANNON_SENTRY),
+    SENTRY(AFLAM40_FLAME_SENTRY, "A/FLAM-40 Flame Sentry", AFLAM40_FLAME_SENTRY),
+    SENTRY(AG16_GATLING_SENTRY, "A/G-16 Gatling Sentry", GATLING_SENTRY),
+    SENTRY(AGM17_GAS_MORTAR_SENTRY, "A/GM-17 Gas Mortar Sentry", AGM17_GAS_MORTAR_SENTRY),
+    SENTRY(ALAS98_LASER_SENTRY, "A/LAS-98 Laser Sentry", ALAS98_LASER_SENTRY),
+    SENTRY(AM12_MORTAR_SENTRY, "A/M-12 Mortar Sentry", AM12_MORTAR_SENTRY),
+    SENTRY(AM23_EMS_MORTAR_SENTRY, "A/M-23 EMS Mortar Sentry", AM23_EMS_MORTAR_SENTRY),
+    SENTRY(AMG43_MACHINE_GUN_SENTRY, "A/MG-43 Machine Gun Sentry", AMG43_MACHINE_GUN_SENTRY),
+    SENTRY(AMLS4X_ROCKET_SENTRY, "A/MLS-4X Rocket Sentry", AMLS4X_ROCKET_SENTRY),
+    {HF_STRATAGEM_AARC3_TESLA_TOWER, "A/ARC-3 Tesla Tower", HF_ENTITY_AARC3_TESLA_TOWER,
+        {SMR_STRAT_NONE, SMR_STRAT_HEALTH}, {SMR_STRAT_NONE, SMR_STRAT_HEALTH}},
+    {HF_STRATAGEM_ORBITAL_LASER, "Orbital Laser", UINT64_C(0xEC3575E7A93793BB),
+        {SMR_STRAT_NONE, SMR_STRAT_NONE, SMR_STRAT_LASER_DAMAGE}, {SMR_STRAT_NONE, SMR_STRAT_NONE, SMR_STRAT_LASER_TRACKING}},
+    {HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE, "Orbital Railcannon Strike", 0,
+        {SMR_STRAT_NONE, SMR_STRAT_NONE, SMR_STRAT_RAILCANNON_REPEAT},
+        {SMR_STRAT_NONE, SMR_STRAT_NONE, SMR_STRAT_RAILCANNON_REPEAT}},
+};
+#undef SENTRY
+#undef EAGLE
+enum { STRATAGEM_UPGRADE_COUNT = sizeof kStratagemUpgrades / sizeof kStratagemUpgrades[0] };

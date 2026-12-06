@@ -2,14 +2,17 @@
   "plus": {
     "common_samples": 15,
     "primary_tradeoff": {
+      "sample_cost": -1,
       "primary_ammo_percent": -50,
       "secondary_ammo_percent": 66
     },
     "secondary_tradeoff": {
+      "sample_cost": -1,
       "secondary_ammo_percent": -66,
       "primary_ammo_percent": 50
     },
     "grenade_kit": {
+      "sample_cost": -1,
       "throwables_percent": 66,
       "primary_ammo_percent": -33,
       "secondary_ammo_percent": -33
@@ -18,15 +21,18 @@
   "elite": {
     "rare_samples": 10,
     "armored": {
+      "sample_cost": -1,
       "armor_percent": 15,
       "stamina_percent": -5,
       "sprint_percent": -5
     },
     "sprinter": {
+      "sample_cost": -1,
       "sprint_percent": 15,
       "stamina_percent": -5
     },
     "endurance": {
+      "sample_cost": -1,
       "stamina_percent": 15,
       "sprint_percent": -5
     }
@@ -34,16 +40,19 @@
   "super": {
     "super_samples": 5,
     "auto_stim": {
+      "sample_cost": -1,
       "health_percent": 35,
       "cooldown_seconds": 60,
       "armor_percent": -5
     },
     "field_medic": {
+      "sample_cost": -1,
       "heal_per_second": 2.5,
       "movement_percent": -5,
       "armor_percent": -5
     },
     "hellnaut": {
+      "sample_cost": -1,
       "armor_percent": 33,
       "armor_level": 2,
       "movement_percent": -5,

@@ -7,10 +7,12 @@
 #include "gameplay/loadout.c"
 #include "gameplay/kill_rewards.c"
 #include "gameplay/extra_slot.c"
-#include "shop/ready_gate.c"
 #include "gameplay/destroyer.c"
 #include "gameplay/helldiver.c"
 #include "gameplay/equipment.c"
+#include "gameplay/railcannon.c"
+#include "gameplay/stratagems.c"
+#include "shop/ready_gate.c"
 #include "gameplay/missions.c"
 #include "currency/exchange.c"
 #include "shop/purchases.c"
@@ -91,6 +93,11 @@ int SmrInit(const HfApi* api, HfMod* mod)
         api->log(mod, "Cannot load equipment-upgrades.json: %s Equipment upgrades disabled.", detail);
     else
         api->log(mod, "Loaded equipment-upgrades.json.");
+    stratagem_config_loaded = SmrLoadStratagemConfig(&stratagem_tuning, detail, sizeof detail);
+    if (!stratagem_config_loaded)
+        api->log(mod, "Cannot load stratagem-upgrades.json: %s Stratagem upgrades disabled.", detail);
+    else
+        api->log(mod, "Loaded stratagem-upgrades.json.");
     if (hf_on_entities_ready(mod, ContentReady, NULL) ||
         hf_on_spawn(mod, EnemySpawned, NULL, 0) || hf_on_kill(mod, EnemyKilled, NULL, 0) ||
         hf_on_state(mod, UpgradeStateChanged, NULL, 0) ||
@@ -101,6 +108,7 @@ int SmrInit(const HfApi* api, HfMod* mod)
         hf_on_player_spawn(mod, PlayerSpawn, NULL, 0) ||
         hf_on_game_thread(mod, ShopTick, NULL))
         return 1;
+    InitRailcannon(mod);
     AcquireSRWLockExclusive(&shop_lock);
     config_runtime_ready = 1;
     ReleaseSRWLockExclusive(&shop_lock);

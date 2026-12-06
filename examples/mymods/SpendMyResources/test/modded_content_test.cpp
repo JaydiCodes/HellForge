@@ -7,6 +7,8 @@
 #include <string>
 #include "../src/shop/shop.h"
 #include "../src/config/config_path.h"
+#include "../src/gameplay/equipment_catalog.h"
+#include "../src/gameplay/stratagem_catalog.h"
 #include "json.h"
 
 struct HfMod { const HfApi* api; };
@@ -221,9 +223,102 @@ static void CheckEditorSaves(const std::wstring& userData)
     CHECK(draft.GetNumber(kEnemy) == 25);
 }
 
+static void CheckOptionPrices(HfMod* mod, const std::wstring& userData)
+{
+    using namespace hfjson;
+    Value draft;
+    std::string error;
+    char detail[256];
+
+    const char* helldiver = "helldiver-upgrades.json";
+    CHECK(ReadEditableConfig(helldiver, draft, error));
+    auto& plus = draft.At("plus");
+    plus.At("common_samples") = Value::MakeNumber(22, true);
+    plus.At("primary_tradeoff").At("sample_cost") = Value::MakeNumber(3, true);
+    plus.At("secondary_tradeoff").Erase("sample_cost");
+    const auto path = userData + L"\\helldiver-upgrades.json";
+    CHECK(WriteAtomically(path, Write(draft)));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0]);
+    CHECK(ReadEditableConfig(helldiver, draft, error) &&
+        draft.At("plus").At("secondary_tradeoff").GetNumber("sample_cost") == -1);
+    SmrHelldiverTuning perks[SMR_PERK_COUNT] = {};
+    CHECK(SmrLoadHelldiverConfig(perks, detail, sizeof detail));
+    CHECK(perks[SMR_PERK_PRIMARY_TRADEOFF].price[COMMON_SAMPLES] == 3 &&
+        perks[SMR_PERK_SECONDARY_TRADEOFF].price[COMMON_SAMPLES] == 22);
+    draft.At("plus").At("primary_tradeoff").At("sample_cost") = Value::MakeNumber(-2, true);
+    CHECK(!SaveEditableConfig(helldiver, draft, error) && error.find("primary_tradeoff.sample_cost") != std::string::npos);
+
+    const char* equipment = "equipment-upgrades.json";
+    CHECK(ReadEditableConfig(equipment, draft, error));
+    auto& super = draft.At("R-4 Hyena").At("super");
+    super.At("super_samples") = Value::MakeNumber(6, true);
+    super.At("FDI").At("sample_cost") = Value::MakeNumber(0, true);
+    CHECK(SaveEditableConfig(equipment, draft, error) &&
+        SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
+    CHECK(kHyenaSuper[0].price[SUPER_SAMPLES] == 0 && kHyenaSuper[1].price[SUPER_SAMPLES] == 6 &&
+        kEruptorSuper[0].price[SUPER_SAMPLES] == 5);
+    super.At("API").At("sample_cost") = Value::MakeNumber(2.5, false);
+    CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("API.sample_cost") != std::string::npos);
+}
+
+static void CheckStratagemSettings(HfMod* mod)
+{
+    constexpr const char* name = "stratagem-upgrades.json";
+    hfjson::Value draft;
+    std::string error;
+    char detail[256];
+    SmrStratagemTuning tuning;
+    CHECK(ReadEditableConfig(name, draft, error));
+    draft.At("elite").At("eagle_extra_uses") = hfjson::Value::MakeNumber(1.5, false);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("eagle_extra_uses") != std::string::npos);
+    draft.At("elite").At("eagle_extra_uses") = hfjson::Value::MakeNumber(2, true);
+    draft.At("elite").At("requisition") = hfjson::Value::MakeNumber(50, true);
+    auto& super = draft.At("super").At("sample_costs");
+    super.At("Orbital Railcannon Strike").At("follow_up_strike") = hfjson::Value::MakeNumber(9, true);
+    super.At("Orbital Laser").At("tracking") = hfjson::Value::MakeNumber(0, true);
+    super.At("Orbital Laser").At("damage") = hfjson::Value::MakeNumber(12, true);
+    draft.At("plus").Erase("effects");
+    auto& effects = draft.At("super").At("effects");
+    auto& delay = effects.At("Orbital Railcannon Strike").At("follow_up_strike").At("delay_ms");
+    delay = hfjson::Value::MakeNumber(0, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("follow_up_strike.delay_ms") != std::string::npos);
+    delay = hfjson::Value::MakeNumber(3250, true);
+    auto& laser = effects.At("Orbital Laser").At("tracking");
+    laser.At("duration_percent") = hfjson::Value::MakeNumber(-1, true);
+    laser.At("damage_percent") = hfjson::Value::MakeNumber(0, true);
+    CHECK(SaveEditableConfig(name, draft, error));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0] && SmrLoadStratagemConfig(&tuning, detail, sizeof detail));
+    hfjson::Value seeded;
+    CHECK(ReadEditableConfig(name, seeded, error) && seeded.At("plus").Find("effects"));
+    CHECK(tuning.eagle_uses == 2 && tuning.price[SMR_TIER_ELITE][REQUISITION_SLIPS] == 50 &&
+        tuning.price[SMR_TIER_ELITE][RARE_SAMPLES] == 10);
+    for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+    {
+        if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE)
+        {
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_RAILCANNON_REPEAT, SUPER_SAMPLES) == 9);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 3250);
+        }
+        if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_LASER)
+        {
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_LASER_TRACKING, SUPER_SAMPLES) == 0);
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_LASER_DAMAGE, SUPER_SAMPLES) == 12);
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_LASER_DURATION, SUPER_SAMPLES) == 5);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_LASER_TRACKING, SMR_STRAT_VALUE_AMOUNT) == 0);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_LASER_TRACKING, SMR_STRAT_VALUE_DURATION) == -1);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_LASER_TRACKING, SMR_STRAT_VALUE_TRACKING) == 33);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_LASER_DURATION, SMR_STRAT_VALUE_DURATION) == 33);
+        }
+    }
+    laser.At("extra_uses") = hfjson::Value::MakeNumber(1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("tracking.extra_uses") != std::string::npos);
+}
+
 int main(int argc, char** argv)
 {
-    CHECK(argc == 8);
+    CHECK(argc == 9);
     const std::wstring folder = TestFolder();
     CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", folder.c_str()));
     const std::wstring userData = folder + L"\\SpendMyResources";
@@ -243,6 +338,9 @@ int main(int argc, char** argv)
     CheckSeeding(&mod, folder, userData, blueprints);
     puts("PASS config migration: installation ignored, added and removed fields, custom values, backups, invalid data recovery.");
     CheckEditorSaves(userData);
+    CheckOptionPrices(&mod, userData);
+    CheckStratagemSettings(&mod);
+    puts("PASS upgrade config: per-option prices and effects, migration, inheritance, and invalid overrides.");
 
     WriteFile(catalog_path, "{\"author.test-pack\":{\"enemies\":{\"brute\":25},\"weapons\":{\"rifle\":750},"
         "\"stratagems\":{\"gunship\":1500}},\"author.missing\":{\"weapons\":{\"ghost\":500}}}");

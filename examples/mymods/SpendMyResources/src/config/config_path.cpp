@@ -126,7 +126,8 @@ static bool Extensible(const char* name, const std::string& key)
 
 static bool MergeConfig(hfjson::Value& defaults, const hfjson::Value& existing, const char* name, bool& removed)
 {
-    if (defaults.kind != existing.kind) return false;
+    if (defaults.kind != existing.kind && !(defaults.IsNull() && existing.kind == hfjson::Value::Number))
+        return false;
     if (defaults.kind != hfjson::Value::Object)
     {
         defaults = existing;

@@ -12,9 +12,12 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
     const SmrDestroyerStatus upgrade = SmrDestroyer(mod);
     const SmrHelldiverStatus helldiver = SmrHelldiver(mod);
     const SmrEquipmentStatus equipment = SmrEquipment();
+    const SmrStratagemStatus stratagems = SmrStratagems();
     bool perks = false;
     for (SmrHelldiverPerk perk : helldiver.selected) perks = perks || perk != SMR_PERK_NONE;
     for (const auto& row : equipment.tiers) perks = perks || row.selected;
+    for (size_t i = 0; i < stratagems.count; ++i)
+        for (SmrStratagemEffect effect : stratagems.rows[i].selected) perks = perks || effect;
     unsigned balance = 0;
     if (SmrBalance(&balance))
     {
@@ -45,8 +48,8 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
     {
         ImGui::Separator();
         if (upgrade.selected) ImGui::TextUnformatted(UpgradeName(upgrade.selected));
-        if (upgrade.selected == SMR_UPGRADE_EXTRA_SLOT)
-            if (const char* name = SmrExtraName(upgrade.extra)) ImGui::TextWrapped("Extra stratagem: %s", name);
+        if (upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra_name[0])
+            ImGui::TextWrapped("Extra stratagem: %s", upgrade.extra_name);
         for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
             if (helldiver.selected[tier])
                 ImGui::TextWrapped("%s: %s", kHelldiverTiers[tier], PerkName(helldiver.selected[tier]));
@@ -54,6 +57,14 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
             if (row.selected)
                 ImGui::TextWrapped("%s - %s: %s", row.group->weapon, kHelldiverTiers[row.group->tier],
                     row.group->choices[row.selected - 1].title);
+        for (size_t i = 0; i < stratagems.count; ++i)
+        {
+            const auto& row = stratagems.rows[i];
+            for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+                if (row.selected[tier])
+                    ImGui::TextWrapped("%s - %s: %s", SmrExtraName(row.type), kHelldiverTiers[tier],
+                        StratagemEffectName(row.selected[tier]));
+        }
         ImGui::TextUnformatted("Cost:");
         ImGui::SameLine();
         UpgradeCostValues(price, upgrade.balance);
@@ -103,7 +114,8 @@ static void CheckoutTabs(bool pending)
 {
     static constexpr struct { const char* label; CheckoutPanel panel; } tabs[] = {
         {"Destroyer", CheckoutPanel::Destroyer}, {"Helldiver", CheckoutPanel::Helldiver},
-        {"Equipment", CheckoutPanel::Equipment}, {"Purchase##tab", CheckoutPanel::Purchase}
+        {"Equipment", CheckoutPanel::Equipment}, {"Stratagems", CheckoutPanel::Stratagems},
+        {"Purchase##tab", CheckoutPanel::Purchase}
     };
     constexpr size_t count = IM_ARRAYSIZE(tabs);
     ImVec2 min[count], max[count];
@@ -168,22 +180,25 @@ void CheckoutFrame(float width, float height)
         const bool destroyer = checkoutPanel == CheckoutPanel::Destroyer;
         const bool helldiverTab = checkoutPanel == CheckoutPanel::Helldiver;
         const bool equipmentTab = checkoutPanel == CheckoutPanel::Equipment, purchase = checkoutPanel == CheckoutPanel::Purchase;
+        const bool stratagemTab = checkoutPanel == CheckoutPanel::Stratagems;
         const uint64_t requisition = SmrRequisitionDue(gearCost, price);
         const bool hasCharges = requisition != 0 || HasOtherCurrencyCharge(price);
         const SmrDestroyerStatus upgrade = destroyer ? SmrDestroyer(mod) : SmrDestroyerStatus{};
         const SmrHelldiverStatus helldiver = helldiverTab ? SmrHelldiver(mod) : SmrHelldiverStatus{};
+        const SmrStratagemStatus stratagems = stratagemTab ? SmrStratagems() : SmrStratagemStatus{};
         const std::string totalText = purchase ? PurchaseTotal(requisition, price) : std::string{};
         const float spacing = ImGui::GetStyle().ItemSpacing.y;
         float footer = ImGui::GetFrameHeightWithSpacing() + spacing;
         if (purchase)
             footer += ImGui::CalcTextSize(totalText.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y + spacing;
         if (ImGui::BeginChild(destroyer ? "Destroyer panel" : helldiverTab ? "Helldiver panel" :
-                equipmentTab ? "Equipment panel" : "Purchase panel",
+                equipmentTab ? "Equipment panel" : stratagemTab ? "Stratagem panel" : "Purchase panel",
                 ImVec2(0, -footer)))
         {
             if (destroyer) DestroyerPanel(upgrade, pending != 0);
             else if (helldiverTab) HelldiverPanel(helldiver, pending != 0);
             else if (equipmentTab) EquipmentPanel(pending != 0);
+            else if (stratagemTab) StratagemPanel(stratagems, pending != 0);
             else
             {
                 PurchasePanel(requisition, price);
@@ -199,6 +214,7 @@ void CheckoutFrame(float width, float height)
         if (destroyer) DestroyerActions(pending != 0);
         else if (helldiverTab) HelldiverActions(pending != 0);
         else if (equipmentTab) EquipmentActions(pending != 0);
+        else if (stratagemTab) StratagemActions(stratagems, pending != 0);
         else PurchaseActions(requisition, price, hasCharges, action, pending);
     }
     ImGui::End();

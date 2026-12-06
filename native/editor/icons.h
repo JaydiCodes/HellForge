@@ -22,7 +22,8 @@ const Icon* Find(Kind kind, const std::string& name);
 bool AddImage(Kind kind, const std::string& name, const std::wstring& path);
 /* A mod's stratagem icon as the game draws one: the image's red is its category layer (STRATAGEM, drawn in the
  * category's colour), its green the white layer (STRATAGEM_WHITE), the stratagem pack's icon format. */
-bool AddStratagem(const std::string& name, const std::wstring& path);
+bool AddStratagem(const std::string& name, const std::wstring& path, bool autoMasks = false);
+std::wstring ModIconFile(const std::string& folder, const std::string& resource, bool* autoMasks = nullptr);
 const Icon* Mark(int mark); /* UI_MARK_... */
 const Icon* Logo(); /* HellForge's icon, in colour (ui_logo.h) */
 

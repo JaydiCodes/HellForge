@@ -11,11 +11,12 @@ static int (*ready_input_original)(uintptr_t button, uintptr_t input);
 
 static int ReadReadyLoadout(HfMod* mod, uintptr_t card, SmrItemSet* selected)
 {
-    SmrItemSet equipped = {0};
+    SmrItemSet equipped = {0}, stratagems = {0};
     uint32_t primary = 0;
-    int valid = ReadRestrictedItems(HF_API(mod), ReadCardLoadout(mod, card), &equipped, &primary);
+    int valid = ReadRestrictedItems(HF_API(mod), ReadCardLoadout(mod, card), &equipped, &primary, &stratagems);
     AcquireSRWLockExclusive(&shop_lock);
-    UpdateCheckoutLoadout(equipped, primary, valid);
+    UpdateCheckoutLoadout(equipped, primary, stratagems, valid);
+    PruneStratagemSelection();
     if (selected) *selected = WithExtraAccess(equipped);
     ReleaseSRWLockExclusive(&shop_lock);
     if (!valid) ShopMessage(mod, "Ready blocked: could not read the current local loadout.");
@@ -38,6 +39,7 @@ static int ResumeReady(HfMod* mod, uintptr_t card)
     unsigned total;
     SmrItemSet unpaid = UnpaidItems(&selected, &total);
     int ready = SmrItemSetEqual(&selected, &ready_selection) && checkout_primary == ready_primary &&
+        ItemSetContains(&checkout_stratagems, &ready_stratagems) && !StratagemPicksAny(&stratagem_selected) &&
         SmrItemSetEqual(&unpaid, &(SmrItemSet){0}) && !upgrade_selected &&
         !helldiver_selected[SMR_TIER_PLUS] && !helldiver_selected[SMR_TIER_ELITE] && !helldiver_selected[SMR_TIER_SUPER];
     ReleaseSRWLockShared(&shop_lock);

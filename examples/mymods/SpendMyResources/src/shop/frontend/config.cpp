@@ -66,11 +66,19 @@ static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults)
                 ImGui::TreePop();
             }
         }
-        else if (value.kind == hfjson::Value::Number)
+        else if (value.kind == hfjson::Value::Number || (original && original->IsNull() && value.IsNull()))
         {
+            constexpr ImGuiInputTextFlags flags = ImGuiInputTextFlags_CharsScientific | ImGuiInputTextFlags_AutoSelectAll;
             ImGui::SetNextItemWidth(UiPixels(125));
-            changed |= ImGui::InputText("##value", &value.text,
-                ImGuiInputTextFlags_CharsScientific | ImGuiInputTextFlags_AutoSelectAll);
+            if (original && original->IsNull())
+            {
+                if (ImGui::InputTextWithHint("##value", "Inherit", &value.text, flags))
+                {
+                    value.kind = value.text.empty() ? hfjson::Value::Null : hfjson::Value::Number;
+                    changed = true;
+                }
+            }
+            else changed |= ImGui::InputText("##value", &value.text, flags);
             bool modified = !original || original->kind != value.kind || original->text != value.text;
             ImGui::SameLine();
             if (ResetSettingButton(original, modified))

@@ -40,8 +40,9 @@ SmrDestroyerStatus SmrDestroyer(HfMod* mod)
     AcquireSRWLockShared(&shop_lock);
     SmrDestroyerStatus status = {{0},
         upgrade_funds_ready && !shop_failed && UpgradeSelectionOpen(),
-        upgrade_selected, upgrade_purchased, extra_pick};
+        upgrade_selected, upgrade_purchased, extra_pick, {0}};
     memcpy(status.balance, currency_amount, sizeof status.balance);
+    memcpy(status.extra_name, extra_pick_name, sizeof status.extra_name);
     ReleaseSRWLockShared(&shop_lock);
     return status;
 }
@@ -50,14 +51,15 @@ int SmrSelectUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra)
 {
     int on_ship = HF_API(mod)->game_state(mod) == HF_STATE_SHIP;
     AcquireSRWLockExclusive(&shop_lock);
+    const SmrExtraChoice* choice = upgrade == SMR_UPGRADE_EXTRA_SLOT ? ExtraOption(extra) : NULL;
     int allowed = on_ship && UpgradeSelectionOpen() &&
         (upgrade == SMR_UPGRADE_NONE ? extra == 0 :
             upgrade_funds_ready && !shop_failed && SmrGetUpgradeTuning(upgrade) &&
-            (upgrade == SMR_UPGRADE_EXTRA_SLOT ? ExtraOptionListed(extra) : extra == 0));
+            (upgrade == SMR_UPGRADE_EXTRA_SLOT ? choice != NULL : extra == 0));
     if (allowed)
     {
         upgrade_selected = upgrade;
-        extra_pick = extra;
+        SetExtraSelection(choice);
     }
     ReleaseSRWLockExclusive(&shop_lock);
     if (!allowed) ShopMessage(mod, "Destroyer upgrade selection unavailable.");
@@ -153,7 +155,7 @@ static int PlanUpgrade(HfMod* mod, uintptr_t loadout, SmrUpgrade upgrade, uint32
     return *count != 0;
 }
 
-static int CanApplyUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra)
+static int CanApplyUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra, uint32_t stable)
 {
     const HfApi* api = HF_API(mod);
     UpgradeEdit edits[MAX_UPGRADE_EDITS];
@@ -166,7 +168,7 @@ static int CanApplyUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra)
         uint32_t picks[MAX_STRATAGEMS], slots;
         if (!ReadStratagems(api, loadout, picks, &slots)) return 0;
         uintptr_t at = EligibleExtra(api, Inventory(api), picks, slots, extra, &row);
-        if (!at || !ExtraPackages(mod, at, &row))
+        if (!at || !ExtraIdentityMatches(stable, &row) || !ExtraPackages(mod, at, &row))
         {
             api->log(mod, "Extra Stratagem Slot checkout refused: pick is no longer eligible or its assets are unavailable.");
             return 0;

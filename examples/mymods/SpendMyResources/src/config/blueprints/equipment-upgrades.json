@@ -3,6 +3,7 @@
     "super": {
       "super_samples": 5,
       "APHE": {
+        "sample_cost": -1,
         "damage.standard_damage": 750,
         "damage.durable_damage": 750,
         "damage.ap_direct": 5,
@@ -26,12 +27,14 @@
     "super": {
       "super_samples": 5,
       "FDI": {
+        "sample_cost": -1,
         "damage.standard_damage": 225,
         "damage.durable_damage": 450,
         "damage.ap_direct": 2,
         "damage.ap_slight": 2
       },
       "API": {
+        "sample_cost": -1,
         "damage.standard_damage": 450,
         "damage.durable_damage": 225,
         "damage.ap_direct": 4,

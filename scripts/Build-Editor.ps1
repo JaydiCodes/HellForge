@@ -173,7 +173,7 @@ if($SpendMyResources){
         '    {{{0}u, "{1}"}},' -f ([uint32]$entry.Value.id), $entry.Name.Replace('\','\\').Replace('"','\"')
     }
     [IO.File]::WriteAllLines((Join-Path $objects 'smr_extra_names.inc'), [string[]]$extraNames)
-    # The loader refuses packages outside this catalogue, so extra picks that need another one are hidden.
+    # Vanilla extra picks use this catalogue; the loader checks mod-added picks' packages at checkout.
     $packageCatalogue=(Get-Content -LiteralPath (Join-Path $project 'mappings\references.json') -Raw -Encoding UTF8 | ConvertFrom-Json).packages
     $packageLines=foreach($id in ($packageCatalogue.PSObject.Properties.Name | ForEach-Object {[Convert]::ToUInt64($_.Substring(2),16)} | Sort-Object)){
         '    UINT64_C(0x{0:X16}),' -f $id
@@ -247,7 +247,8 @@ if($SpendMyResources){
         'shop\shop_frontend.cpp','shop\frontend\widgets.cpp','shop\frontend\layout.cpp',
         'shop\frontend\config.cpp',
         'shop\frontend\kill_counter.cpp','shop\frontend\checkout.cpp','shop\frontend\destroyer_panel.cpp',
-        'shop\frontend\helldiver_panel.cpp','shop\frontend\equipment_panel.cpp','shop\frontend\exchange.cpp'
+        'shop\frontend\helldiver_panel.cpp','shop\frontend\equipment_panel.cpp','shop\frontend\stratagem_panel.cpp',
+        'shop\frontend\exchange.cpp'
     )|ForEach-Object {Join-Path $src $_}
     $frontend+=Join-Path $imgui 'misc\cpp\imgui_stdlib.cpp'
     $storage=@(
