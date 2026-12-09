@@ -40,6 +40,10 @@
       "A/M-23 EMS Mortar Sentry": {"reinforced": {"health_percent": null}},
       "A/MG-43 Machine Gun Sentry": {"reinforced": {"health_percent": null}},
       "A/MLS-4X Rocket Sentry": {"reinforced": {"health_percent": null}},
+      "EXO-45 Patriot Exosuit": {"up_armored": {"health_percent": 25}},
+      "EXO-49 Emancipator Exosuit": {"up_armored": {"health_percent": 25}},
+      "EXO-51 Lumberer Exosuit": {"up_armored": {"health_percent": 25}},
+      "EXO-55 Breakthrough Exosuit": {"up_armored": {"health_percent": 25}},
       "Eagle 110mm Rocket Pods": {"extra_eagle_use": {"extra_uses": null}},
       "Eagle 500kg Bomb": {"extra_eagle_use": {"extra_uses": null}},
       "Eagle Airstrike": {"extra_eagle_use": {"extra_uses": null}},
@@ -60,6 +64,10 @@
       "A/M-23 EMS Mortar Sentry": {"reinforced": -1},
       "A/MG-43 Machine Gun Sentry": {"reinforced": -1},
       "A/MLS-4X Rocket Sentry": {"reinforced": -1},
+      "EXO-45 Patriot Exosuit": {"up_armored": -1},
+      "EXO-49 Emancipator Exosuit": {"up_armored": -1},
+      "EXO-51 Lumberer Exosuit": {"up_armored": -1},
+      "EXO-55 Breakthrough Exosuit": {"up_armored": -1},
       "Eagle 110mm Rocket Pods": {"extra_eagle_use": -1},
       "Eagle 500kg Bomb": {"extra_eagle_use": -1},
       "Eagle Airstrike": {"extra_eagle_use": -1},
@@ -74,18 +82,29 @@
     "super_samples": 5,
     "laser_bonus_percent": 33,
     "laser_penalty_percent": 15,
-    "eagle_call_in_extra_seconds": 2,
+    "eagle_call_in_extra_seconds": 3,
     "eagle_follow_up_delay_ms": 750,
+    "eagle_follow_up_distance_min": 5,
+    "eagle_follow_up_distance_max": 10,
+    "eagle_follow_up_angle_min_degrees": 6,
+    "eagle_follow_up_angle_max_degrees": 12,
     "railcannon_follow_up_delay_ms": 2000,
     "effects": {
-      "Eagle 110mm Rocket Pods": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
-      "Eagle 500kg Bomb": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle 110mm Rocket Pods": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": 2000}},
+      "Eagle 500kg Bomb": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": 1250}},
       "Eagle Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
       "Eagle Cluster Bomb": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
       "Eagle Gas Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
       "Eagle Napalm Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
       "Eagle Smoke Strike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
-      "Eagle Strafing Run": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
+      "Eagle Strafing Run": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": 500}},
+      "EXO-45 Patriot Exosuit": {
+        "bolt_gun": {
+          "attack.primary.projectile": 202,
+          "weapon.fire_rate": 500,
+          "weapon.capacity": 750
+        }
+      },
       "Orbital Laser": {
         "damage": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
         "duration": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
@@ -94,14 +113,15 @@
       "Orbital Railcannon Strike": {"follow_up_strike": {"delay_ms": null}}
     },
     "sample_costs": {
-      "Eagle 110mm Rocket Pods": {"follow_up_run": -1},
-      "Eagle 500kg Bomb": {"follow_up_run": -1},
+      "Eagle 110mm Rocket Pods": {"follow_up_run": 10},
+      "Eagle 500kg Bomb": {"follow_up_run": 10},
       "Eagle Airstrike": {"follow_up_run": -1},
       "Eagle Cluster Bomb": {"follow_up_run": -1},
       "Eagle Gas Airstrike": {"follow_up_run": -1},
       "Eagle Napalm Airstrike": {"follow_up_run": -1},
       "Eagle Smoke Strike": {"follow_up_run": -1},
       "Eagle Strafing Run": {"follow_up_run": -1},
+      "EXO-45 Patriot Exosuit": {"bolt_gun": -1},
       "Orbital Laser": {"damage": -1, "duration": -1, "tracking": -1},
       "Orbital Railcannon Strike": {"follow_up_strike": -1}
     }

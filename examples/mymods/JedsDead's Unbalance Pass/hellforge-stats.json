@@ -889,7 +889,9 @@
     },
     "PLAS-1 Scorcher": {
       "weapon.fire_rate": 650,
-      "weapon.capacity": 40
+      "weapon.capacity": 40,
+      "explosion.primary.impact.damage.durable_damage": 50,
+      "explosion.primary.impact.damage.standard_damage": 50
     },
     "PLAS-101 Purifier": {
       "explosion.primary.impact.damage.status_1_strength": 20,

@@ -274,14 +274,34 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     draft.At("super").At("sample_costs").At("Eagle Airstrike").At("follow_up_run") = hfjson::Value::MakeNumber(3, true);
     draft.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run").At("call_in_extra_seconds") =
         hfjson::Value::MakeNumber(6.5, false);
-    for (const char* key : {"eagle_call_in_extra_seconds", "eagle_follow_up_delay_ms", "railcannon_follow_up_delay_ms"})
+    draft.At("super").At("effects").At("Eagle 110mm Rocket Pods").At("follow_up_run").At("delay_ms") = hfjson::Value{};
+    draft.At("super").At("sample_costs").At("Eagle 110mm Rocket Pods").At("follow_up_run") = hfjson::Value::MakeNumber(-1, true);
+    constexpr const char* patriot = "EXO-45 Patriot Exosuit";
+    draft.At("super").At("effects").Erase(patriot);
+    draft.At("elite").At("effects").Erase(patriot);
+    for (const char* key : {"eagle_call_in_extra_seconds", "eagle_follow_up_delay_ms", "railcannon_follow_up_delay_ms",
+            "eagle_follow_up_distance_min", "eagle_follow_up_distance_max", "eagle_follow_up_angle_min_degrees",
+            "eagle_follow_up_angle_max_degrees"})
         draft.At("super").Erase(key);
     CHECK(hfjson::WriteAtomically(userData + L"\\stratagem-upgrades.json", hfjson::Write(draft)));
     SmrEnsureConfigFiles(mod);
     CHECK(!SmrConfigAttention()[0] && ReadEditableConfig(name, draft, error));
     auto& super = draft.At("super");
-    CHECK(super.GetNumber("eagle_call_in_extra_seconds") == 2 &&
+    CHECK(super.GetNumber("eagle_call_in_extra_seconds") == 3 &&
         super.GetNumber("eagle_follow_up_delay_ms") == 750 && super.GetNumber("railcannon_follow_up_delay_ms") == 2000);
+    CHECK(super.GetNumber("eagle_follow_up_distance_min") == 5 && super.GetNumber("eagle_follow_up_distance_max") == 10 &&
+        super.GetNumber("eagle_follow_up_angle_min_degrees") == 6 && super.GetNumber("eagle_follow_up_angle_max_degrees") == 12);
+    super.At("eagle_follow_up_distance_min") = hfjson::Value::MakeNumber(-1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("super.eagle_follow_up_distance_min") != std::string::npos);
+    super.At("eagle_follow_up_distance_min") = hfjson::Value::MakeNumber(10.25, false);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("must not exceed eagle_follow_up_distance_max") != std::string::npos);
+    super.At("eagle_follow_up_distance_max") = hfjson::Value::MakeNumber(10.5, false);
+    super.At("eagle_follow_up_angle_max_degrees") = hfjson::Value::MakeNumber(181, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("super.eagle_follow_up_angle_max_degrees") != std::string::npos);
+    super.At("eagle_follow_up_angle_max_degrees") = hfjson::Value::MakeNumber(5, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("must not exceed eagle_follow_up_angle_max_degrees") != std::string::npos);
+    super.At("eagle_follow_up_angle_min_degrees") = super.At("eagle_follow_up_angle_max_degrees") =
+        hfjson::Value::MakeNumber(14.5, false);
     super.At("eagle_call_in_extra_seconds") = hfjson::Value::MakeNumber(3.5, false);
     super.At("eagle_follow_up_delay_ms") = hfjson::Value::MakeNumber(850.5, false);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("super.eagle_follow_up_delay_ms") != std::string::npos);
@@ -297,6 +317,12 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     costs.At("Orbital Laser").At("damage") = hfjson::Value::MakeNumber(12, true);
     draft.At("plus").Erase("effects");
     auto& effects = super.At("effects");
+    auto& bolt_gun = effects.At(patriot).At("bolt_gun");
+    CHECK(bolt_gun.GetNumber("attack.primary.projectile") == 202 && bolt_gun.GetNumber("weapon.fire_rate") == 500 &&
+        bolt_gun.GetNumber("weapon.capacity") == 750);
+    bolt_gun.At("weapon.capacity") = hfjson::Value::MakeNumber(2048, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("bolt_gun.weapon.capacity") != std::string::npos);
+    bolt_gun.At("weapon.capacity") = hfjson::Value::MakeNumber(750, true);
     auto& delay = effects.At("Orbital Railcannon Strike").At("follow_up_strike").At("delay_ms");
     delay = hfjson::Value::MakeNumber(0, true);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("follow_up_strike.delay_ms") != std::string::npos);
@@ -305,6 +331,10 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     eagle.At("delay_ms") = hfjson::Value::MakeNumber(750.5, false);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("Eagle Airstrike.follow_up_run.delay_ms") != std::string::npos);
     eagle.At("delay_ms") = hfjson::Value::MakeNumber(925, true);
+    eagle.At("eagle_follow_up_distance_min") = hfjson::Value::MakeNumber(2, true);
+    CHECK(!SaveEditableConfig(name, draft, error) &&
+        error.find("Eagle Airstrike.follow_up_run.eagle_follow_up_distance_min") != std::string::npos);
+    eagle.Erase("eagle_follow_up_distance_min");
     auto& laser = effects.At("Orbital Laser").At("tracking");
     laser.At("duration_percent") = hfjson::Value::MakeNumber(-1, true);
     laser.At("damage_percent") = hfjson::Value::MakeNumber(0, true);
@@ -315,8 +345,18 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     CHECK(ReadEditableConfig(name, seeded, error) && seeded.At("plus").Find("effects"));
     CHECK(tuning.eagle_uses == 2 && tuning.price[SMR_TIER_ELITE][REQUISITION_SLIPS] == 50 &&
         tuning.price[SMR_TIER_ELITE][RARE_SAMPLES] == 10);
+    CHECK(tuning.eagle_follow_up_distance_min == 10.25 && tuning.eagle_follow_up_distance_max == 10.5 &&
+        tuning.eagle_follow_up_angle_min_degrees == 14.5 && tuning.eagle_follow_up_angle_max_degrees == 14.5);
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
     {
+        if (kStratagemUpgrades[i].first[SMR_TIER_ELITE] == SMR_STRAT_EXOSUIT_HEALTH)
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_VALUE_AMOUNT) == 25);
+        if (kStratagemUpgrades[i].type == HF_STRATAGEM_EXO45_PATRIOT)
+        {
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_PROJECTILE) == 202);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_FIRE_RATE) == 500);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_CAPACITY) == 750);
+        }
         if (kStratagemUpgrades[i].type == HF_STRATAGEM_EAGLE_AIRSTRIKE)
         {
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT, SUPER_SAMPLES) == 3);

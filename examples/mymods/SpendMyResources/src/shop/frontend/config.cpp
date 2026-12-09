@@ -4,14 +4,16 @@
 #include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include <algorithm>
+#include <string_view>
 
 namespace editorapp
 {
 struct ConfigDraft
 {
     const char* name;
+    std::string tabLabel;
     hfjson::Value values, defaults;
-    std::string error, savedText, defaultText;
+    std::string error, savedText, defaultText, search;
     bool loaded = false;
     bool editable = false;
     bool dirty = false;
@@ -21,6 +23,21 @@ struct ConfigDraft
 static std::vector<ConfigDraft> drafts;
 
 void ResetConfigDrafts() { drafts.clear(); }
+
+static std::string ConfigTabLabel(const char* name)
+{
+    std::string label(name);
+    const auto extension = label.rfind('.');
+    if (extension != std::string::npos) label.erase(extension);
+    bool capitalize = true;
+    for (char& c : label)
+    {
+        if (c == '-') c = ' ';
+        else if (capitalize && c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        capitalize = c == ' ';
+    }
+    return label + "###" + name;
+}
 
 static bool ResetSettingButton(const hfjson::Value* original, bool modified)
 {
@@ -46,31 +63,56 @@ static void DiscardDeactivatedInput()
     GImGui->InputTextDeactivatedState.ID = 0;
 }
 
-static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults)
+static bool MatchesSetting(std::string_view name, std::string_view query)
+{
+    const auto fold = [](char c) { return c == '_' ? ' ' : ImToUpper(c); };
+    return std::search(name.begin(), name.end(), query.begin(), query.end(),
+        [fold](char left, char right) { return fold(left) == fold(right); }) != name.end();
+}
+
+static bool HasSettingMatch(const hfjson::Value& object, std::string_view query)
+{
+    return std::any_of(object.members.begin(), object.members.end(), [query](const auto& member) {
+        return MatchesSetting(member.first, query) || HasSettingMatch(member.second, query);
+    });
+}
+
+static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
+    std::string_view query, bool includeAll, bool& hasMatches)
 {
     bool changed = false;
     for (auto it = object.members.begin(); it != object.members.end();)
     {
         auto& member = *it;
-        ImGui::PushID(member.first.c_str());
         auto& value = member.second;
+        const bool matches = includeAll || MatchesSetting(member.first, query);
+        if (!matches && !HasSettingMatch(value, query))
+        {
+            ++it;
+            continue;
+        }
+        hasMatches = true;
+        ImGui::PushID(member.first.c_str());
         const auto* original = defaults ? defaults->Find(member.first) : nullptr;
+        const bool canInherit = original && (original->IsNull() || member.first == "delay_ms");
         bool remove = false;
         if (value.kind == hfjson::Value::Object)
         {
-            if (ImGui::TreeNode("section", "%s", member.first.c_str()))
+            // Show matching branches without changing their normal expansion state.
+            const auto flags = query.empty() ? ImGuiTreeNodeFlags_None : ImGuiTreeNodeFlags_Leaf;
+            if (ImGui::TreeNodeEx("section", flags, "%s", member.first.c_str()))
             {
-                const bool childChanged = DrawSettings(value, original);
+                const bool childChanged = DrawSettings(value, original, query, matches, hasMatches);
                 changed |= childChanged;
                 remove = childChanged && !original && value.members.empty();
                 ImGui::TreePop();
             }
         }
-        else if (value.kind == hfjson::Value::Number || (original && original->IsNull() && value.IsNull()))
+        else if (value.kind == hfjson::Value::Number || (canInherit && value.IsNull()))
         {
             constexpr ImGuiInputTextFlags flags = ImGuiInputTextFlags_CharsScientific | ImGuiInputTextFlags_AutoSelectAll;
             ImGui::SetNextItemWidth(UiPixels(125));
-            if (original && original->IsNull())
+            if (canInherit)
             {
                 if (ImGui::InputTextWithHint("##value", "Inherit", &value.text, flags))
                 {
@@ -170,6 +212,18 @@ static void DrawFileStatus(const ConfigDraft& draft, bool onShip)
     ImGui::EndChild();
 }
 
+static bool DrawSettingsSearch(std::string& search)
+{
+    const auto& style = ImGui::GetStyle();
+    ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Clear").x + 2 * style.FramePadding.x + style.ItemSpacing.x));
+    const bool changed = ImGui::InputTextWithHint("##settings-search", "Search settings...", &search);
+    ImGui::SameLine();
+    if (!ShopButton("Clear##settings-search", !search.empty())) return changed;
+    DiscardDeactivatedInput();
+    search.clear();
+    return true;
+}
+
 static void DrawFile(ConfigDraft& draft)
 {
     if (!draft.loaded)
@@ -189,14 +243,21 @@ static void DrawFile(ConfigDraft& draft)
     const bool resetFile = DrawFileToolbar(draft, onShip);
     DrawFileStatus(draft, onShip);
     if (!draft.editable) return;
+    if (DrawSettingsSearch(draft.search)) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
+    std::string_view query = draft.search;
+    while (!query.empty() && ImCharIsBlankA(query.front())) query.remove_prefix(1);
+    while (!query.empty() && ImCharIsBlankA(query.back())) query.remove_suffix(1);
     bool changed = false;
     if (ImGui::BeginChild("Settings fields"))
     {
         if (draft.values.members.empty())
             ImGui::TextWrapped("This file has no entries. Add entries to the JSON file with the game closed.");
         ImGui::BeginDisabled(!onShip);
-        changed = DrawSettings(draft.values, &draft.defaults);
+        bool hasMatches = false;
+        changed = DrawSettings(draft.values, &draft.defaults, query, query.empty(), hasMatches);
         ImGui::EndDisabled();
+        if (!query.empty() && !hasMatches && !draft.values.members.empty())
+            ImGui::TextUnformatted("No settings match your search.");
     }
     ImGui::EndChild();
     if (resetFile)
@@ -217,7 +278,7 @@ void ConfigFrame(float width, float height)
 {
     if (drafts.empty())
         for (size_t i = 0; const char* name = ConfigFileName(i); ++i)
-            drafts.push_back(ConfigDraft{name, {}, {}, {}, {}, {}});
+            drafts.push_back(ConfigDraft{name, ConfigTabLabel(name), {}, {}, {}, {}, {}, {}});
     const ShopTheme theme;
     ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(1020), width), std::min(UiPixels(700), height)), ImGuiCond_Always);
@@ -227,6 +288,7 @@ void ConfigFrame(float width, float height)
     {
         UiScaleControls();
         UiFontControls();
+        HostConfigSharing();
         if (ShopButton("Adjust panel positions", true)) OpenLayout();
         ImGui::SameLine();
         ImGui::TextWrapped("%s or Esc closes settings and discards unsaved edits.", LayoutKeyLabel());
@@ -234,7 +296,7 @@ void ConfigFrame(float width, float height)
         ImGui::Separator();
         if (ImGui::BeginTabBar("Configuration files", ImGuiTabBarFlags_FittingPolicyScroll))
         {
-            if (ImGui::BeginTabItem("ui-layout.json"))
+            if (ImGui::BeginTabItem("Shortcuts###ui-layout.json"))
             {
                 ImGui::TextUnformatted("Shortcut changes apply immediately.");
                 LayoutShortcuts();
@@ -243,9 +305,9 @@ void ConfigFrame(float width, float height)
             for (auto& draft : drafts)
             {
                 // Reserve the dirty marker's width even when a file has no pending edits.
-                ImGui::SetNextItemWidth(ImGui::TabItemCalcSize(draft.name, true).x);
+                ImGui::SetNextItemWidth(ImGui::TabItemCalcSize(draft.tabLabel.c_str(), true).x);
                 const auto flags = draft.dirty ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
-                if (!ImGui::BeginTabItem(draft.name, nullptr, flags)) continue;
+                if (!ImGui::BeginTabItem(draft.tabLabel.c_str(), nullptr, flags)) continue;
                 DrawFile(draft);
                 ImGui::EndTabItem();
             }

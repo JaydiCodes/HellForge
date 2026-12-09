@@ -38,7 +38,6 @@ static void ExchangeArrow(int count)
 void Frame(ImDrawList*, float width, float height, float)
 {
     const ConfigReadGuard configRead;
-    if (shopOpen) return;
     const ShopTheme theme;
     PreparePanel(PositionPanel::Exchange, width, height);
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(width, height));
@@ -50,6 +49,7 @@ void Frame(ImDrawList*, float width, float height, float)
         ImGui::TextUnformatted("Currency exchange (ship only)");
         ImGui::SameLine();
         ImGui::TextDisabled("%s moves panels", LayoutKeyLabel());
+        if (shopOpen) ImGui::TextDisabled("%s or Esc returns to checkout", hf_overlay_key_label);
         SmrCurrency currencies[CURRENCY_COUNT] = {};
         int count = 0;
         bool ready = true, pending = false;
@@ -124,10 +124,6 @@ void Frame(ImDrawList*, float width, float height, float)
     }
     TrackPanel(PositionPanel::Exchange);
     ImGui::End();
-    if (!visible || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-    {
-        closeWindow();
-        exchangeOpen = false;
-    }
+    if (!visible || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) CloseExchange();
 }
 }

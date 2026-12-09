@@ -1,0 +1,13 @@
+- **Pelican Stratagems**
+    - Booster to call down loitering pelican for 20 minutes (Squad wide)
+        - Cooldown 8 minutes
+    	- Once loitering, extra strategems become available
+        	- pelican transport A to B
+            	- Strat at location causes it to land there
+            	- Once boarded, asks for map ping from caller to land at location
+        	- Dismiss
+            	- Dismissing should check time remaining and reduce that percentage left of the cooldown
+                	- Example, 10 minute dismiss means 50% reduced cooldown means 4 minutes
+        	- Attack location
+        	- Loiter at caller
+        	- Loiter squad middle position

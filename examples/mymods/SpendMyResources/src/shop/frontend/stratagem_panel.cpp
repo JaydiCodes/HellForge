@@ -15,8 +15,10 @@ static constexpr struct {
     {"DMG", "Damage", "Tunes the laser for damage, changing its duration and tracking speed."},
     {"DUR", "Duration", "Tunes the laser for sustained fire, changing its damage and tracking speed."},
     {"TRK", "Tracking", "Tunes the laser for target tracking, changing its damage and duration."},
-    {"2X", "Follow-up Strike", "Calls another Railcannon Strike at the same location. Solo only."},
-    {"2X", "Follow-up Run", "Calls another Eagle pass with a shifted target and heading. Solo only."},
+    {"2X", "Follow-up Strike", "Calls another Railcannon Strike at the same location when your beacon activates."},
+    {"2X", "Follow-up Run", "Calls another Eagle pass with a shifted target and heading after your beacon activates."},
+    {"HP", "Up armored", "Increases the exosuit's main health without changing its individual damage zones."},
+    {"BLT", "Bolt Gun", "Retunes the Patriot's right gun to fire Bolt Pistol rounds by default."},
 };
 
 const char* StratagemEffectName(SmrStratagemEffect effect)
@@ -34,6 +36,12 @@ static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect
             row.type == HF_STRATAGEM_ALAS98_LASER_SENTRY ? "heat" : "ammo");
         break;
     case SMR_STRAT_HEALTH: ImGui::TextWrapped("+%g%% health", amount); break;
+    case SMR_STRAT_EXOSUIT_HEALTH: ImGui::TextWrapped("+%g%% main health", amount); break;
+    case SMR_STRAT_PATRIOT_BOLT_GUN:
+        ImGui::TextWrapped("Right gun: projectile %g, %g rounds per minute, %g round capacity.", amount,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_FIRE_RATE),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_CAPACITY));
+        break;
     case SMR_STRAT_EAGLE_USE:
         ImGui::TextWrapped("+%g use%s at deployment and after each rearm", amount, amount == 1 ? "" : "s");
         break;
@@ -58,10 +66,14 @@ static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect
     }
 }
 
-static bool SoloRequired(const SmrStratagemStatus& status, const SmrStratagemRow& row, SmrStratagemEffect effect)
+static const char* StratagemUnavailable(const SmrStratagemStatus& status, const SmrStratagemRow& row,
+    SmrStratagemEffect effect)
 {
-    return (effect == SMR_STRAT_RAILCANNON_REPEAT && !status.railcannon_available) ||
-        (effect == SMR_STRAT_EAGLE_REPEAT && !row.eagle_repeat_available);
+    if (effect == SMR_STRAT_RAILCANNON_REPEAT && !status.railcannon_available)
+        return "Railcannon follow-up is unavailable.";
+    if (effect == SMR_STRAT_EAGLE_REPEAT && !row.eagle_repeat_available)
+        return "Eagle follow-up is unavailable.";
+    return nullptr;
 }
 
 static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row, SmrHelldiverTier tier, bool pending,
@@ -88,7 +100,8 @@ static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row
             else ImGui::SetCursorPosX(tileX);
         }
         const auto pick = selected == effect ? SMR_STRAT_NONE : effect;
-        const bool enabled = status.available && !pending && !purchased && (!pick || !SoloRequired(status, row, effect));
+        const bool enabled = status.available && !pending && !purchased &&
+            (!pick || !StratagemUnavailable(status, row, effect));
         ImGui::BeginDisabled(!enabled);
         const bool pressed = UpgradeTile(kEffects[effect].label, side, purchased == effect || selected == effect);
         if (pressed && enabled && SmrSelectStratagem(mod, row.type, tier, pick)) selected = pick;
@@ -133,7 +146,8 @@ static void StratagemDetails(const SmrStratagemStatus& status, const SmrStratage
     if (UpgradeStatsToggle(upgradeDetailViews.stratagemStats)) StratagemStats(row, effect, status.tuning);
     else ImGui::TextWrapped("%s", kEffects[effect].description);
     ImGui::Separator();
-    if (SoloRequired(status, row, effect)) ImGui::TextWrapped("Requires a supported solo session.");
+    if (const char* unavailable = StratagemUnavailable(status, row, effect))
+        ImGui::TextWrapped("%s", unavailable);
     const auto purchased = row.purchased[tier], selected = row.selected[tier];
     if (purchased) ImGui::TextWrapped("Already purchased: %s", StratagemEffectName(purchased));
     else

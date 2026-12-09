@@ -29,6 +29,7 @@ static bool shortcutSaveFailed;
 static bool positionSaveFailed;
 static bool scaleSaveFailed;
 static bool fontSaveFailed;
+static bool shareHostConfig, sharingSaveFailed;
 enum class FontSizeStatus { Ready, Invalid, SaveFailed };
 static FontSizeStatus fontSizeStatus;
 static constexpr int kScaleStep = 5;
@@ -97,6 +98,7 @@ void InitPanelPositions()
     hf_overlay_key_label = "F2";
     layoutHotkey = VK_F3;
     scaleSaveFailed = fontSaveFailed = false;
+    sharingSaveFailed = false;
     fontSizeStatus = FontSizeStatus::Ready;
     const auto folder = SmrUserDataFolder();
     if (!folder.empty()) panelPositionsPath = folder + L"\\ui-layout.json";
@@ -152,6 +154,8 @@ void LoadPanelPositions()
     if (panelPositionsLoaded) return;
     panelPositionsLoaded = true;
     display = {};
+    shareHostConfig = false;
+    SmrSetHostConfigSharing(false);
     if (panelPositionsPath.empty()) return;
 
     std::string text, why;
@@ -180,6 +184,12 @@ void LoadPanelPositions()
     hf_overlay_key_label = FindShortcut(exchangeKey)->label;
     layoutHotkey = layoutKey;
     display = {ReadUiScale(document), ReadUiFont(document), ReadUiFontPixels(document)};
+    if (const auto* share = document.Find("share_host_config"))
+    {
+        if (share->kind == hfjson::Value::Bool) shareHostConfig = share->boolean;
+        else if (api->log) api->log(mod, "Spend My Resources host settings sharing is invalid; leaving it off.");
+        SmrSetHostConfigSharing(shareHostConfig);
+    }
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
         const hfjson::Value* value = document.Find(PositionName(static_cast<PositionPanel>(i)));
@@ -191,7 +201,8 @@ void LoadPanelPositions()
     }
 }
 
-static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettings selected)
+static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettings selected,
+    bool share = shareHostConfig)
 {
     if (panelPositionsPath.empty())
     {
@@ -211,6 +222,7 @@ static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettin
     document.At("layout_key") = hfjson::Value::MakeString(FindShortcut(layoutKey)->label);
     document.At("scale_percent") = hfjson::Value::MakeNumber(selected.percent, true);
     document.At("font") = hfjson::Value::MakeString(kUiFonts[selected.font].label);
+    if (share) document.At("share_host_config") = hfjson::Value::MakeBool(true);
     if (selected.fontPixels) document.At("font_size_px") = hfjson::Value::MakeNumber(selected.fontPixels, true);
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i)
     {
@@ -229,6 +241,28 @@ static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettin
 void SavePanelPositions()
 {
     positionSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, display);
+}
+
+void HostConfigSharing()
+{
+    bool share = shareHostConfig;
+    HfSession session{};
+    if (api->session) api->session(mod, &session);
+    ImGui::BeginDisabled(session.role == HF_SESSION_JOINER);
+    if (ImGui::Checkbox("Share gameplay settings when hosting", &share))
+    {
+        sharingSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, display, share);
+        if (!sharingSaveFailed)
+        {
+            shareHostConfig = share;
+            SmrSetHostConfigSharing(share);
+        }
+    }
+    ImGui::SetItemTooltip("Shares saved prices, exchange rates, kill rewards, and upgrades. Wallets and local files are not shared.");
+    ImGui::EndDisabled();
+    if (sharingSaveFailed)
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save host sharing. Previous setting kept.");
+    if (SmrUsingHostConfig()) ImGui::TextDisabled("Playing with the host's gameplay settings.");
 }
 
 bool SetShortcut(bool exchange, unsigned key)

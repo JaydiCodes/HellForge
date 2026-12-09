@@ -11,13 +11,13 @@
 #include "../gameplay/equipment_catalog.h"
 #include "../gameplay/stratagem_catalog.h"
 
-static int ReadUpgradeConfig(const std::wstring& path, SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT],
+static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT],
     char* result, size_t size)
 {
     using namespace hfjson;
     Value document;
-    std::string text, why;
-    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why))
+    std::string why;
+    if (!Parse(text, &document, &why))
     {
         snprintf(result, size, "%s", why.c_str());
         return 0;
@@ -115,10 +115,11 @@ static int ReadUpgradeConfig(const std::wstring& path, SmrUpgradeTuning tuning[S
     return 1;
 }
 
-extern "C" int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* result, size_t size)
+extern "C" int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* result, size_t size,
+    const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(L"destroyer-upgrades.json", result, size);
-    return !path.empty() && ReadUpgradeConfig(path, tuning, result, size);
+    return LoadGameplayFile(L"destroyer-upgrades.json", input, result, size, [&](const auto& text)
+        { return ReadUpgradeConfig(text, tuning, result, size); });
 }
 
 static bool ReadConfigNumber(const hfjson::Value& value, double min, double max, bool whole, double* number)
@@ -145,12 +146,12 @@ static bool ReadSampleOverride(const hfjson::Value* value, SmrSampleOverride& co
 
 static constexpr const char* kSampleCostRange = " must be -1 (inherit) or a whole number from 0 to 4294967295.";
 
-static int ReadExchangeRates(const std::wstring& path, unsigned points[CURRENCY_COUNT], char* result, size_t size)
+static int ReadExchangeRates(const std::string& text, unsigned points[CURRENCY_COUNT], char* result, size_t size)
 {
     using namespace hfjson;
     Value document;
-    std::string text, why;
-    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why))
+    std::string why;
+    if (!Parse(text, &document, &why))
     {
         snprintf(result, size, "%s", why.c_str());
         return 0;
@@ -176,19 +177,19 @@ static int ReadExchangeRates(const std::wstring& path, unsigned points[CURRENCY_
     return 1;
 }
 
-extern "C" int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size)
+extern "C" int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size, const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(L"exchange-rates.json", result, size);
-    return !path.empty() && ReadExchangeRates(path, points, result, size);
+    return LoadGameplayFile(L"exchange-rates.json", input, result, size, [&](const auto& text)
+        { return ReadExchangeRates(text, points, result, size); });
 }
 
-static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuning[SMR_PERK_COUNT],
+static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tuning[SMR_PERK_COUNT],
     char* result, size_t size)
 {
     using namespace hfjson;
     Value document;
-    std::string text, why;
-    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why))
+    std::string why;
+    if (!Parse(text, &document, &why))
     {
         snprintf(result, size, "%s", why.c_str());
         return 0;
@@ -375,10 +376,11 @@ static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning tuni
     return 1;
 }
 
-extern "C" int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT], char* result, size_t size)
+extern "C" int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT], char* result, size_t size,
+    const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(L"helldiver-upgrades.json", result, size);
-    return !path.empty() && ReadHelldiverConfig(path, tuning, result, size);
+    return LoadGameplayFile(L"helldiver-upgrades.json", input, result, size, [&](const auto& text)
+        { return ReadHelldiverConfig(text, tuning, result, size); });
 }
 
 static bool EquipmentObject(const hfjson::Value& value, const std::string& path, std::string& why)
@@ -484,17 +486,17 @@ static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGro
     return true;
 }
 
-static int ReadEquipmentConfig(const std::wstring& path, SmrEquipmentGroup* groups, size_t count,
+static int ReadEquipmentConfig(const std::string& text, SmrEquipmentGroup* groups, size_t count,
     char* result, size_t size)
 {
     using namespace hfjson;
     Value document;
-    std::string text, why;
+    std::string why;
     constexpr const char* tiers[SMR_TIER_COUNT] = {"plus", "elite", "super"};
     EquipmentPrices prices;
     std::vector<bool> seen(count);
     EquipmentValues values;
-    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why) ||
+    if (!Parse(text, &document, &why) ||
         !EquipmentObject(document, "equipment", why)) goto failed;
     for (const auto& weapon : document.members)
     {
@@ -528,10 +530,11 @@ failed:
     return 0;
 }
 
-extern "C" int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size)
+extern "C" int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size,
+    const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(L"equipment-upgrades.json", result, size);
-    return !path.empty() && ReadEquipmentConfig(path, groups, count, result, size);
+    return LoadGameplayFile(L"equipment-upgrades.json", input, result, size, [&](const auto& text)
+        { return ReadEquipmentConfig(text, groups, count, result, size); });
 }
 
 static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemEffect effect, const std::string& path,
@@ -547,7 +550,8 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         bool whole = false;
     } fields[] = {
         {"ammo_percent", 1u << SMR_STRAT_AMMO, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
-        {"health_percent", 1u << SMR_STRAT_HEALTH, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
+        {"health_percent", (1u << SMR_STRAT_HEALTH) | (1u << SMR_STRAT_EXOSUIT_HEALTH),
+            SMR_STRAT_VALUE_AMOUNT, 0, 1000},
         {"extra_uses", 1u << SMR_STRAT_EAGLE_USE, SMR_STRAT_VALUE_AMOUNT, 1, 100, true},
         {"damage_percent", laser, SMR_STRAT_VALUE_AMOUNT, -99, 1000},
         {"duration_percent", laser, SMR_STRAT_VALUE_DURATION, -99, 1000},
@@ -555,6 +559,9 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         {"delay_ms", 1u << SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT, 1, 86400000, true},
         {"call_in_extra_seconds", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_AMOUNT, 0, 60},
         {"delay_ms", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DURATION, 1, 86400000, true},
+        {"attack.primary.projectile", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_PROJECTILE, 1, UINT16_MAX, true},
+        {"weapon.fire_rate", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_FIRE_RATE, 1, INT32_MAX},
+        {"weapon.capacity", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_CAPACITY, 1, 2047, true},
     };
     if (!EquipmentObject(object, path, why)) return false;
     for (const auto& value : object.members)
@@ -584,7 +591,8 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
     bool effectValues, SmrStratagemTuning& tuning, std::string& why)
 {
     constexpr const char* effects[SMR_STRAT_EFFECT_COUNT] = {
-        "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike", "follow_up_run"
+        "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike",
+        "follow_up_run", "up_armored", "bolt_gun"
     };
     if (!EquipmentObject(object, path, why)) return false;
     for (const auto& stratagem : object.members)
@@ -623,11 +631,11 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
     return true;
 }
 
-static int ReadStratagemConfig(const std::wstring& path, SmrStratagemTuning* tuning, char* result, size_t size)
+static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuning, char* result, size_t size)
 {
     using namespace hfjson;
     Value document;
-    std::string text, why;
+    std::string why;
     constexpr const char* tiers[] = {"plus", "elite", "super"};
     constexpr struct {
         const char* key;
@@ -643,11 +651,17 @@ static int ReadStratagemConfig(const std::wstring& path, SmrStratagemTuning* tun
         {"laser_penalty_percent", SMR_TIER_SUPER, 0, 99, &SmrStratagemTuning::laser_penalty_percent},
         {"eagle_call_in_extra_seconds", SMR_TIER_SUPER, 0, 60, &SmrStratagemTuning::eagle_call_in_extra_seconds},
         {"eagle_follow_up_delay_ms", SMR_TIER_SUPER, 1, 86400000, &SmrStratagemTuning::eagle_follow_up_delay_ms, true},
+        {"eagle_follow_up_distance_min", SMR_TIER_SUPER, 0, FLT_MAX, &SmrStratagemTuning::eagle_follow_up_distance_min},
+        {"eagle_follow_up_distance_max", SMR_TIER_SUPER, 0, FLT_MAX, &SmrStratagemTuning::eagle_follow_up_distance_max},
+        {"eagle_follow_up_angle_min_degrees", SMR_TIER_SUPER, 0, 180,
+            &SmrStratagemTuning::eagle_follow_up_angle_min_degrees},
+        {"eagle_follow_up_angle_max_degrees", SMR_TIER_SUPER, 0, 180,
+            &SmrStratagemTuning::eagle_follow_up_angle_max_degrees},
         {"railcannon_follow_up_delay_ms", SMR_TIER_SUPER, 1, 86400000,
             &SmrStratagemTuning::railcannon_follow_up_delay_ms, true},
     };
     SmrStratagemTuning loaded = {};
-    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why) ||
+    if (!Parse(text, &document, &why) ||
         !EquipmentObject(document, "stratagems", why))
     {
         snprintf(result, size, "%s", why.c_str());
@@ -712,51 +726,59 @@ static int ReadStratagemConfig(const std::wstring& path, SmrStratagemTuning* tun
             return 0;
         }
     }
+    if (loaded.eagle_follow_up_distance_min > loaded.eagle_follow_up_distance_max)
+    {
+        snprintf(result, size, "super.eagle_follow_up_distance_min must not exceed eagle_follow_up_distance_max.");
+        return 0;
+    }
+    if (loaded.eagle_follow_up_angle_min_degrees > loaded.eagle_follow_up_angle_max_degrees)
+    {
+        snprintf(result, size, "super.eagle_follow_up_angle_min_degrees must not exceed eagle_follow_up_angle_max_degrees.");
+        return 0;
+    }
     *tuning = loaded;
     if (size) result[0] = '\0';
     return 1;
 }
 
-extern "C" int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size)
+extern "C" int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size, const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(L"stratagem-upgrades.json", result, size);
-    return !path.empty() && ReadStratagemConfig(path, tuning, result, size);
+    return LoadGameplayFile(L"stratagem-upgrades.json", input, result, size, [&](const auto& text)
+        { return ReadStratagemConfig(text, tuning, result, size); });
 }
 
-bool ValidateConfigFile(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides)
+static bool ValidateGameplayText(const char* name, const std::string& text, char* result, size_t size)
 {
-    if (!strcmp(name, "prices.json") || !strcmp(name, "kill-rewards.json"))
-        return ValidatePriceConfig(name, path, result, size, validateOverrides);
     if (!strcmp(name, "destroyer-upgrades.json"))
     {
         SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT];
-        return ReadUpgradeConfig(path, tuning, result, size) != 0;
+        return ReadUpgradeConfig(text, tuning, result, size) != 0;
     }
     if (!strcmp(name, "helldiver-upgrades.json"))
     {
         SmrHelldiverTuning tuning[SMR_PERK_COUNT];
-        return ReadHelldiverConfig(path, tuning, result, size) != 0;
+        return ReadHelldiverConfig(text, tuning, result, size) != 0;
     }
     if (!strcmp(name, "equipment-upgrades.json"))
-        return ReadEquipmentConfig(path, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, size) != 0;
+        return ReadEquipmentConfig(text, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, size) != 0;
     if (!strcmp(name, "stratagem-upgrades.json"))
     {
         SmrStratagemTuning tuning;
-        return ReadStratagemConfig(path, &tuning, result, size) != 0;
+        return ReadStratagemConfig(text, &tuning, result, size) != 0;
     }
     if (!strcmp(name, "exchange-rates.json"))
     {
         unsigned points[CURRENCY_COUNT];
-        return ReadExchangeRates(path, points, result, size) != 0;
+        return ReadExchangeRates(text, points, result, size) != 0;
     }
     hfjson::Value document;
-    std::string text, why;
-    if (!hfjson::ReadFile(path, &text, &why) || !hfjson::Parse(text, &document, &why) ||
-        document.kind != hfjson::Value::Object)
+    std::string why;
+    if (!hfjson::Parse(text, &document, &why) || document.kind != hfjson::Value::Object)
     {
         snprintf(result, size, "Expected a modded-content object: %s", why.c_str());
         return false;
     }
+
     for (const auto& mod : document.members)
     {
         if (mod.second.kind != hfjson::Value::Object) goto invalid;
@@ -778,4 +800,12 @@ bool ValidateConfigFile(const char* name, const std::wstring& path, char* result
 invalid:
     snprintf(result, size, "Invalid modded-content category or value.");
     return false;
+}
+
+bool ValidateConfigFile(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides)
+{
+    if (!strcmp(name, "prices.json") || !strcmp(name, "kill-rewards.json"))
+        return ValidatePriceConfig(name, path, result, size, validateOverrides);
+    return ReadConfigPath(path, result, size, [&](const auto& text)
+        { return ValidateGameplayText(name, text, result, size); }) != 0;
 }

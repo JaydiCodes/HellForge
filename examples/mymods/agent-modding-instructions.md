@@ -12,8 +12,8 @@ If the user gives instruction on things to change, assume that they know what th
 
 Do not edit:
 - README.md files without explicit instruction to do so.
-- Design.md
-- Changelog.md
+- Design.md files
+- Any .md files outside of mymods folder
 - Any main hellforge files causing a backend rebuild to be required to use the mod
 
 Reference the DESIGN.md files when ideas or choices from the developer are considered.

@@ -10,6 +10,17 @@ static struct {
     SmrConfigApplyState state;
     char message[384];
 } config_apply[CONFIG_COUNT];
+static char local_config[CONFIG_COUNT][SMR_CONFIG_SHARE_BYTES + 1];
+static unsigned local_config_revision;
+static volatile LONG share_host_config, using_host_config;
+
+void SmrSetHostConfigSharing(int enabled) { InterlockedExchange(&share_host_config, enabled != 0); }
+int SmrUsingHostConfig(void) { return InterlockedCompareExchange(&using_host_config, 0, 0) != 0; }
+
+static SmrConfigInput ConfigCapture(size_t file)
+{
+    return (SmrConfigInput){NULL, local_config[file]};
+}
 
 /* Only the game thread queues and applies overrides; the saved files remain the base layer. */
 typedef struct SessionValue { unsigned amount; int set; } SessionValue;
@@ -98,7 +109,7 @@ static unsigned* ConfigValue(size_t file, size_t i)
     return i < ENEMY_COUNT ? &enemy_value[i] : &modded_enemies[i - ENEMY_COUNT].value;
 }
 
-static int ReloadValues(size_t file, char* detail, size_t size)
+static int ReloadValues(size_t file, char* detail, size_t size, const SmrConfigInput* input)
 {
     const char* names[SMR_MAX_RESTRICTED_ITEMS + ENEMY_COUNT + SMR_MAX_MODDED_ENEMIES];
     const char* enemy_titles[SMR_MAX_MODDED_ENEMIES];
@@ -113,28 +124,29 @@ static int ReloadValues(size_t file, char* detail, size_t size)
         names[i] = ConfigValueKey(file, i);
         values[i] = i < builtin ? 0 : prices ? declared_prices[i] : declared_rewards[i - ENEMY_COUNT];
     }
-    if (!SmrLoadLiveValues(prices, names, values, count, builtin, prices ? NULL : enemy_titles, detail, size)) return 0;
+    if (!SmrLoadLiveValues(prices, names, values, count, builtin, prices ? NULL : enemy_titles, detail, size, input))
+        return 0;
     for (size_t i = 0; i < count; ++i) *ConfigValue(file, i) = values[i];
     return 1;
 }
 
-static int ReloadConfig(size_t i, char* detail, size_t size)
+static int ReloadConfig(size_t i, char* detail, size_t size, const SmrConfigInput* input)
 {
     switch (i)
     {
     case CONFIG_PRICES:
     case CONFIG_KILLS:
-        return ReloadValues(i, detail, size);
+        return ReloadValues(i, detail, size, input);
     case CONFIG_EXCHANGE:
-        return SmrLoadExchangeRates(exchange_points, detail, size);
+        return SmrLoadExchangeRates(exchange_points, detail, size, input);
     case CONFIG_DESTROYER:
-        return SmrLoadUpgradeConfig(upgrade_tuning, detail, size);
+        return SmrLoadUpgradeConfig(upgrade_tuning, detail, size, input);
     case CONFIG_HELLDIVER:
-        return SmrLoadHelldiverConfig(helldiver_tuning, detail, size);
+        return SmrLoadHelldiverConfig(helldiver_tuning, detail, size, input);
     case CONFIG_EQUIPMENT:
-        return SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, size);
+        return SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, size, input);
     case CONFIG_STRATAGEM:
-        return SmrLoadStratagemConfig(&stratagem_tuning, detail, size);
+        return SmrLoadStratagemConfig(&stratagem_tuning, detail, size, input);
     default:
         snprintf(detail, size, "This configuration requires a game restart.");
         return 0;
@@ -158,6 +170,7 @@ static int ApplySavedConfig(size_t i, HfMod* mod)
 {
     int applied = 0;
     char detail[256] = "";
+    const SmrConfigInput input = ConfigCapture(i);
     if ((i == CONFIG_HELLDIVER && !helldiver_config_loaded) ||
         (i == CONFIG_KILLS && !kill_rewards_ready))
     {
@@ -165,8 +178,9 @@ static int ApplySavedConfig(size_t i, HfMod* mod)
         snprintf(config_apply[i].message, sizeof config_apply[i].message,
             "Saved. Restart the game to enable hooks unavailable at startup.");
     }
-    else if (ReloadConfig(i, detail, sizeof detail))
+    else if (ReloadConfig(i, detail, sizeof detail, &input))
     {
+        ++local_config_revision;
         if (i == CONFIG_EQUIPMENT) equipment_config_loaded = 1;
         if (i == CONFIG_STRATAGEM) stratagem_config_loaded = 1;
         config_apply[i].state = SMR_CONFIG_APPLIED;
@@ -183,12 +197,15 @@ static int ApplySavedConfig(size_t i, HfMod* mod)
     return applied;
 }
 
+#include "host_config.c"
+
 static void ApplyPendingConfigs(HfMod* mod)
 {
     AcquireSRWLockShared(&shop_lock);
     int pending = 0;
     for (size_t i = 0; i < CONFIG_COUNT; ++i) pending |= config_apply[i].state == SMR_CONFIG_PENDING;
     ReleaseSRWLockShared(&shop_lock);
+    UpdateHostConfig(mod);
     if (!pending && !session_pending) return;
 
     /* Renderers retain pointers into the catalogues for a whole frame. Lock them before shop state. */
@@ -215,7 +232,9 @@ static void ApplyPendingConfigs(HfMod* mod)
             session_pending &= ~bit;
             continue;
         }
-        if (!ContentCatalogueReady())
+        if (SmrUsingHostConfig())
+            wait = "Saved. Your settings apply after the host stops sharing or you leave the lobby.";
+        else if (!ContentCatalogueReady())
             wait = "Saved. Waiting for the mod content catalogue.";
         else if (HF_API(mod)->game_state(mod) != HF_STATE_SHIP)
             wait = "Saved. Waiting until you return to the ship.";

@@ -114,13 +114,13 @@ static void MissionEndTelemetry(uint64_t player, const uint8_t* outcome, uint8_t
     if (send_mission_end) send_mission_end(player, outcome, r8, r9);
 }
 
-static int InitKillRewards(HfMod* mod)
+static int InitKillRewards(HfMod* mod, const SmrConfigInput* input)
 {
     const HfApi* api = HF_API(mod);
     const char* names[ENEMY_COUNT];
     char detail[256] = "";
     for (size_t i = 0; i < ENEMY_COUNT; ++i) names[i] = kEnemies[i].name;
-    if (!SmrLoadKillRewards(names, enemy_value, ENEMY_COUNT, detail, sizeof detail))
+    if (!SmrLoadKillRewards(names, enemy_value, ENEMY_COUNT, detail, sizeof detail, input))
     {
         api->log(mod, "Cannot load kill-rewards.json: %s Kill rewards disabled.", detail);
         return 0;

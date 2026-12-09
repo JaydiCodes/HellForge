@@ -82,7 +82,7 @@ static void UpdateShop(HfMod* mod, float dt)
     ExtraSlotTick(mod, dt);
     HelldiverTick(mod, dt);
     RailcannonTick(mod);
-    EagleTick(mod);
+    EagleTick(mod, &stratagem_tuning);
     KillsTick(mod);
     ApplyPendingConfigs(mod);
     if (shop_failed) return;
@@ -102,6 +102,7 @@ static void UpdateShop(HfMod* mod, float dt)
         inventory_remove = (void (*)(uintptr_t, uint32_t, uint32_t))(game + 0x136F5E0);
         inventory_add = (void (*)(uintptr_t, uint32_t, uint32_t, uint32_t, const char*, int))(game + 0x136EF80);
         InitExtraSlot(mod);
+        InitPickerFilter(mod);
     }
     if (!InstallReadyGate(mod))
     {

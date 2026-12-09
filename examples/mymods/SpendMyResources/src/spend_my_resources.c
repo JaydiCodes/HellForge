@@ -7,6 +7,7 @@
 #include "gameplay/loadout.c"
 #include "gameplay/kill_rewards.c"
 #include "gameplay/extra_slot.c"
+#include "gameplay/picker_filter.c"
 #include "gameplay/destroyer.c"
 #include "gameplay/helldiver.c"
 #include "gameplay/equipment.c"
@@ -38,7 +39,8 @@ static void ContentReady(HfMod* mod, HfEvent event, void* user)
     else
         api->log(mod, "%s", detail);
 
-    kill_rewards_ready = InitKillRewards(mod);
+    const SmrConfigInput input = ConfigCapture(CONFIG_KILLS);
+    kill_rewards_ready = InitKillRewards(mod, &input);
     InterlockedExchange(&content_ready, 1);
 }
 
@@ -62,7 +64,8 @@ int SmrInit(const HfApi* api, HfMod* mod)
     const char* names[PRICE_COUNT];
     unsigned prices[PRICE_COUNT];
     for (size_t i = 0; i < PRICE_COUNT; ++i) names[i] = kLoadoutPrices[i].name;
-    if (!SmrLoadPrices(names, prices, PRICE_COUNT, detail, sizeof detail))
+    const SmrConfigInput prices_input = ConfigCapture(CONFIG_PRICES);
+    if (!SmrLoadPrices(names, prices, PRICE_COUNT, detail, sizeof detail, &prices_input))
     {
         api->log(mod, "Cannot load prices.json: %s Shop not enabled.", detail);
         if (SmrConfigAttention()[0])
@@ -74,27 +77,33 @@ int SmrInit(const HfApi* api, HfMod* mod)
     }
     for (size_t i = 0; i < PRICE_COUNT; ++i) kLoadoutPrices[i].requisition = prices[i];
     api->log(mod, "Loaded prices.json (%u built-in items).", (unsigned)PRICE_COUNT);
-    if (!SmrLoadExchangeRates(exchange_points, detail, sizeof detail))
+    const SmrConfigInput exchange_input = ConfigCapture(CONFIG_EXCHANGE);
+    if (!SmrLoadExchangeRates(exchange_points, detail, sizeof detail, &exchange_input))
         api->log(mod, "Cannot load exchange-rates.json: %s Using default exchange rates.", detail);
     else
         api->log(mod, "Loaded exchange-rates.json.");
     detail[0] = '\0';
-    if (!SmrLoadUpgradeConfig(upgrade_tuning, detail, sizeof detail))
+    const SmrConfigInput destroyer_input = ConfigCapture(CONFIG_DESTROYER);
+    if (!SmrLoadUpgradeConfig(upgrade_tuning, detail, sizeof detail, &destroyer_input))
         api->log(mod, "Cannot load destroyer-upgrades.json: %s Destroyer upgrades disabled.", detail);
     else
         api->log(mod, "Loaded destroyer-upgrades.json.%s%s", detail[0] ? " " : "", detail);
     detail[0] = '\0';
-    helldiver_config_loaded = SmrLoadHelldiverConfig(helldiver_tuning, detail, sizeof detail);
+    const SmrConfigInput helldiver_input = ConfigCapture(CONFIG_HELLDIVER);
+    helldiver_config_loaded = SmrLoadHelldiverConfig(helldiver_tuning, detail, sizeof detail, &helldiver_input);
     if (!helldiver_config_loaded)
         api->log(mod, "Cannot load helldiver-upgrades.json: %s Helldiver upgrades disabled.", detail);
     else
         api->log(mod, "Loaded helldiver-upgrades.json.%s%s", detail[0] ? " " : "", detail);
-    equipment_config_loaded = SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail);
+    const SmrConfigInput equipment_input = ConfigCapture(CONFIG_EQUIPMENT);
+    equipment_config_loaded = SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail,
+        &equipment_input);
     if (!equipment_config_loaded)
         api->log(mod, "Cannot load equipment-upgrades.json: %s Equipment upgrades disabled.", detail);
     else
         api->log(mod, "Loaded equipment-upgrades.json.");
-    stratagem_config_loaded = SmrLoadStratagemConfig(&stratagem_tuning, detail, sizeof detail);
+    const SmrConfigInput stratagem_input = ConfigCapture(CONFIG_STRATAGEM);
+    stratagem_config_loaded = SmrLoadStratagemConfig(&stratagem_tuning, detail, sizeof detail, &stratagem_input);
     if (!stratagem_config_loaded)
         api->log(mod, "Cannot load stratagem-upgrades.json: %s Stratagem upgrades disabled.", detail);
     else

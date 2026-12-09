@@ -8,7 +8,11 @@ _Static_assert(STRATAGEM_UPGRADE_COUNT <= SMR_MAX_STRATAGEM_UPGRADE_ROWS, "Strat
 
 static const HfField kSentryCapacity = HF_FIELD(WeaponMagazine, capacity);
 static const HfField kSentryHeat = HF_FIELD(WeaponHeat, capacity);
-static const HfField kSentryHealth = HF_FIELD(Health, health);
+static const HfField kPayloadHealth = HF_FIELD(Health, health);
+static const HfRef kPatriotRightGun = UINT64_C(0x08F6089289C83D22);
+static const HfField kPatriotProjectile = HF_FIELD(ProjectileWeapon, projectile);
+static const HfField kPatriotFireRate = HF_FIELD_AT(ProjectileWeapon, fire_rate, 1);
+static const HfField kPatriotCapacity = HF_FIELD(WeaponMagazine, capacity);
 static const HfField kLaserDuration = HF_FIELD(OrbitalAbility, duration);
 static const HfField kLaserTracking = HF_FIELD(OrbitalAbility, movement_speed);
 static const HfField kLaserDamage = HF_FIELD(DamageInfo, standard_damage);
@@ -165,7 +169,16 @@ static int PlanStratagem(HfMod* mod, size_t index, SmrStratagemEffect effect,
         return AddStratagemEdit(mod, payload, upgrade->type == HF_STRATAGEM_ALAS98_LASER_SENTRY ?
             &kSentryHeat : &kSentryCapacity, 1 + amount / 100, 0, edits, count);
     case SMR_STRAT_HEALTH:
-        return AddStratagemEdit(mod, payload, &kSentryHealth, 1 + amount / 100, 0, edits, count);
+    case SMR_STRAT_EXOSUIT_HEALTH:
+        return AddStratagemEdit(mod, payload, &kPayloadHealth, 1 + amount / 100, 0, edits, count);
+    case SMR_STRAT_PATRIOT_BOLT_GUN:
+    {
+        const double fire_rate = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_FIRE_RATE);
+        const double capacity = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_CAPACITY);
+        return AddStratagemEdit(mod, kPatriotRightGun, &kPatriotProjectile, 0, amount, edits, count) &&
+            AddStratagemEdit(mod, kPatriotRightGun, &kPatriotFireRate, 0, fire_rate, edits, count) &&
+            AddStratagemEdit(mod, kPatriotRightGun, &kPatriotCapacity, 0, capacity, edits, count);
+    }
     case SMR_STRAT_EAGLE_USE:
         return stratagem_uses_for && AddStratagemEdit(mod, upgrade->type, &kUses, 1, amount, edits, count);
     case SMR_STRAT_EAGLE_REPEAT:

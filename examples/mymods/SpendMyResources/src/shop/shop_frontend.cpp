@@ -1,6 +1,7 @@
 #include "frontend/frontend_internal.h"
 #include "json.h"
 #include "canvas.h"
+#include "imgui_internal.h"
 #include "local_stats.h"
 #include "sounds.h"
 #include <array>
@@ -17,14 +18,17 @@ bool exchangeOpen;
 SettingsScreen settingsScreen;
 static bool loadoutOpen;
 static bool configWarningOpen;
-void (*closeWindow)();
+static void (*closeWindow)();
+static ImRect pickerButtonRect;
+// The game must not receive the release of a click that began on the button.
+static bool pickerButtonVisible, pickerButtonPressed, pickerButtonOwnsClick;
 
 static bool HoldingInput()
 {
     return shopOpen || settingsScreen != SettingsScreen::Closed || configWarningOpen;
 }
 
-// Settings can cover checkout without releasing game input between screens.
+// Other screens can cover checkout without releasing game input.
 void SetScreens(bool shop, SettingsScreen settings)
 {
     const bool held = HoldingInput();
@@ -42,8 +46,15 @@ static void SetConfigWarning(bool open)
     if (hold != held) showModal(hold);
 }
 
+void CloseExchange()
+{
+    closeWindow();
+    exchangeOpen = false;
+}
+
 void CloseCheckout(bool ready)
 {
+    if (exchangeOpen) CloseExchange();
     SetScreens(false, settingsScreen);
     SmrFinishCheckout(ready);
 }
@@ -59,11 +70,7 @@ void ToggleSettings()
     }
     else
     {
-        if (exchangeOpen)
-        {
-            closeWindow();
-            exchangeOpen = false;
-        }
+        if (exchangeOpen) CloseExchange();
         SetScreens(shopOpen, SettingsScreen::Config);
     }
 }
@@ -110,10 +117,21 @@ void Init(const Host& host)
 
 void Opened()
 {
-    if (SmrConfigAttention()[0] || HoldingInput())
+    if (SmrConfigAttention()[0] || configWarningOpen || settingsScreen != SettingsScreen::Closed)
     {
-        closeWindow();
+        CloseExchange();
         return;
+    }
+    if (shopOpen)
+    {
+        unsigned gearCost, price[CURRENCY_COUNT];
+        int pending;
+        SmrCheckout(&gearCost, price, &pending);
+        if (pending)
+        {
+            CloseExchange();
+            return;
+        }
     }
     exchangeOpen = true;
 }
@@ -126,7 +144,7 @@ void Tick()
         const auto state = api->game_state(mod);
         if (state == HF_STATE_SHIP || state == HF_STATE_MISSION)
         {
-            if (exchangeOpen) { closeWindow(); exchangeOpen = false; }
+            if (exchangeOpen) CloseExchange();
             SetConfigWarning(true);
         }
         return;
@@ -136,11 +154,9 @@ void Tick()
     FollowLayoutKey();
     bool onShip = api->game_state(mod) == HF_STATE_SHIP;
     loadoutOpen = SmrLoadoutOpen(mod) != 0;
-    if (exchangeOpen && !onShip)
-    {
-        closeWindow();
-        exchangeOpen = false;
-    }
+    if (!loadoutOpen || HoldingInput() || exchangeOpen)
+        pickerButtonVisible = pickerButtonPressed = false;
+    if (exchangeOpen && !onShip) CloseExchange();
     if (!loadoutOpen)
     {
         if (shopOpen) CloseCheckout();
@@ -149,11 +165,6 @@ void Tick()
     }
     if (SmrTakeCheckoutRequest())
     {
-        if (exchangeOpen)
-        {
-            closeWindow();
-            exchangeOpen = false;
-        }
         checkoutPanel = CheckoutPanel::Destroyer;
         tabIndicator = 0.0f;
         upgradeDetailViews = {};
@@ -161,9 +172,11 @@ void Tick()
         destroyerExtra = 0;
         helldiverSelection = SMR_PERK_PRIMARY_TRADEOFF;
         SetScreens(true, settingsScreen);
+        if (exchangeOpen) CloseExchange();
     }
     // Ready is pressed for the player only once the game has its input back.
-    else if (shopOpen && settingsScreen == SettingsScreen::Closed && SmrCheckoutComplete()) CloseCheckout(true);
+    else if (shopOpen && !exchangeOpen && settingsScreen == SettingsScreen::Closed && SmrCheckoutComplete())
+        CloseCheckout(true);
 }
 
 float PixelScale(float, float) { return UiScale(); }
@@ -207,13 +220,37 @@ void AddModContent()
 }
 void ModsChanged() {}
 
+bool OverlayButtonInput(UINT message, LPARAM position, bool active)
+{
+    if (message == WM_KILLFOCUS || message == WM_CANCELMODE)
+    {
+        pickerButtonPressed = false;
+        if (message == WM_KILLFOCUS) pickerButtonOwnsClick = false;
+        return false;
+    }
+    const ImVec2 point(static_cast<short>(LOWORD(position)), static_cast<short>(HIWORD(position)));
+    const bool hit = active && pickerButtonVisible && pickerButtonRect.Contains(point) &&
+        SmrGetPickerFilter() != SMR_PICKER_FILTER_UNAVAILABLE && SmrLoadoutOpen(mod);
+    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)
+    {
+        pickerButtonOwnsClick = pickerButtonPressed = hit;
+        return hit;
+    }
+    if (message != WM_LBUTTONUP || !pickerButtonOwnsClick) return false;
+    if (pickerButtonPressed && hit) SmrTogglePickerFilter();
+    pickerButtonPressed = pickerButtonOwnsClick = false;
+    return true;
+}
+
 void Overlay(ImDrawList*, float width, float height)
 {
+    pickerButtonVisible = false;
     AutoStimOverlay(width, height);
     if (!NoticeShown()) return;
     const ShopTheme theme;
     if (!loadoutOpen || KillSummaryShowing(killClock()))
     {
+        pickerButtonPressed = false;
         KillRewardFrame(width, height);
         return;
     }
@@ -244,7 +281,19 @@ void Overlay(ImDrawList*, float width, float height)
             if (quote.balance_ready && quote.total > quote.balance)
                 ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Not enough requisition");
         }
+        const SmrPickerFilter filter = SmrGetPickerFilter();
+        const bool available = filter != SMR_PICKER_FILTER_UNAVAILABLE;
+        if (pickerButtonPressed) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        ShopButton(filter == SMR_PICKER_HIDE_PRICED ? "Show priced items" : "Hide priced items", available);
+        if (pickerButtonPressed) ImGui::PopStyleColor();
+        if (available && ImGui::IsItemVisible())
+        {
+            pickerButtonRect = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            pickerButtonRect.ClipWith(ImGui::GetCurrentWindow()->ClipRect);
+            pickerButtonVisible = !pickerButtonRect.IsInverted();
+        }
     }
+    if (!pickerButtonVisible) pickerButtonPressed = false;
     TrackPanel(PositionPanel::LoadoutCost);
     ImGui::End();
 }

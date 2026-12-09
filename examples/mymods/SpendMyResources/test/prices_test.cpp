@@ -151,19 +151,19 @@ static void TestHelldiverConfig(const std::wstring& shippedPath, const std::wstr
     CHECK(tuning[SMR_PERK_FIELD_MEDIC].movement_percent == -5 &&
         tuning[SMR_PERK_FIELD_MEDIC].armor_percent == -5 && tuning[SMR_PERK_FIELD_MEDIC].heal_per_second == 2.5);
     CHECK(tuning[SMR_PERK_HELLNAUT].armor_percent == 33 && tuning[SMR_PERK_HELLNAUT].has_armor_level &&
-        tuning[SMR_PERK_HELLNAUT].armor_level == 2 && tuning[SMR_PERK_HELLNAUT].movement_percent == -5 &&
+        tuning[SMR_PERK_HELLNAUT].armor_level == 3 && tuning[SMR_PERK_HELLNAUT].movement_percent == -5 &&
         tuning[SMR_PERK_HELLNAUT].sprint_percent == -5 && tuning[SMR_PERK_HELLNAUT].stamina_percent == -5);
     std::string text, why;
     Value valid;
     CHECK(ReadFile(shippedPath, &text) && Parse(text, &valid, &why));
     valid.At("elite").At("requisition") = Value::MakeNumber(1500, true);
     valid.At("super").At("auto_stim").At("health_percent") = Value::MakeNumber(12.5, false);
-    valid.At("super").At("hellnaut").At("armor_level") = Value::MakeNumber(3, true);
+    valid.At("super").At("hellnaut").At("armor_level") = Value::MakeNumber(2, true);
     CHECK(WriteAtomically(tempPath, Write(valid)));
     CHECK(ReadHelldiverConfig(tempPath, tuning, result, sizeof result));
     CHECK(tuning[SMR_PERK_SPRINTER].price[REQUISITION_SLIPS] == 1500 && tuning[SMR_PERK_SPRINTER].price[RARE_SAMPLES] == 10 &&
         tuning[SMR_PERK_AUTO_STIM].health_percent == 12.5 &&
-        tuning[SMR_PERK_HELLNAUT].has_armor_level && tuning[SMR_PERK_HELLNAUT].armor_level == 3);
+        tuning[SMR_PERK_HELLNAUT].has_armor_level && tuning[SMR_PERK_HELLNAUT].armor_level == 2);
     {
         Value document = valid;
         document.At("super").At("auto_stim").At("armor_percent") = Value::MakeNumber(-15.5, false);

@@ -54,7 +54,7 @@
     "hellnaut": {
       "sample_cost": -1,
       "armor_percent": 33,
-      "armor_level": 2,
+      "armor_level": 3,
       "movement_percent": -5,
       "sprint_percent": -5,
       "stamina_percent": -5

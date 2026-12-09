@@ -1,7 +1,11 @@
 #pragma once
 #include <windows.h>
 #include <cstddef>
+#include <cstdio>
+#include <cstring>
 #include <string>
+#include "../shop/shop.h"
+#include "json.h"
 
 inline std::wstring SmrUserDataFolder()
 {
@@ -15,7 +19,38 @@ inline std::wstring SmrUserDataFolder()
 }
 
 std::wstring ConfigPath(const wchar_t* filename, char* result, size_t size);
-namespace hfjson { struct Value; }
+
+template<typename Reader>
+int ReadConfigPath(const std::wstring& path, char* result, size_t size, Reader read)
+{
+    std::string text, error;
+    if (!hfjson::ReadFile(path, &text, &error))
+    {
+        snprintf(result, size, "%s", error.c_str());
+        return 0;
+    }
+    return read(text);
+}
+
+template<typename Reader>
+int LoadGameplayFile(const wchar_t* name, const SmrConfigInput* input, char* result, size_t size, Reader read)
+{
+    if (input && input->text) return read(input->text);
+    const auto path = ConfigPath(name, result, size);
+    return !path.empty() && ReadConfigPath(path, result, size, [&](const std::string& text)
+    {
+        if (!read(text)) return 0;
+        if (input && input->capture)
+        {
+            if (text.size() + 1 <= SMR_CONFIG_SHARE_BYTES && text.find('\0') == std::string::npos)
+                memcpy(input->capture, text.c_str(), text.size() + 1);
+            else
+                input->capture[0] = '\0';
+        }
+        return 1;
+    });
+}
+
 const char* ConfigFileName(size_t index);
 bool ReadDefaultConfig(const char* name, hfjson::Value& document, std::string& error);
 bool ReadEditableConfig(const char* name, hfjson::Value& document, std::string& error);

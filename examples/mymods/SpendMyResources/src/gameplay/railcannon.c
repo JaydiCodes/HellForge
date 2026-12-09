@@ -2,7 +2,6 @@
 
 enum {
     RAILCANNON_MANAGER_CELL = 0x33266B0,
-    SOLO_AVATAR_NETWORK = 0x3A8,
     ORBITAL_SPAWN_RECORD = 10,
     RAILCANNON_QUEUE_CAPACITY = 8
 };
@@ -28,7 +27,7 @@ typedef struct RailcannonContext {
 
 typedef struct RailcannonCall {
     ULONGLONG due;
-    uint32_t avatar, version;
+    uint32_t thrower, avatar, version;
     float position[3];
 } RailcannonCall;
 
@@ -38,36 +37,10 @@ static unsigned railcannon_delay_ms;
 static int railcannon_dispatching, railcannon_listening;
 static ULONGLONG (WINAPI* railcannon_clock)(void) = GetTickCount64;
 
-static HfSession FollowupSession(HfMod* mod)
-{
-    HfSession session = {.role = HF_SESSION_JOINER};
-    HF_API(mod)->session(mod, &session);
-    return session;
-}
-
-static const char* ReadFollowupAvatar(HfMod* mod, uint32_t* avatar, uint32_t* version)
+static const char* ReadRailcannonContext(HfMod* mod, uint32_t thrower, RailcannonContext* context)
 {
     const HfApi* api = HF_API(mod);
-    HfSession session = FollowupSession(mod);
-    if (session.role != HF_SESSION_SOLO) return "a solo session is required";
-
-    uintptr_t players = (uintptr_t)hf_global_PlayerManager(mod);
-    uint32_t count, network;
-    if (!players || api->read(players + offsetof(HfPlayerManager, count), &count, sizeof count) || count != 1)
-        return "the session does not have exactly one player";
-    if (api->read(players + SOLO_AVATAR_NETWORK, &network, sizeof network) || !network || network >= 0x7FFF)
-        return "the local Helldiver is not available";
-    *avatar = api->entity_of_network(mod, network);
-    if (!*avatar || *avatar == UINT32_MAX) return "the local Helldiver is not available";
-
-    *version = session.version;
-    return NULL;
-}
-
-static const char* ReadRailcannonContext(HfMod* mod, RailcannonContext* context)
-{
-    const HfApi* api = HF_API(mod);
-    const char* reason = ReadFollowupAvatar(mod, &context->avatar, &context->version);
+    const char* reason = ReadLocalFollowupAvatar(mod, thrower, &context->avatar, &context->version);
     if (reason) return reason;
     uintptr_t game = api->module_base("game.dll", NULL);
     if (!game || api->read(game + RAILCANNON_MANAGER_CELL, &context->manager, sizeof context->manager) ||
@@ -82,7 +55,7 @@ static void QueueRailcannon(HfMod* mod, const HfStratagemEvent* event, void* use
         api->game_state(mod) != HF_STATE_MISSION) return;
 
     RailcannonContext context;
-    const char* reason = ReadRailcannonContext(mod, &context);
+    const char* reason = ReadRailcannonContext(mod, event->thrower, &context);
     if (reason)
     {
         api->log(mod, "Railcannon follow-up not queued: %s.", reason);
@@ -100,7 +73,7 @@ static void QueueRailcannon(HfMod* mod, const HfStratagemEvent* event, void* use
     }
     RailcannonCall* call = &railcannon_pending[railcannon_pending_count++];
     *call = (RailcannonCall){.due = railcannon_clock() + railcannon_delay_ms,
-        .avatar = context.avatar, .version = context.version};
+        .thrower = event->thrower, .avatar = context.avatar, .version = context.version};
     memcpy(call->position, event->position, sizeof call->position);
 }
 
@@ -114,15 +87,14 @@ static int ReviewedRailcannonRow(const HfApi* api)
 
 static int RailcannonAvailable(HfMod* mod)
 {
-    return railcannon_listening && FollowupSession(mod).role == HF_SESSION_SOLO &&
-        ReviewedRailcannonRow(HF_API(mod)) && hf_fn_ActivateStratagemBeacon(mod);
+    return railcannon_listening && ReviewedRailcannonRow(HF_API(mod)) && hf_fn_ActivateStratagemBeacon(mod);
 }
 
 static void SubmitRailcannon(HfMod* mod, const RailcannonCall* call)
 {
     const HfApi* api = HF_API(mod);
     RailcannonContext context;
-    const char* reason = ReadRailcannonContext(mod, &context);
+    const char* reason = ReadRailcannonContext(mod, call->thrower, &context);
     if (!reason && (context.avatar != call->avatar || context.version != call->version))
         reason = "the local Helldiver or session changed";
     if (!reason && !ReviewedRailcannonRow(api))

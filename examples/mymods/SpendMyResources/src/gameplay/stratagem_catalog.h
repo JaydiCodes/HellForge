@@ -12,6 +12,8 @@ typedef struct StratagemUpgrade {
     {SMR_STRAT_NONE, SMR_STRAT_EAGLE_USE, SMR_STRAT_EAGLE_REPEAT}}
 #define SENTRY(type, name, payload) {HF_STRATAGEM_##type, name, HF_ENTITY_##payload, \
     {SMR_STRAT_AMMO, SMR_STRAT_HEALTH}, {SMR_STRAT_AMMO, SMR_STRAT_HEALTH}}
+#define EXOSUIT(type, name) {HF_STRATAGEM_##type, name, HF_ENTITY_##type, \
+    {SMR_STRAT_NONE, SMR_STRAT_EXOSUIT_HEALTH}, {SMR_STRAT_NONE, SMR_STRAT_EXOSUIT_HEALTH}}
 static const StratagemUpgrade kStratagemUpgrades[] = {
     EAGLE(EAGLE_110MM_ROCKET_PODS, "Eagle 110mm Rocket Pods"),
     EAGLE(EAGLE_500KG_BOMB, "Eagle 500kg Bomb"),
@@ -37,7 +39,14 @@ static const StratagemUpgrade kStratagemUpgrades[] = {
     {HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE, "Orbital Railcannon Strike", 0,
         {SMR_STRAT_NONE, SMR_STRAT_NONE, SMR_STRAT_RAILCANNON_REPEAT},
         {SMR_STRAT_NONE, SMR_STRAT_NONE, SMR_STRAT_RAILCANNON_REPEAT}},
+    {HF_STRATAGEM_EXO45_PATRIOT, "EXO-45 Patriot Exosuit", HF_ENTITY_EXO45_PATRIOT_EXOSUIT,
+        {SMR_STRAT_NONE, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_PATRIOT_BOLT_GUN},
+        {SMR_STRAT_NONE, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_PATRIOT_BOLT_GUN}},
+    EXOSUIT(EXO49_EMANCIPATOR_EXOSUIT, "EXO-49 Emancipator Exosuit"),
+    EXOSUIT(EXO51_LUMBERER_EXOSUIT, "EXO-51 Lumberer Exosuit"),
+    EXOSUIT(EXO55_BREAKTHROUGH_EXOSUIT, "EXO-55 Breakthrough Exosuit"),
 };
+#undef EXOSUIT
 #undef SENTRY
 #undef EAGLE
 enum { STRATAGEM_UPGRADE_COUNT = sizeof kStratagemUpgrades / sizeof kStratagemUpgrades[0] };

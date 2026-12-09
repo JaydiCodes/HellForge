@@ -14,9 +14,41 @@ enum {
     READY_SCREEN = 0xB0,
     READY_CARD = 0x53A78,
     READY_SELECTION = 0x1EDF0,
-    READY_PEER = 0x1EE00
+    READY_PEER = 0x1EE00,
+    PLAYER_SLOT_DESCRIPTOR = 0xE8,
+    PLAYER_SLOT_PEER = 0x2C8,
+    PLAYER_SLOT_PEER_STRIDE = 0x38,
+    PLAYER_SLOT_AVATAR_NETWORK = 0x3A8,
+    PLAYER_SLOT_AVATAR_STRIDE = 0x20
 };
 _Static_assert(PRICE_COUNT <= SMR_MAX_RESTRICTED_ITEMS, "Built-in restricted items must fit the item table.");
+
+typedef struct PlayerSlot {
+    uint32_t index, entity, avatar_network;
+} PlayerSlot;
+
+static int ReadPlayerSlot(const HfApi* api, uintptr_t players, uint64_t peer, PlayerSlot* slot)
+{
+    uint32_t count;
+    if (!players || !peer ||
+        api->read(players + offsetof(HfPlayerManager, count), &count, sizeof count) || count > 4)
+        return 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        uint64_t candidate;
+        if (api->read(players + PLAYER_SLOT_PEER + i * PLAYER_SLOT_PEER_STRIDE, &candidate, sizeof candidate))
+            return 0;
+        if (candidate != peer) continue;
+        uintptr_t descriptor = Pointer(api, players + PLAYER_SLOT_DESCRIPTOR + i * sizeof descriptor);
+        if (!descriptor || api->read(descriptor + 8, &slot->entity, sizeof slot->entity) || !slot->entity ||
+            api->read(players + PLAYER_SLOT_AVATAR_NETWORK + i * PLAYER_SLOT_AVATAR_STRIDE,
+                &slot->avatar_network, sizeof slot->avatar_network) || slot->avatar_network >= 0x7FFF)
+            return 0;
+        slot->index = i;
+        return 1;
+    }
+    return 0;
+}
 
 static uintptr_t LocalLoadout(const HfApi* api, uintptr_t game, uint64_t peer)
 {
@@ -44,6 +76,24 @@ static uint64_t LocalPeer(HfMod* mod)
     uint64_t peer = 0;
     if (!local || api->read((uintptr_t)local + offsetof(HfLocalUser, peer), &peer, sizeof peer)) return 0;
     return peer;
+}
+
+static const char* ReadLocalFollowupAvatar(HfMod* mod, uint32_t thrower, uint32_t* avatar, uint32_t* version)
+{
+    const HfApi* api = HF_API(mod);
+    if (!thrower || thrower == UINT32_MAX) return "the beacon has no thrower";
+    PlayerSlot slot;
+    if (!ReadPlayerSlot(api, (uintptr_t)hf_global_PlayerManager(mod), LocalPeer(mod), &slot))
+        return "the local player is not available";
+    if (slot.entity != thrower) return "the beacon was not thrown by the local player";
+    if (!slot.avatar_network) return "the local Helldiver is not available";
+    *avatar = api->entity_of_network(mod, slot.avatar_network);
+    if (!*avatar || *avatar == UINT32_MAX) return "the local Helldiver is not available";
+
+    HfSession session = {0};
+    api->session(mod, &session);
+    *version = session.version;
+    return NULL;
 }
 
 static uintptr_t ReadLocalLoadout(HfMod* mod)

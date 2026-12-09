@@ -289,6 +289,19 @@ static void ToggleWindow()
     if (open && g_clipCursor) g_clipCursor(NULL);
 }
 
+#ifdef HF_OVERLAY_BUTTON_INPUT
+static bool RouteOverlayButton(UINT message, LPARAM l)
+{
+    if (!g_ready || (message != WM_LBUTTONDOWN && message != WM_LBUTTONUP && message != WM_LBUTTONDBLCLK &&
+                     message != WM_KILLFOCUS && message != WM_CANCELMODE))
+        return false;
+    EnterCriticalSection(&g_lock);
+    const bool consumed = editorapp::OverlayButtonInput(message, l, !g_open && !g_modal);
+    LeaveCriticalSection(&g_lock);
+    return consumed;
+}
+#endif
+
 static LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM w, LPARAM l)
 {
     if (message == WM_EDITOR_SOUND) return SoundMessage();
@@ -297,6 +310,9 @@ static LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM w, LPARAM l
         (g_open || (g_ready && CanOpenOverlay(g_api, g_mod)))) { ToggleWindow(); return 0; }
 #else
     if (message == WM_KEYDOWN && w == VK_F8 && !(l & 0x40000000)) { ToggleWindow(); return 0; }
+#endif
+#ifdef HF_OVERLAY_BUTTON_INPUT
+    if (RouteOverlayButton(message, l)) return 0;
 #endif
     const auto route = editorinput::RouteMessage(message, w, l, (g_open || g_modal) && g_ready);
     if (route.toOverlay)

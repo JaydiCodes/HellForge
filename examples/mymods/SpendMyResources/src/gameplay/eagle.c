@@ -37,7 +37,7 @@ HF_ASSERT_SIZE(EagleSpawn, 0x58);
 typedef struct EagleCall {
     ULONGLONG due;
     uint64_t resource;
-    uint32_t type, avatar, version, jet;
+    uint32_t type, thrower, avatar, version, jet;
     float target_origin[3], approach_origin[3], target[3], start[3], pose[16];
 } EagleCall;
 
@@ -85,8 +85,7 @@ static uint64_t EagleResource(HfMod* mod, uint32_t type)
 
 static int EagleFollowupAvailable(HfMod* mod, uint32_t type)
 {
-    return type < sizeof eagle_delay / sizeof *eagle_delay && eagle_listening &&
-        FollowupSession(mod).role == HF_SESSION_SOLO && EagleResource(mod, type);
+    return type < sizeof eagle_delay / sizeof *eagle_delay && eagle_listening && EagleResource(mod, type);
 }
 
 static int EagleRead(const void* from, size_t offset, void* to, size_t size)
@@ -158,12 +157,12 @@ static uint64_t EagleObserveActivation(void* manager, int32_t element, uint32_t 
 {
     HfMod* mod = eagle_mod;
     const HfApi* api = HF_API(mod);
-    EagleObservation seen = {.record = record, .call.type = type};
+    EagleObservation seen = {.record = record, .call = {.type = type, .thrower = thrower}};
     int armed = !eagle_observing && record && element >= 0 && type < sizeof eagle_delay / sizeof *eagle_delay &&
         eagle_delay[type] && api->game_state(mod) == HF_STATE_MISSION;
     if (armed)
     {
-        const char* why = ReadFollowupAvatar(mod, &seen.call.avatar, &seen.call.version);
+        const char* why = ReadLocalFollowupAvatar(mod, thrower, &seen.call.avatar, &seen.call.version);
         if (!why && !(seen.call.resource = EagleResource(mod, type))) why = "delivery row changed";
         if (why)
         {
@@ -191,7 +190,7 @@ static uint64_t EagleObserveActivation(void* manager, int32_t element, uint32_t 
     return result;
 }
 
-static float EagleRandom(uint32_t* state)
+static float PseudoRandomFloatUnit(uint32_t* state)
 {
     *state ^= *state << 13;
     *state ^= *state >> 17;
@@ -246,7 +245,8 @@ static int EaglePlanApproach(void* manager, const EagleCall* call, float offset,
         target[2] = call->target[2];
         float origin[3];
         EagleMoveOrigin(origin, call->approach_origin, call->target, target, angles[i]);
-        if (!eagle_approach(manager, call->resource, origin, target, NULL, start, 1, 1) ||
+        if (!EagleFinite(target, 3) || !EagleFinite(origin, 3) ||
+            !eagle_approach(manager, call->resource, origin, target, NULL, start, 1, 1) ||
             !EagleFinite(start, 3) || start[2] <= target[2]) continue;
         const float after = atan2f(target[1] - start[1], target[0] - start[0]);
         *turn = remainderf((after - before) * eagle_degrees, 360);
@@ -255,7 +255,7 @@ static int EaglePlanApproach(void* manager, const EagleCall* call, float offset,
     return 0;
 }
 
-static const char* EagleDispatch(const EagleCall* call, uint32_t* entity)
+static const char* EagleDispatch(const EagleCall* call, const SmrStratagemTuning* tuning, uint32_t* entity)
 {
     void* manager;
     if (!EagleRead((const void*)game_base, EAGLE_MANAGER_CELL, &manager, sizeof manager) || !manager)
@@ -264,10 +264,14 @@ static const char* EagleDispatch(const EagleCall* call, uint32_t* entity)
     if (!flight) return "all follow-up flight contexts are in use";
 
     uint32_t random = ((uint32_t)call->due ^ call->jet) | 1u;
-    const float offset = EagleRandom(&random) * (360 / eagle_degrees);
-    const float distance = 3 + 3 * EagleRandom(&random);
-    const float direction = EagleRandom(&random) < 0.5f ? -1 : 1;
-    const float angle = direction * (6 + 6 * EagleRandom(&random)) / eagle_degrees;
+    const float offset = PseudoRandomFloatUnit(&random) * (360 / eagle_degrees);
+    const float distance_min = (float)tuning->eagle_follow_up_distance_min;
+    const float distance_max = (float)tuning->eagle_follow_up_distance_max;
+    const float distance = distance_min + (distance_max - distance_min) * PseudoRandomFloatUnit(&random);
+    const float direction = PseudoRandomFloatUnit(&random) < 0.5f ? -1 : 1;
+    const float angle_min = (float)tuning->eagle_follow_up_angle_min_degrees;
+    const float angle_max = (float)tuning->eagle_follow_up_angle_max_degrees;
+    const float angle = direction * (angle_min + (angle_max - angle_min) * PseudoRandomFloatUnit(&random)) / eagle_degrees;
     float target[3], origin[3], start[3], turn;
     if (!EaglePlanApproach(manager, call, offset, distance, angle, target, start, &turn))
         return "the native planner found no nearby flight line";
@@ -297,7 +301,7 @@ static void FinishEagles(HfMod* mod)
     memset(eagle_delay, 0, sizeof eagle_delay);
 }
 
-static void EagleTick(HfMod* mod)
+static void EagleTick(HfMod* mod, const SmrStratagemTuning* tuning)
 {
     if (!eagle_pending_count) return;
     const HfApi* api = HF_API(mod);
@@ -318,10 +322,10 @@ static void EagleTick(HfMod* mod)
         --eagle_pending_count;
         memmove(eagle_pending + i, eagle_pending + i + 1, (eagle_pending_count - i) * sizeof call);
         uint32_t avatar, version, entity = 0;
-        const char* why = ReadFollowupAvatar(mod, &avatar, &version);
+        const char* why = ReadLocalFollowupAvatar(mod, call.thrower, &avatar, &version);
         if (!why && (avatar != call.avatar || version != call.version)) why = "local Helldiver or session changed";
         if (!why && EagleResource(mod, call.type) != call.resource) why = "delivery row changed";
-        if (!why) why = EagleDispatch(&call, &entity);
+        if (!why) why = EagleDispatch(&call, tuning, &entity);
         if (why) api->log(mod, "Eagle %u follow-up cancelled: %s.", call.type, why);
         else api->log(mod, "Eagle %u follow-up: original jet %u, new jet %u.", call.type, call.jet, entity);
     }

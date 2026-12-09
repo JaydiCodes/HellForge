@@ -11,7 +11,6 @@ namespace editorapp
 {
 extern const HfApi* api;
 extern HfMod* mod;
-extern void (*closeWindow)();
 extern bool shopOpen, exchangeOpen;
 enum class SettingsScreen { Closed, Config, Layout };
 extern SettingsScreen settingsScreen;
@@ -23,6 +22,7 @@ struct ConfigReadGuard
 };
 
 void SetScreens(bool shop, SettingsScreen settings);
+void CloseExchange();
 void CloseCheckout(bool ready = false);
 void ToggleSettings();
 void ResetConfigDrafts();
@@ -47,6 +47,7 @@ bool SetShortcut(bool exchange, unsigned key);
 inline size_t PositionIndex(PositionPanel panel) { return static_cast<size_t>(panel); }
 void InitPanelPositions();
 void LoadPanelPositions();
+void HostConfigSharing();
 void SavePanelPositions();
 void PanelPlace(PositionPanel panel, float width, float height, ImVec2* position, ImVec2* pivot);
 void PreparePanel(PositionPanel panel, float width, float height);

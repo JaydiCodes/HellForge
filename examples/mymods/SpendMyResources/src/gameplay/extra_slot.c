@@ -262,40 +262,26 @@ static int ReadExtraContext(HfMod* mod, ExtraContext* context)
     uintptr_t owner = Pointer(api, game_base + EXTRA_OWNER);
     if (!mode || !players || !hud || !owner) return 0;
     uintptr_t mission = Pointer(api, mode + offsetof(HfGameMode, mission));
-    uint32_t mode_id, count, life, network, id, map_count;
+    uint32_t mode_id, life, map_count;
     uint8_t hud_ready;
-    uint64_t peer;
+    PlayerSlot slot;
     if (!mission ||
         api->read(mode + offsetof(HfGameMode, mode), &mode_id, 4) || mode_id != 1 ||
         api->read(hud + EXTRA_HUD_READY, &hud_ready, 1) || hud_ready != 1 ||
-        api->read(players + offsetof(HfPlayerManager, count), &count, 4) || !count || count > 4 ||
-        api->read(players + 0xD8, &map_count, 4) || !map_count || map_count > 4096)
+        api->read(players + 0xD8, &map_count, 4) || !map_count || map_count > 4096 ||
+        !ReadPlayerSlot(api, players, extra_deployment.peer, &slot) ||
+        api->read(players + 0x2E0 + slot.index * PLAYER_SLOT_PEER_STRIDE, &life, 4) || life != 3)
         return 0;
-    int found = 0;
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        uintptr_t player_descriptor;
-        if (api->read(players + 0x2C8 + (uintptr_t)i * 0x38, &peer, 8)) return 0;
-        if (peer != extra_deployment.peer) continue;
-        if (api->read(players + 0x2E0 + (uintptr_t)i * 0x38, &life, 4) || life != 3 ||
-            api->read(players + 0x3A8 + (uintptr_t)i * 0x20, &network, 4) || network >= 0x7FFF ||
-            api->read(players + 0xE8 + (uintptr_t)i * 8, &player_descriptor, sizeof player_descriptor) ||
-            !player_descriptor || api->read(player_descriptor + 8, &id, 4) || !id)
-            return 0;
-        found = 1;
-        break;
-    }
-    if (!found) return 0;
     uintptr_t map = Pointer(api, players + 0xD0);
     if (!map) return 0;
     for (uint32_t i = 0; i < map_count; ++i)
     {
         uint32_t entry[2];
         if (api->read(map + i * sizeof entry, entry, sizeof entry)) return 0;
-        if (entry[0] != id) continue;
+        if (entry[0] != slot.entity) continue;
         context->owner = owner;
-        context->player = id;
-        context->loadout = LocalLoadout(api, game_base, peer);
+        context->player = slot.entity;
+        context->loadout = LocalLoadout(api, game_base, extra_deployment.peer);
         return ReadStratagems(api, context->loadout, context->picks, &context->count) &&
             context->count > 0 && context->count <= EXTRA_MISSION_LIMIT;
     }

@@ -116,6 +116,9 @@ static std::string appliedConfig;
 extern "C" void SmrLockConfigRead(void) {}
 extern "C" void SmrUnlockConfigRead(void) {}
 extern "C" void SmrRequestConfigApply(HfMod*, const char* name) { appliedConfig = name; }
+static bool sharingEnabled;
+extern "C" void SmrSetHostConfigSharing(int enabled) { sharingEnabled = enabled != 0; }
+extern "C" int SmrUsingHostConfig(void) { return 0; }
 extern "C" SmrConfigApplyState SmrConfigApplyStatus(const char*, char* result, size_t size)
 {
     snprintf(result, size, "%s", appliedConfig.empty() ? "" : "Saved and applied on the ship.");
@@ -207,6 +210,12 @@ extern "C" size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity)
 extern "C" int SmrBalance(unsigned* balance) { *balance = upgrade.balance[REQUISITION_SLIPS]; return 1; }
 extern "C" int SmrLoadoutOpen(HfMod*) { return pickerOpen && fixtureState == HF_STATE_SHIP; }
 extern "C" int SmrQuoteLoadout(HfMod*, SmrLoadoutQuote* out) { *out = loadoutQuote; return quoteValid; }
+static SmrPickerFilter pickerFilter = SMR_PICKER_SHOW_PRICED;
+extern "C" SmrPickerFilter SmrGetPickerFilter() { return pickerFilter; }
+extern "C" void SmrTogglePickerFilter()
+{
+    pickerFilter = pickerFilter == SMR_PICKER_SHOW_PRICED ? SMR_PICKER_HIDE_PRICED : SMR_PICKER_SHOW_PRICED;
+}
 static SmrKillNotice killNotice;
 static SmrKillSummary killSummary;
 static ULONGLONG fixtureNow = 1000;
@@ -305,6 +314,10 @@ static void CheckCostPanel(const char* total, bool breakdown, float width = 1280
         CHECK((strstr(text, "MS-11 Solo Silo - 2000 Req") != nullptr) == breakdown);
         CHECK((strstr(text, "Available: 1000 Req") != nullptr) == (quoteValid && loadoutQuote.balance_ready));
         CHECK((strstr(text, "Not enough requisition") != nullptr) == breakdown);
+        const char* lastLine = strstr(text, breakdown ? "Not enough requisition" : quoteValid ?
+            (loadoutQuote.balance_ready ? "Available: 1000 Req" : "Requisition balance unavailable") : total);
+        const char* toggle = pickerFilter == SMR_PICKER_HIDE_PRICED ? "Show priced items" : "Hide priced items";
+        CHECK(lastLine && strstr(lastLine, toggle));
         ImGui::LogFinish();
         ImGui::Render();
     }
@@ -334,6 +347,31 @@ static void CheckCustomCostPosition()
         ImGui::Render();
         CHECK(panel->Pos.x == 180 && panel->Pos.y == 90 && (panel->Flags & ImGuiWindowFlags_NoInputs));
     }
+}
+
+static void CheckCostPanelToggle()
+{
+    using namespace editorapp;
+    ImGuiWindow* panel = ImGui::FindWindowByName("Loadout cost");
+    CHECK(panel && pickerFilter == SMR_PICKER_SHOW_PRICED);
+    const LPARAM button = MAKELPARAM(static_cast<int>(panel->DC.CursorStartPos.x + 10),
+        static_cast<int>(panel->DC.CursorPosPrevLine.y + panel->DC.PrevLineSize.y / 2));
+    const LPARAM outside = MAKELPARAM(20, 20);
+    CHECK(!OverlayButtonInput(WM_LBUTTONDOWN, outside, true));
+    CHECK(!OverlayButtonInput(WM_LBUTTONUP, button, true) && pickerFilter == SMR_PICKER_SHOW_PRICED);
+    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
+    CHECK(OverlayButtonInput(WM_LBUTTONUP, outside, true) && pickerFilter == SMR_PICKER_SHOW_PRICED);
+    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
+    CHECK(OverlayButtonInput(WM_LBUTTONUP, button, false) && pickerFilter == SMR_PICKER_SHOW_PRICED);
+    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
+    CHECK(OverlayButtonInput(WM_LBUTTONUP, button, true) && pickerFilter == SMR_PICKER_HIDE_PRICED);
+    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
+    CHECK(OverlayButtonInput(WM_LBUTTONUP, button, true) && pickerFilter == SMR_PICKER_SHOW_PRICED);
+    pickerFilter = SMR_PICKER_FILTER_UNAVAILABLE;
+    CHECK(!OverlayButtonInput(WM_LBUTTONDOWN, button, true));
+    CHECK(!OverlayButtonInput(WM_LBUTTONUP, button, true));
+    pickerFilter = SMR_PICKER_SHOW_PRICED;
+    CHECK(!modalShown);
 }
 
 static std::string DrawKillCard()
@@ -539,7 +577,32 @@ static void ActivateLayoutItem(ImGuiWindow* window, const char* label)
 static ImGuiID SettingsTabId(ImGuiWindow* window, const char* tab)
 {
     CHECK(window);
-    return ImHashStr(tab, 0, window->GetID("Configuration files"));
+    return ImHashStr((std::string("###") + tab).c_str(), 0, window->GetID("Configuration files"));
+}
+
+static void CheckSettingsTabNames(ImGuiWindow* window)
+{
+    CHECK(window);
+    auto* tabBar = GImGui->TabBars.GetByKey(window->GetID("Configuration files"));
+    CHECK(tabBar);
+    const struct { const char* file; const char* title; } expected[] = {
+        {"ui-layout.json", "Shortcuts"},
+        {"destroyer-upgrades.json", "Destroyer Upgrades"},
+        {"equipment-upgrades.json", "Equipment Upgrades"},
+        {"exchange-rates.json", "Exchange Rates"},
+        {"helldiver-upgrades.json", "Helldiver Upgrades"},
+        {"kill-rewards.json", "Kill Rewards"},
+        {"modded-content.json", "Modded Content"},
+        {"prices.json", "Prices"},
+        {"stratagem-upgrades.json", "Stratagem Upgrades"},
+    };
+    for (const auto& entry : expected)
+    {
+        auto* tab = ImGui::TabBarFindTabByID(tabBar, SettingsTabId(window, entry.file));
+        CHECK(tab);
+        const char* label = ImGui::TabBarGetTabName(tabBar, tab);
+        CHECK(std::string(label, ImGui::FindRenderedTextEnd(label)) == entry.title);
+    }
 }
 
 static ImGuiWindow* SettingsChild(ImGuiWindow* window, ImGuiID tab, const char* name)
@@ -636,6 +699,7 @@ static void CheckShortcuts()
     CHECK(settingsScreen == SettingsScreen::Config && polledLayoutKey == VK_F5);
     DrawLayout();
     ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
+    CheckSettingsTabNames(settings);
     const ImGuiID layoutTab = SettingsTabId(settings, "ui-layout.json");
     ActivateSettingsId(settings, ImHashStr("Exchange key", 0, layoutTab));
     ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), "F6");
@@ -671,6 +735,48 @@ static void CheckShortcuts()
     panelPositions[PositionIndex(PositionPanel::Checkout)] = {};
     CHECK(DeleteFileW(path.c_str()));
     panelPositionsLoaded = false;
+}
+
+static void CheckConfigSearch()
+{
+    PressF3();
+    DrawLayout();
+    DrawLayout();
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID destroyer = SettingsTabId(window, "destroyer-upgrades.json");
+    const ImGuiID exchange = SettingsTabId(window, "exchange-rates.json");
+    ActivateSettingsId(window, destroyer);
+    DrawLayout();
+    auto* fields = SettingsChild(window, destroyer, "Settings fields");
+    const ImGuiID eagle = ImHashStr("section", 0, fields->GetID("eagle"));
+    const ImGuiID search = ImHashStr("##settings-search", 0, destroyer);
+    const ImGuiID clear = ImHashStr("Clear##settings-search", 0, destroyer);
+    const auto typeSearch = [&](const char* query) {
+        ActivateSettingsId(window, search);
+        CHECK(ImGui::GetActiveID() == search);
+        ImGui::GetIO().AddInputCharactersUTF8(query);
+        return DrawSettingsText();
+    };
+    auto text = typeSearch(" ReARM SeConds ");
+    CHECK(text.find("rearm_seconds") != std::string::npos && text.find("cooldown_seconds") == std::string::npos);
+    CHECK(text.find("Unsaved changes") == std::string::npos);
+
+    ActivateSettingsId(window, exchange);
+    CHECK(DrawSettingsText().find("forge_credits") != std::string::npos);
+    ActivateSettingsId(window, destroyer);
+    CHECK(DrawSettingsText().find("rearm_seconds") != std::string::npos);
+
+    ActivateSettingsId(window, clear);
+    text = DrawSettingsText();
+    CHECK(text.find("orbital") != std::string::npos && text.find("rearm_seconds") == std::string::npos);
+    CHECK(fields->StateStorage.GetInt(eagle, 0) == 0);
+    text = typeSearch("EAGLE");
+    CHECK(text.find("rearm_seconds") != std::string::npos && text.find("cooldown_seconds") != std::string::npos);
+    CHECK(text.find("orbital") == std::string::npos);
+    ImGui::GetIO().AddInputCharactersUTF8("zz");
+    CHECK(DrawSettingsText().find("No settings match your search.") != std::string::npos);
+    PressSettingsEscape();
+    CHECK(!modalShown);
 }
 
 static void CheckConfigEditing()
@@ -792,6 +898,14 @@ static void CheckConfigEditing()
 static void CheckInheritedEffectEditing()
 {
     constexpr const char* name = "stratagem-upgrades.json";
+    hfjson::Value config;
+    std::string error;
+    CHECK(ReadEditableConfig(name, config, error));
+    const auto followUp = [&]() -> hfjson::Value& {
+        return config.At("super").At("effects").At("Eagle 110mm Rocket Pods").At("follow_up_run");
+    };
+    followUp().At("delay_ms") = hfjson::Value{};
+    CHECK(SaveEditableConfig(name, config, error));
     PressF3();
     DrawLayout();
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
@@ -801,7 +915,7 @@ static void CheckInheritedEffectEditing()
     ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
     ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
     ImGuiID section = fields->ID;
-    for (const char* key : {"super", "effects", "Orbital Railcannon Strike", "follow_up_strike"})
+    for (const char* key : {"super", "effects", "Eagle 110mm Rocket Pods", "follow_up_run"})
     {
         section = ImHashStr("section", 0, ImHashStr(key, 0, section));
         ActivateSettingsId(fields, section);
@@ -814,16 +928,11 @@ static void CheckInheritedEffectEditing()
     DrawLayout();
     const ImGuiID save = toolbar->GetID("Save this file");
     ActivateSettingsId(toolbar, save);
-    hfjson::Value config;
-    std::string error;
     CHECK(ReadEditableConfig(name, config, error));
-    const auto delay = [&]() -> const hfjson::Value* {
-        return config.At("super").At("effects").At("Orbital Railcannon Strike").At("follow_up_strike").Find("delay_ms");
-    };
-    CHECK(delay() && delay()->AsNumber() == 3250);
+    CHECK(followUp().GetNumber("delay_ms") == 3250);
     ActivateSettingsId(fields, ImHashStr("##reset-setting", 0, row));
     ActivateSettingsId(toolbar, save);
-    CHECK(ReadEditableConfig(name, config, error) && delay() && delay()->IsNull());
+    CHECK(ReadEditableConfig(name, config, error) && followUp().GetNumber("delay_ms") == 2000);
     PressSettingsEscape();
     CHECK(!modalShown);
 }
@@ -1381,6 +1490,27 @@ static void DrawExchange()
     BeginFrontendFrame();
     editorapp::Frame(nullptr, 1280, 720, 1.0f / 60);
     ImGui::Render();
+}
+
+static void CheckHostSharing()
+{
+    using namespace editorapp;
+    layoutKeyDown = FixtureF3;
+    PressF3();
+    DrawLayout();
+    ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
+    CHECK(settings && settings->Active && !sharingEnabled);
+    ActivateLayoutItem(settings, "Share gameplay settings when hosting");
+    CHECK(sharingEnabled);
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    CHECK(sharingEnabled);
+    ActivateLayoutItem(settings, "Share gameplay settings when hosting");
+    CHECK(!sharingEnabled);
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    CHECK(!sharingEnabled);
+    PressSettingsEscape();
 }
 
 static void CheckUiScale()
@@ -1974,6 +2104,7 @@ static void CheckStratagemTab()
     ImRect eagleUse = PressModalButton(list, "USE", SMR_TIER_ELITE, row.type);
     ImRect followUp = PressModalButton(list, "2X", SMR_TIER_SUPER, row.type);
     CHECK(eagleUse.Min.x == followUp.Min.x && eagleUse.Max.y < followUp.Min.y);
+    CheckModalText("Super: Follow-up Run", "after your beacon activates.");
     PressModalButton(list, "2X", SMR_TIER_SUPER, row.type);
     CHECK(!row.selected[SMR_TIER_SUPER]);
     eagleUse.Translate(list->Pos);
@@ -2026,9 +2157,9 @@ static void CheckStratagemTab()
     row.type = HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE;
     row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_RAILCANNON_REPEAT;
     stratagems.tuning.effects[0][SMR_STRAT_RAILCANNON_REPEAT] = {{3250}, 1u << SMR_STRAT_VALUE_AMOUNT};
-    CheckModalText("Super: Follow-up Strike", "Requires a supported solo session.", "Calls another Railcannon Strike");
+    CheckModalText("Super: Follow-up Strike", "Railcannon follow-up is unavailable.", "when your beacon activates.");
     PressModalButton(details, "###UpgradeStats");
-    CheckModalText("Follow-up delay: 3.250 s after activation.", "Requires a supported solo session.");
+    CheckModalText("Follow-up delay: 3.250 s after activation.", "Railcannon follow-up is unavailable.");
     PressModalButton(list, "2X", SMR_TIER_SUPER, row.type);
     CHECK(!row.selected[SMR_TIER_SUPER]);
     stratagems.railcannon_available = 1;
@@ -2090,6 +2221,68 @@ static void CheckIconCachePaths()
     CHECK(RemoveDirectoryW(root.c_str()));
 }
 
+static void CheckCheckoutExchange()
+{
+    using namespace editorapp;
+    const SmrUpgrade purchased = upgrade.purchased;
+    upgrade.purchased = SMR_UPGRADE_NONE;
+    PressModalButton("##Orbital Upgrade", true);
+    PressModalButton("Purchase##tab");
+    CHECK(upgrade.selected == SMR_UPGRADE_ORBITAL && checkoutPanel == CheckoutPanel::Purchase);
+    const int heldSince = modalChanges;
+    transactionPending = 1;
+    windowClosed = false;
+    Opened();
+    CHECK(windowClosed && !exchangeOpen && shopOpen && modalChanges == heldSince);
+    transactionPending = 0;
+
+    const unsigned savedBalance = upgrade.balance[REQUISITION_SLIPS];
+    upgrade.balance[REQUISITION_SLIPS] = 4749;
+    CheckModalText("Not enough requisition for this purchase.");
+    Opened();
+    CHECK(exchangeOpen && shopOpen && modalShown);
+    CheckExchangeText("or Esc returns to checkout");
+    CHECK(!CheckoutWindow()->Active);
+    PressExchangeButton("##exchange-receive-0");
+    const int trades = exchangeCalls;
+    PressExchangeButton("Exchange");
+    CHECK(exchangeCalls == trades + 1 && exchangeFrom == COMMON_SAMPLES && exchangeTo == REQUISITION_SLIPS);
+    ++upgrade.balance[REQUISITION_SLIPS];
+    Closed();
+    CheckModalText("Total due:", "4750", nullptr, "Not enough requisition for this purchase.");
+    CHECK(!exchangeOpen && shopOpen && upgrade.selected == SMR_UPGRADE_ORBITAL &&
+        checkoutPanel == CheckoutPanel::Purchase && modalChanges == heldSince);
+    upgrade.balance[REQUISITION_SLIPS] = savedBalance;
+
+    Opened();
+    windowClosed = false;
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    DrawExchange();
+    Draw();
+    CHECK(windowClosed && !exchangeOpen && shopOpen && CheckoutWindow()->Active && modalChanges == heldSince);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    Draw();
+
+    Opened();
+    CHECK(exchangeOpen);
+    pickerOpen = false;
+    windowClosed = false;
+    Tick();
+    CHECK(windowClosed && !exchangeOpen && !shopOpen && !modalShown && !automaticReady);
+    pickerOpen = true;
+    upgrade.purchased = purchased;
+}
+
+static void RemoveSettingsFixture(const std::wstring& fixtureData)
+{
+    ImGui::DestroyContext();
+    CHECK(DeleteFileW(editorapp::panelPositionsPath.c_str()));
+    const auto settingsFolder = SmrUserDataFolder();
+    for (size_t i = 0; const char* name = ConfigFileName(i); ++i)
+        CHECK(DeleteFileW((settingsFolder + L"\\" + hfjson::Wide(name)).c_str()));
+    CHECK(RemoveDirectoryW(settingsFolder.c_str()) && RemoveDirectoryW(fixtureData.c_str()));
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 3 && (!strcmp(argv[1], "--currency-icons") || !strcmp(argv[1], "--currency-icons12")))
@@ -2132,6 +2325,13 @@ int main(int argc, char** argv)
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     SmrEnsureConfigFiles(&fixtureMod);
     CHECK(!SmrConfigAttention()[0]);
+    if (argc == 2 && !strcmp(argv[1], "--host-config"))
+    {
+        CheckHostSharing();
+        RemoveSettingsFixture(fixtureData);
+        puts("PASS frontend: F3 host sharing is off initially and persists when toggled.");
+        return 0;
+    }
     const auto ratesPath = SmrUserDataFolder() + L"\\exchange-rates.json";
     CHECK(hfjson::WriteAtomically(ratesPath, "{broken"));
     SmrEnsureConfigFiles(&fixtureMod);
@@ -2151,6 +2351,7 @@ int main(int argc, char** argv)
     CHECK(hfjson::WriteAtomically(editorapp::panelPositionsPath,
         "{\"version\":1,\"scale_percent\":100,\"font\":\"ProggyClean\"}"));
     editorapp::LoadPanelPositions();
+    CheckConfigSearch();
     CheckConfigEditing();
     CheckInheritedEffectEditing();
     CheckCustomConfigReset();
@@ -2169,6 +2370,7 @@ int main(int argc, char** argv)
     CheckCostPanel("Loadout cost unavailable", false);
     CheckCostPanel("Loadout cost unavailable", false, 1920, 1080);
     CheckCustomCostPosition();
+    CheckCostPanelToggle();
     requested = true;
     editorapp::Tick();
     CHECK(modalShown && editorapp::shopOpen && !editorapp::NoticeShown());
@@ -2357,10 +2559,7 @@ int main(int argc, char** argv)
     PressModalButton("##Orbital Upgrade", true);
     PressModalButton(" X ##Clear destroyer", true);
     CHECK(upgrade.purchased == SMR_UPGRADE_SUPPORT && !upgrade.selected);
-    windowClosed = false;
-    editorapp::Opened(); /* F2 must not cover an active checkout. */
-    CHECK(windowClosed && !editorapp::exchangeOpen && editorapp::shopOpen && modalShown);
-    editorapp::CloseCheckout();
+    CheckCheckoutExchange();
     editorapp::Opened();
     fixtureState = HF_STATE_MISSION;
     windowClosed = false;
@@ -2389,13 +2588,9 @@ int main(int argc, char** argv)
     CheckKillSummary();
     CheckAutoStimOverlay();
     CheckLayoutScreen();
+    CheckHostSharing();
     CheckUiScale();
     CheckUiFont();
-    ImGui::DestroyContext();
-    CHECK(DeleteFileW(editorapp::panelPositionsPath.c_str()));
-    const auto settingsFolder = SmrUserDataFolder();
-    for (size_t i = 0; const char* name = ConfigFileName(i); ++i)
-        CHECK(DeleteFileW((settingsFolder + L"\\" + hfjson::Wide(name)).c_str()));
-    CHECK(RemoveDirectoryW(settingsFolder.c_str()) && RemoveDirectoryW(fixtureData.c_str()));
+    RemoveSettingsFixture(fixtureData);
     puts("PASS frontend: F3 layout, UI scale and font, config warnings, controls, Auto-Stim, checkout, F2 exchange.");
 }

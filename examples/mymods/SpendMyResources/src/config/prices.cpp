@@ -23,13 +23,13 @@ static bool ReadAmount(const hfjson::Value& value, unsigned maximum, unsigned& a
     return true;
 }
 
-static int ReadPrices(const std::wstring& path, const char* const* names, unsigned* prices,
+static int ReadPrices(const std::string& text, const char* const* names, unsigned* prices,
     size_t count, char* result, size_t size, bool validateOverrides = false, size_t requiredCount = SIZE_MAX)
 {
     using namespace hfjson;
-    std::string text, why;
+    std::string why;
     Value document;
-    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why))
+    if (!Parse(text, &document, &why))
     {
         snprintf(result, size, "%s", why.c_str());
         return 0;
@@ -83,21 +83,22 @@ static int ReadPrices(const std::wstring& path, const char* const* names, unsign
     return 1;
 }
 
-extern "C" int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char* result, size_t size)
+extern "C" int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char* result, size_t size,
+    const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(L"prices.json", result, size);
-    return !path.empty() && ReadPrices(path, names, prices, count, result, size);
+    return LoadGameplayFile(L"prices.json", input, result, size, [&](const auto& text)
+        { return ReadPrices(text, names, prices, count, result, size); });
 }
 
 /* Unlike prices.json, enemies may be left out: they keep the default value. */
-static int ReadKillRewards(const std::wstring& path, const char* const* names, unsigned* values, size_t count,
+static int ReadKillRewards(const std::string& text, const char* const* names, unsigned* values, size_t count,
     char* result, size_t size, bool validateOverrides = false, size_t builtinCount = SIZE_MAX,
     const char* const* moddedTitles = nullptr)
 {
     using namespace hfjson;
-    std::string text, why;
+    std::string why;
     Value document;
-    if (!ReadFile(path, &text, &why) || !Parse(text, &document, &why))
+    if (!Parse(text, &document, &why))
     {
         snprintf(result, size, "%s", why.c_str());
         return 0;
@@ -174,19 +175,21 @@ static int ReadKillRewards(const std::wstring& path, const char* const* names, u
     return 1;
 }
 
-extern "C" int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size)
+extern "C" int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size,
+    const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(L"kill-rewards.json", result, size);
-    return !path.empty() && ReadKillRewards(path, names, values, count, result, size);
+    return LoadGameplayFile(L"kill-rewards.json", input, result, size, [&](const auto& text)
+        { return ReadKillRewards(text, names, values, count, result, size); });
 }
 
 extern "C" int SmrLoadLiveValues(int prices, const char* const* names, unsigned* values, size_t count,
-    size_t builtin_count, const char* const* modded_enemy_titles, char* result, size_t size)
+    size_t builtin_count, const char* const* modded_enemy_titles, char* result, size_t size, const SmrConfigInput* input)
 {
-    const auto path = ConfigPath(prices ? L"prices.json" : L"kill-rewards.json", result, size);
-    if (path.empty()) return 0;
-    return prices ? ReadPrices(path, names, values, count, result, size, true, builtin_count) :
-        ReadKillRewards(path, names, values, count, result, size, true, builtin_count, modded_enemy_titles);
+    return LoadGameplayFile(prices ? L"prices.json" : L"kill-rewards.json", input, result, size, [&](const auto& text)
+    {
+        return prices ? ReadPrices(text, names, values, count, result, size, true, builtin_count) :
+            ReadKillRewards(text, names, values, count, result, size, true, builtin_count, modded_enemy_titles);
+    });
 }
 
 static const struct { uint64_t resource; const char* name; } kConfigEnemies[] = {
@@ -208,10 +211,12 @@ bool ValidatePriceConfig(const char* name, const std::wstring& path, char* resul
         const char* names[PRICE_COUNT];
         unsigned values[PRICE_COUNT];
         for (size_t i = 0; i < PRICE_COUNT; ++i) names[i] = kLoadoutPrices[i].name;
-        return ReadPrices(path, names, values, PRICE_COUNT, result, size, validateOverrides) != 0;
+        return ReadConfigPath(path, result, size, [&](const auto& text)
+            { return ReadPrices(text, names, values, PRICE_COUNT, result, size, validateOverrides); }) != 0;
     }
     std::vector<const char*> names;
     for (const auto& enemy : kConfigEnemies) names.push_back(enemy.name);
     std::vector<unsigned> values(names.size());
-    return ReadKillRewards(path, names.data(), values.data(), names.size(), result, size, validateOverrides) != 0;
+    return ReadConfigPath(path, result, size, [&](const auto& text)
+        { return ReadKillRewards(text, names.data(), values.data(), names.size(), result, size, validateOverrides); }) != 0;
 }

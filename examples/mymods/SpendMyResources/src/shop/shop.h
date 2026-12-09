@@ -159,19 +159,32 @@ typedef struct SmrEquipmentStatus {
     unsigned balance[CURRENCY_COUNT];
     int configured;
 } SmrEquipmentStatus;
+enum { SMR_CONFIG_SHARE_BYTES = (HF_SHARE_ROWS - 1) * HF_SHARE_VALUE_MAX };
+typedef struct SmrConfigInput {
+    const char* text;
+    char* capture; /* Optional buffer of SMR_CONFIG_SHARE_BYTES + 1 bytes. */
+} SmrConfigInput;
+#ifdef __cplusplus
+#define SMR_CONFIG_INPUT const SmrConfigInput* input = nullptr
+#else
+#define SMR_CONFIG_INPUT const SmrConfigInput* input
+#endif
 SmrEquipmentStatus SmrEquipment(void);
 int SmrSelectEquipment(HfMod* mod, const SmrEquipmentGroup* group, unsigned choice);
-int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size);
+int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size, SMR_CONFIG_INPUT);
 
 typedef enum SmrStratagemEffect {
     SMR_STRAT_NONE, SMR_STRAT_AMMO, SMR_STRAT_HEALTH, SMR_STRAT_EAGLE_USE,
     SMR_STRAT_LASER_DAMAGE, SMR_STRAT_LASER_DURATION, SMR_STRAT_LASER_TRACKING, SMR_STRAT_RAILCANNON_REPEAT,
-    SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_EFFECT_COUNT
+    SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_EFFECT_COUNT
 } SmrStratagemEffect;
-enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 20 };
+enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 24 };
 typedef struct SmrSampleOverride { unsigned amount; int set; } SmrSampleOverride;
 typedef enum SmrStratagemValue {
-    SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING, SMR_STRAT_VALUE_COUNT
+    SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING, SMR_STRAT_VALUE_COUNT,
+    SMR_STRAT_VALUE_PROJECTILE = SMR_STRAT_VALUE_AMOUNT,
+    SMR_STRAT_VALUE_FIRE_RATE = SMR_STRAT_VALUE_DURATION,
+    SMR_STRAT_VALUE_CAPACITY = SMR_STRAT_VALUE_TRACKING
 } SmrStratagemValue;
 typedef struct SmrStratagemOverrides {
     double values[SMR_STRAT_VALUE_COUNT];
@@ -181,6 +194,8 @@ typedef struct SmrStratagemTuning {
     unsigned price[SMR_TIER_COUNT][CURRENCY_COUNT];
     double ammo_percent, health_percent, laser_bonus_percent, laser_penalty_percent;
     double eagle_call_in_extra_seconds, eagle_follow_up_delay_ms, railcannon_follow_up_delay_ms;
+    double eagle_follow_up_distance_min, eagle_follow_up_distance_max;
+    double eagle_follow_up_angle_min_degrees, eagle_follow_up_angle_max_degrees;
     unsigned eagle_uses;
     SmrSampleOverride sample_costs[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
     SmrStratagemOverrides effects[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
@@ -194,6 +209,10 @@ static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, s
     {
     case SMR_STRAT_AMMO: return tuning->ammo_percent;
     case SMR_STRAT_HEALTH: return tuning->health_percent;
+    case SMR_STRAT_EXOSUIT_HEALTH: return 25;
+    case SMR_STRAT_PATRIOT_BOLT_GUN:
+        return field == SMR_STRAT_VALUE_PROJECTILE ? HF_PROJECTILE_P40K_BOLT_PISTOL :
+            field == SMR_STRAT_VALUE_FIRE_RATE ? 500 : 750;
     case SMR_STRAT_EAGLE_USE: return tuning->eagle_uses;
     case SMR_STRAT_RAILCANNON_REPEAT: return tuning->railcannon_follow_up_delay_ms;
     case SMR_STRAT_EAGLE_REPEAT:
@@ -227,24 +246,29 @@ typedef struct SmrStratagemStatus {
 } SmrStratagemStatus;
 SmrStratagemStatus SmrStratagems(void);
 int SmrSelectStratagem(HfMod* mod, uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect);
-int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size);
+int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size, SMR_CONFIG_INPUT);
 
 SmrHelldiverStatus SmrHelldiver(HfMod* mod);
 int SmrSelectHelldiver(HfMod* mod, SmrHelldiverTier tier, SmrHelldiverPerk perk);
 const SmrHelldiverTuning* SmrGetHelldiverTuning(SmrHelldiverPerk perk);
-int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT], char* result, size_t size);
+int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT], char* result, size_t size, SMR_CONFIG_INPUT);
 
 SmrDestroyerStatus SmrDestroyer(HfMod* mod);
 int SmrSelectUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra);
 size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity);
 const char* SmrExtraName(uint32_t type);
 const SmrUpgradeTuning* SmrGetUpgradeTuning(SmrUpgrade upgrade);
-int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* result, size_t size);
+int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* result, size_t size, SMR_CONFIG_INPUT);
 
 int SmrInit(const HfApi* api, HfMod* mod);
 int SmrShopItem(size_t i, SmrItem* out);
 int SmrLoadoutOpen(HfMod* mod);
 int SmrQuoteLoadout(HfMod* mod, SmrLoadoutQuote* out);
+typedef enum SmrPickerFilter {
+    SMR_PICKER_FILTER_UNAVAILABLE, SMR_PICKER_SHOW_PRICED, SMR_PICKER_HIDE_PRICED
+} SmrPickerFilter;
+SmrPickerFilter SmrGetPickerFilter(void);
+void SmrTogglePickerFilter(void);
 int SmrBalance(unsigned* out);
 void SmrMessage(char* out, size_t size);
 typedef enum SmrCheckoutAction {
@@ -259,14 +283,16 @@ static inline uint64_t SmrRequisitionDue(unsigned gear_cost, const unsigned upgr
 int SmrCheckoutComplete(void);
 int SmrTakeCheckoutRequest(void);
 void SmrFinishCheckout(int ready);
-int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char* result, size_t size);
+int SmrLoadPrices(const char* const* names, unsigned* prices, size_t count, char* result, size_t size, SMR_CONFIG_INPUT);
 int SmrLoadLiveValues(int prices, const char* const* names, unsigned* values, size_t count,
-    size_t builtin_count, const char* const* modded_enemy_titles, char* result, size_t size);
+    size_t builtin_count, const char* const* modded_enemy_titles, char* result, size_t size, SMR_CONFIG_INPUT);
 typedef enum SmrConfigApplyState {
     SMR_CONFIG_UNCHANGED, SMR_CONFIG_PENDING, SMR_CONFIG_APPLIED, SMR_CONFIG_RESTART, SMR_CONFIG_FAILED
 } SmrConfigApplyState;
 void SmrRequestConfigApply(HfMod* mod, const char* name);
 SmrConfigApplyState SmrConfigApplyStatus(const char* name, char* result, size_t size);
+void SmrSetHostConfigSharing(int enabled);
+int SmrUsingHostConfig(void);
 /* Hold across frontend uses of tuning/catalogue pointers, before taking shop_lock. */
 void SmrLockConfigRead(void);
 void SmrUnlockConfigRead(void);
@@ -282,7 +308,7 @@ enum {
     SMR_KILL_DEFAULT_VALUE = 1, SMR_KILL_MAX_VALUE = 1000000, SMR_KILL_BONUS_PERCENT = 5,
     SMR_KILL_ABANDON_PERCENT = 20
 };
-int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size);
+int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size, SMR_CONFIG_INPUT);
 /* The last counted kill: Requisition with this mission's projected reward before and after it, capped. base is the
  * amount without this mission's kills. sequence changes with each kill and is 0 before the first. */
 typedef struct SmrKillNotice { uint32_t sequence; unsigned base, before, after; } SmrKillNotice;
@@ -296,7 +322,8 @@ typedef struct SmrKillSummary {
     int abandoned;
 } SmrKillSummary;
 void SmrLastKillSummary(SmrKillSummary* out);
-int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size);
+int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size, SMR_CONFIG_INPUT);
+#undef SMR_CONFIG_INPUT
 int SmrCurrencyItem(size_t i, SmrCurrency* out);
 int SmrExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, unsigned* credit);
 int SmrExchange(HfMod* mod, size_t from, size_t to, unsigned batches);

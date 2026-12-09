@@ -126,7 +126,10 @@ static bool Extensible(const char* name, const std::string& key)
 
 static bool MergeConfig(hfjson::Value& defaults, const hfjson::Value& existing, const char* name, bool& removed)
 {
-    if (defaults.kind != existing.kind && !(defaults.IsNull() && existing.kind == hfjson::Value::Number))
+    // An inherited number can have a numeric shipped default. The file validator checks where null is legal.
+    if (defaults.kind != existing.kind &&
+        !(defaults.IsNull() && existing.kind == hfjson::Value::Number) &&
+        !(existing.IsNull() && defaults.kind == hfjson::Value::Number))
         return false;
     if (defaults.kind != hfjson::Value::Object)
     {
