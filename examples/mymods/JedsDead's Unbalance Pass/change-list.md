@@ -637,17 +637,17 @@ Armory traits are displayed labels. Actual armor penetration is listed separatel
 
 | Change | From | Set to |
 |---|---|---|
-| Durable damage | **200** | **600** |
-| Standard damage | **350** | **600** |
+| Durable damage | **200** | **550** |
+| Standard damage | **350** | **550** |
 | Cooling rate | **5** heat/s | **3** heat/s |
 | Heat per second | **8** heat/s | **16** heat/s |
 | Heat per shot | **2** heat/shot | **4** heat/shot |
 | Heatsinks from supply | **6** | **1** |
 | Spare heatsinks | **2** | **1** |
 | Starting heatsinks | **2** | **1** |
-| Heavy burning on hit | No effect | Strength **2** |
-| Acid Storm on hit | No effect | Strength **2** |
-| Fire panic on hit | No effect | Strength **2** |
+| Heavy burning on hit | No effect | Strength **0.1** |
+| Acid Storm on hit | No effect | Strength **0.1** |
+| Fire panic on hit | No effect | Strength **0.1** |
 
 ### LAS-99 Quasar Cannon
 
@@ -876,6 +876,8 @@ Armory traits are displayed labels. Actual armor penetration is listed separatel
 |---|---|---|
 | Fire rate | **350** RPM | **650** RPM |
 | Capacity | **20** rounds | **40** rounds |
+| Explosion durable damage | **100** | **50** |
+| Explosion standard damage | **100** | **50** |
 
 ### PLAS-101 Purifier
 
@@ -1353,7 +1355,6 @@ See [B-100 Portable Hellbomb](#b-100-portable-hellbomb) for the shared detonatio
 
 | Change | From | Set to |
 |---|---|---|
-| Bomb landing pattern | Layout not documented | Changed (exact layout not documented) |
 | Eagle rearm time | **150** s | **120** s |
 
 ### Eagle Cluster Bomb
