@@ -99,7 +99,7 @@ bool ShopButton(const char* label, bool enabled, bool primary)
 
 bool UpgradeStatsToggle(bool& showStats)
 {
-    if (ShopButton(showStats ? "Hide Stats###UpgradeStats" : "Show Stats###UpgradeStats", true))
+    if (ShopButton(showStats ? SMR_TEXT_HIDE_STATS "###UpgradeStats" : SMR_TEXT_SHOW_STATS "###UpgradeStats", true))
         showStats = !showStats;
     return showStats;
 }
@@ -205,7 +205,7 @@ void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned bala
         if (balance[i] < price[i]) ImGui::PopStyleColor();
         first = false;
     }
-    if (first) ImGui::TextUnformatted("No charge");
+    if (first) ImGui::TextUnformatted(SMR_TEXT_NO_CHARGE);
 }
 
 void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float size)

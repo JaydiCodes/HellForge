@@ -1,15 +1,16 @@
 #pragma once
+#include "../text/common.h"
 #include "../spend_my_resources_api.h"
 
 static const struct {
     uint32_t id;
     const char* name;
 } kCurrencies[] = {
-    {0xD7150EECu, "Requisition slips"},
-    {0xEDF6EAF5u, "Common samples"},
-    {0xB1ED1C41u, "Rare samples"},
-    {0xDAC0E9DBu, "Super samples"},
-    {0x6C3C83C1u, "Forge Credits"}
+    {0xD7150EECu, SMR_TEXT_CURRENCY_REQUISITION},
+    {0xEDF6EAF5u, SMR_TEXT_CURRENCY_COMMON},
+    {0xB1ED1C41u, SMR_TEXT_CURRENCY_RARE},
+    {0xDAC0E9DBu, SMR_TEXT_CURRENCY_SUPER},
+    {0x6C3C83C1u, SMR_TEXT_CURRENCY_FORGE_CREDITS}
 };
 enum {
     REQUISITION_SLIPS = SMR_CURRENCY_REQUISITION, COMMON_SAMPLES = SMR_CURRENCY_COMMON_SAMPLES,

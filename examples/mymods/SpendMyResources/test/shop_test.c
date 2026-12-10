@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../src/spend_my_resources.c"
+#include "../src/gameplay/picker_filter.c"
 
 struct HfMod { const HfApi* api; };
 static HfApi api;
@@ -11,6 +12,7 @@ static HfMod mod = {&api};
 static unsigned char *image, *manager, *history, *profile;
 static unsigned char picker_menu[READY_SCREEN + sizeof(uintptr_t)];
 static unsigned char picker_screen[READY_CARD + READY_PEER + sizeof(uint64_t)];
+static unsigned char tint_wrapper[PICKER_WRAPPER_LIST + PICKER_LIST_KIND + sizeof(uint32_t)];
 static HfLocalUser local;
 static HfLocalUser* local_pointer = &local;
 static uintptr_t slot_players, slot_mode;
@@ -36,6 +38,7 @@ static uintptr_t last_button, last_input, unreadable_at;
 static int add_failed, add_calls;
 static uint32_t session_role, refused_type;
 static double orbital_cooldown = 100, barrage_cooldown = 50, support_cooldown = 80, resupply_cooldown = 160;
+static double gatling_cooldown = 50;
 static double eagle_cooldown = 8, second_eagle_cooldown = 10, eagle_call_in = 3, second_eagle_call_in = 4;
 static double sentry_cooldown = 90, rearm_cooldown = 120, sentry_uses = 4, support_uses = 3;
 static double eagle_uses = 3, second_eagle_uses = 2;
@@ -64,6 +67,7 @@ static double* Cooldown(uint32_t type)
     {
         case HF_STRATAGEM_ORBITAL_PRECISION_STRIKE: return &orbital_cooldown;
         case HF_STRATAGEM_ORBITAL_WALKING_BARRAGE: return &barrage_cooldown;
+        case HF_STRATAGEM_ORBITAL_GATLING_BARRAGE: return &gatling_cooldown;
         case HF_STRATAGEM_MS11_SOLO_SILO: return &support_cooldown;
         case HF_STRATAGEM_RESUPPLY: return &resupply_cooldown;
         case HF_STRATAGEM_EAGLE_AIRSTRIKE: return &eagle_cooldown;
@@ -76,7 +80,7 @@ static double* Cooldown(uint32_t type)
 }
 /* Helldiver upgrade targets, by target and field or stat offset. */
 typedef struct HelldiverValue { int stat; uint64_t target; const HfField* field; int64_t record; uint32_t offset; double now; } HelldiverValue;
-static HelldiverValue helldiver_values[64];
+static HelldiverValue helldiver_values[80];
 static size_t helldiver_value_count;
 static int helldiver_stat_sets_before_refusal = -1;
 static const HfField fixture_stim_duration = HF_FIELD(StatusEffectSettings, duration);
@@ -92,12 +96,34 @@ static int HelldiverFixtureField(const HfField* field)
 }
 static double HelldiverBase(const HelldiverValue* key)
 {
+    if (key->target == HF_ENTITY_SG8S_SLUGGER)
+        switch (key->offset)
+        {
+        case offsetof(HfWeaponRounds, primary_projectile): return 216;
+        case offsetof(HfWeaponRounds, feed_capacity_1): return 16;
+        case offsetof(HfWeaponRounds, feed_capacity_2): return 0;
+        case offsetof(HfWeaponRounds, starting_rounds): return 14;
+        case offsetof(HfWeaponRounds, spare_rounds): return 60;
+        }
+    if (key->stat == 2 && key->target == HF_DAMAGE_SG8S_SLUGGER)
+        switch (key->offset)
+        {
+        case offsetof(HfDamageInfo, standard_damage): return 330;
+        case offsetof(HfDamageInfo, durable_damage): return 90;
+        case offsetof(HfDamageInfo, armor_penetration):
+        case offsetof(HfDamageInfo, armor_penetration) + 4: return 3;
+        case offsetof(HfDamageInfo, armor_penetration) + 8: return 2;
+        case offsetof(HfDamageInfo, armor_penetration) + 12: return 1;
+        }
     if (key->stat || key->field == &kStartingMagazines || key->field == &kMaxMagazines) return 6;
     if (key->field == &kThrowableStart || key->field == &kThrowableMax || key->field == &kThrowableSupply) return 4;
     if (key->field == &kStartingRounds) return 72;
     if (key->field == &kSpareRounds) return 86;
     if (key->field == &kStartingHeatsinks) return 4;
     if (key->field == &kSpareHeatsinks) return 6;
+    if (key->field == &kGatlingInterval) return 0.5;
+    if (key->field == &kGatlingRandomInterval) return 0.25;
+    if (key->field == &kGatlingSalvos) return 6;
     return 10;
 }
 static HelldiverValue* HelldiverFixtureValue(int stat, uint64_t target, const HfField* field, int64_t record, uint32_t offset)
@@ -137,10 +163,11 @@ static int SetStat(HfMod* unused, const HfStat* stat, const HfValue* value, uint
     live_sets += value != NULL;
     return HF_APPLIES_RESPAWN;
 }
-static int EquipmentFixtureField(const HfField* field)
+static int EquipmentFixtureField(HfRef target, const HfField* field)
 {
     return !strcmp(field->component, "DamageInfo") || !strcmp(field->component, "ExplosionSettings") ||
-        !strcmp(field->component, "ProjectileSettings");
+        !strcmp(field->component, "ProjectileSettings") ||
+        (target == HF_ENTITY_SG8S_SLUGGER && !strcmp(field->component, "WeaponRoundsComponentData"));
 }
 static HelldiverValue* EquipmentValue(HfRef target, uint32_t offset)
 {
@@ -150,7 +177,8 @@ static int StratagemFixtureField(const HfField* field)
 {
     return field == &kSentryCapacity || field == &kPayloadHealth || field == &kLaserDuration ||
         field == &kLaserTracking || field == &kPatriotProjectile || field == &kPatriotFireRate ||
-        field == &kPatriotCapacity;
+        field == &kPatriotCapacity || field == &kGatlingInterval || field == &kGatlingRandomInterval ||
+        field == &kGatlingSalvos;
 }
 static int GetLive(HfMod* mod, HfRef type, const HfField* field, HfLiveValue* out)
 {
@@ -159,7 +187,7 @@ static int GetLive(HfMod* mod, HfRef type, const HfField* field, HfLiveValue* ou
         out->now.number = HelldiverNow(type, field);
         return HF_APPLIES_RESPAWN;
     }
-    if (EquipmentFixtureField(field))
+    if (EquipmentFixtureField(type, field))
     {
         out->now.number = EquipmentValue(type, field->offset)->now;
         return HF_APPLIES_NOW;
@@ -176,7 +204,7 @@ static int GetLive(HfMod* mod, HfRef type, const HfField* field, HfLiveValue* ou
     if (field == &kCooldown) out->now.number = *cooldown;
     else if (field == &kDelivery)
         out->now.number = cooldown == &orbital_cooldown ? DELIVERY_ORBITAL :
-            cooldown == &barrage_cooldown ? DELIVERY_BARRAGE :
+            (cooldown == &barrage_cooldown || cooldown == &gatling_cooldown) ? DELIVERY_BARRAGE :
             (cooldown == &eagle_cooldown || cooldown == &second_eagle_cooldown) ? DELIVERY_EAGLE : 2;
     else if (field == &kHudType)
         out->now.number = cooldown == &support_cooldown ? HUD_SUPPORT :
@@ -198,7 +226,7 @@ static int SetLive(HfMod* mod, HfRef type, const HfField* field, const HfValue* 
         v->now = value ? value->number : HelldiverBase(v);
         return HF_APPLIES_RESPAWN;
     }
-    if (EquipmentFixtureField(field))
+    if (EquipmentFixtureField(type, field))
     {
         if (value && field == refused_field) return 0;
         CHECK(!value || value->type == field->type);
@@ -223,7 +251,7 @@ static int SetLive(HfMod* mod, HfRef type, const HfField* field, const HfValue* 
     if (value) CHECK(value->type == field->type);
     if (field == &kCooldown)
         *cooldown = value ? value->number : cooldown == &orbital_cooldown || cooldown == &modded_extra_cooldown ? 100 :
-            cooldown == &barrage_cooldown ? 50 :
+            (cooldown == &barrage_cooldown || cooldown == &gatling_cooldown) ? 50 :
             cooldown == &support_cooldown ? 80 : cooldown == &sentry_cooldown ? 90 :
             cooldown == &eagle_cooldown ? 8 : cooldown == &second_eagle_cooldown ? 10 : 120;
     else if (field == &kCallIn && cooldown == &eagle_cooldown) eagle_call_in = value ? value->number : 3;
@@ -277,12 +305,39 @@ static void OriginalPickerAppend(void* list, uint32_t key, uint32_t section, uin
     CHECK(list == image && section == 2 && enabled == 1 && blocked == 0);
     ++picker_appends;
 }
+static unsigned picker_frames, picker_colour_calls;
+static const float* picker_frame_rgb;
+static void OriginalPickerFrame(void* wrapper, float dt)
+{
+    ++picker_frames;
+    if (picker_frame_rgb)
+        memcpy((uint8_t*)wrapper + PICKER_WRAPPER_LIST + PICKER_ROW_START + PICKER_TILE_START +
+            PICKER_TILE_BORDER + PICKER_ELEMENT_RGB, picker_frame_rgb, 3 * sizeof(float));
+}
+static void PickerColour(void* element, const float* rgb)
+{
+    memcpy((uint8_t*)element + PICKER_ELEMENT_RGB, rgb, 3 * sizeof(float));
+    ++picker_colour_calls;
+}
+static void PickerImage(void* element, uint64_t image_id)
+{
+    memcpy((uint8_t*)element + 0x150, &image_id, sizeof image_id);
+}
+static void PickerOpacity(void* element, float opacity)
+{
+    memcpy((uint8_t*)element + 0x44, &opacity, sizeof opacity);
+}
+static int PickerShowsImage(const unsigned char* element, uint64_t expected, float opacity)
+{
+    return !memcmp(element + 0x150, &expected, sizeof expected) &&
+        !memcmp(element + 0x44, &opacity, sizeof opacity);
+}
 static int Hook(HfMod* unused, uintptr_t target, void* detour, void** original)
 {
     if (target == (uintptr_t)image + EAGLE_TARGET_PLAN && detour == (void*)EagleObserveTargets) return 1;
-    if (target == (uintptr_t)image + PICKER_APPEND && detour == (void*)PickerAppend)
+    if (target == (uintptr_t)image + PICKER_FRAME && detour == (void*)UpdatePickerTint)
     {
-        *original = (void*)OriginalPickerAppend;
+        *original = (void*)OriginalPickerFrame;
         return 0;
     }
     CHECK(target == (uintptr_t)image + READY_INPUT && detour == (void*)ReadyInput);
@@ -395,7 +450,8 @@ int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result
 {
     const double values[][16] = {
         {225, 1000, 5, 4, 3, 100, 100, 0, 0, 0, 40, 20, 1, 2, 2, 0},
-        {225, 450, 2, 2}, {450, 225, 4, 4}
+        {225, 450, 2, 2}, {450, 225, 4, 4},
+        {0, -50, -50, -50, -50}, {-25, 4, 4, 4, 4}, {50, 2, 2, 2, 2}
     };
     size_t next = 0;
     for (size_t i = 0; i < count; ++i)
@@ -404,7 +460,7 @@ int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result
         {
             groups[i].choices[c].price[SUPER_SAMPLES] = 5;
             for (size_t e = 0; e < groups[i].choices[c].edit_count; ++e)
-                groups[i].choices[c].edits[e].value = values[next][e];
+                if (groups[i].choices[c].edits[e].key) groups[i].choices[c].edits[e].value = values[next][e];
         }
     }
     CaptureFixtureConfig(input, "{}");
@@ -562,10 +618,11 @@ static void WaitFor(int state)
 }
 static void Put32(unsigned char* at, uint32_t value) { memcpy(at, &value, 4); }
 static void PutPointer(unsigned offset, void* pointer) { memcpy(image + offset, &pointer, sizeof pointer); }
+static uintptr_t picker_refused_write;
 static int WriteU32If(HfMod* unused, uintptr_t at, uint32_t expected, uint32_t value)
 {
     uint32_t actual;
-    if (Read(at, &actual, sizeof actual) || actual != expected) return 1;
+    if (at == picker_refused_write || Read(at, &actual, sizeof actual) || actual != expected) return 1;
     Put32((unsigned char*)at, value);
     ++starting_uses_writes;
     return 0;
@@ -1543,6 +1600,91 @@ static void TestHelldiver(void)
         "damage scaling, auto-stim, field medic and one-mission use");
 }
 
+static int bolt_package_state;
+static int LoadBoltPackage(HfMod* unused, uint64_t package)
+{
+    CHECK(package == UINT64_C(0x9514615D563612F1));
+    return bolt_package_state;
+}
+
+static void TestSluggerUpgrades(void)
+{
+    ResetExchange();
+    Pick(HF_ITEM_SG8S_SLUGGER, 0);
+    access[PriceIndex("SG-8S Slugger")] = 1;
+    Tick();
+    OpenCheckout();
+    const SmrEquipmentGroup* slugger = SmrEquipment().tiers[SMR_TIER_SUPER].group;
+    CHECK(slugger && slugger->primary == HF_ITEM_SG8S_SLUGGER && slugger->count == 3);
+    const uint32_t samples = kCurrencies[SUPER_SAMPLES].id;
+    const unsigned balance = Amount(samples);
+    api.load_package = LoadBoltPackage;
+    CHECK(SmrSelectEquipment(&mod, slugger, 1) && BuyCheckout());
+    Tick();
+    CHECK(!CheckoutPending() && Amount(samples) == balance && !wallet_writes);
+    bolt_package_state = HF_PACKAGE_LOADING;
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(CheckoutPending() && !SmrCheckoutComplete() && Amount(samples) == balance && !wallet_writes);
+    bolt_package_state = HF_PACKAGE_RESIDENT;
+    Tick();
+    CHECK(SmrCheckoutComplete() && Amount(samples) == balance - 5 && wallet_writes == 1);
+    api.load_package = NULL;
+
+    const HfStateEvent prepare = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
+    const HfStateEvent abort = {.from = HF_STATE_PREPARE_MISSION, .to = HF_STATE_SHIP};
+    HelldiverValue* projectile = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, primary_projectile));
+    HelldiverValue* feed = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, feed_capacity_1));
+    HelldiverValue* start = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, starting_rounds));
+    HelldiverValue* spare = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, spare_rounds));
+    game_state = HF_STATE_PREPARE_MISSION;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CHECK(projectile->now == HF_PROJECTILE_P40K_BOLT_PISTOL && feed->now == 8 && start->now == 7 && spare->now == 30);
+    UpgradeStateChanged(&mod, &abort, NULL);
+    CHECK(projectile->now == 216 && feed->now == 16 && start->now == 14 && spare->now == 60);
+    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 1);
+
+    helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_SECONDARY_TRADEOFF;
+    refused_field = &kSluggerBolt[4].field;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CHECK(projectile->now == 216 && feed->now == 16 && start->now == 21 && spare->now == 90);
+    refused_field = NULL;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    game_state = HF_STATE_MISSION;
+    MissionStart(&mod, NULL, NULL);
+    CHECK(projectile->now == HF_PROJECTILE_P40K_BOLT_PISTOL && feed->now == 8 && start->now == 11 && spare->now == 45);
+    MissionEnd(&mod, NULL, NULL);
+    CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased &&
+        projectile->now == 216 && feed->now == 16 && start->now == 14 && spare->now == 60);
+
+    const uint32_t ap = offsetof(HfDamageInfo, armor_penetration);
+    HelldiverValue* durable = EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, offsetof(HfDamageInfo, durable_damage));
+    for (unsigned choice = 2; choice <= 3; ++choice)
+    {
+        ResetExchange();
+        Pick(HF_ITEM_SG8S_SLUGGER, 0);
+        access[PriceIndex("SG-8S Slugger")] = 1;
+        Tick();
+        OpenCheckout();
+        CHECK(SmrSelectEquipment(&mod, slugger, choice) && BuyCheckout());
+        Tick();
+        CHECK(SmrCheckoutComplete() && Amount(samples) == balance - 5);
+        MissionStart(&mod, NULL, NULL);
+        CHECK(durable->now == (choice == 2 ? 68 : 135) && projectile->now == 216 && feed->now == 16);
+        CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, offsetof(HfDamageInfo, standard_damage))->now == 330);
+        CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap)->now == (choice == 2 ? 4 : 2));
+        CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 4)->now == (choice == 2 ? 3 : 2));
+        CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 8)->now == 2);
+        CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 12)->now == 1);
+        MissionEnd(&mod, NULL, NULL);
+        CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased && durable->now == 90 &&
+            EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap)->now == 3 &&
+            EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 4)->now == 3);
+    }
+    ResetExchange();
+    puts("PASS Slugger: asset-gated Bolt checkout, ammo stacking and rollback, and one-mission AP and HP");
+}
+
 static void TestEquipment(void)
 {
     ResetExchange();
@@ -1643,6 +1785,7 @@ static void TestEquipment(void)
         EquipmentValue(HF_DAMAGE_R4_HYENA, offsetof(HfDamageInfo, standard_damage))->now == 6);
     ResetExchange();
     puts("PASS equipment: equipped primary filtering, stacked prices, revalidation, deployment, rollback and expiry");
+    TestSluggerUpgrades();
 }
 
 static bool SlotOwned(uintptr_t inventory, uint32_t type)
@@ -1870,6 +2013,79 @@ static void TestStratagems(void)
     memset(stratagem_tuning.effects, 0, sizeof stratagem_tuning.effects);
     ResetExchange();
     puts("PASS stratagems: stacked tiers, starting and refill Eagle uses, checkout revalidation and rollback.");
+}
+
+static void TestGatlingUpgrades(void)
+{
+    const uint32_t gatling = HF_STRATAGEM_ORBITAL_GATLING_BARRAGE;
+    const uint32_t precision = HF_STRATAGEM_ORBITAL_PRECISION_STRIKE;
+    const HfRef payload = UINT64_C(0x2F257B91037AC421);
+    const HfStateEvent prepare = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
+    const HfStateEvent cancel = {.from = HF_STATE_PREPARE_MISSION, .to = HF_STATE_SHIP};
+    const struct { SmrStratagemEffect effect; double interval_factor, salvos, cooldown; } cases[] = {
+        {SMR_STRAT_GATLING_SLOW, 1.5, 6, 50},
+        {SMR_STRAT_GATLING_FAST, 0.5, 6, 50},
+        {SMR_STRAT_GATLING_COOLDOWN, 1, 3, 25},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+    {
+        ResetExchange();
+        const SmrStratagemEffect effect = cases[i].effect;
+        const int stacks = effect == SMR_STRAT_GATLING_COOLDOWN;
+        access[PriceIndex("Orbital Gatling Barrage")] = 1;
+        Pick(HF_ITEM_AR23_LIBERATOR, gatling);
+        unsigned char* loadout = history + LOADOUT;
+        if (stacks)
+        {
+            access[PriceIndex("Orbital Precision Strike")] = 1;
+            Put32(loadout + STRATAGEM_COUNT, 2);
+            Put32(loadout + STRATAGEM_SLOTS + STRATAGEM_STRIDE, precision);
+        }
+        Tick();
+        OpenCheckout();
+        CHECK(!SmrSelectStratagem(&mod, gatling, SMR_TIER_SUPER, effect));
+        CHECK(SmrSelectStratagem(&mod, gatling, SMR_TIER_ELITE, effect));
+        unsigned gear, price[CURRENCY_COUNT];
+        int pending;
+        CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && !gear && !pending &&
+            price[RARE_SAMPLES] == 10);
+        if (stacks) CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_ORBITAL, 0));
+        const unsigned rare_before = Amount(kCurrencies[RARE_SAMPLES].id);
+        CHECK(BuyCheckout());
+        Tick();
+        CHECK(SmrCheckoutComplete() && wallet_writes == 1 &&
+            Amount(kCurrencies[RARE_SAMPLES].id) == rare_before - (stacks ? 15 : 10));
+
+        if (stacks) refused_type = precision;
+        game_state = HF_STATE_PREPARE_MISSION;
+        UpgradeStateChanged(&mod, &prepare, NULL);
+        CHECK(HelldiverNow(payload, &kGatlingInterval) == 0.5 * cases[i].interval_factor);
+        CHECK(HelldiverNow(payload, &kGatlingRandomInterval) == 0.25 * cases[i].interval_factor);
+        CHECK(HelldiverNow(payload, &kGatlingSalvos) == cases[i].salvos && gatling_cooldown == cases[i].cooldown);
+        if (stacks)
+        {
+            ApplyUpgrade(&mod, (uintptr_t)loadout, 0);
+            CHECK(!upgraded_count && gatling_cooldown == 25);
+        }
+        game_state = HF_STATE_SHIP;
+        UpgradeStateChanged(&mod, &cancel, NULL);
+        CHECK(StratagemPicksAny(&stratagem_purchased) && gatling_cooldown == 50 &&
+            HelldiverNow(payload, &kGatlingInterval) == 0.5 && HelldiverNow(payload, &kGatlingRandomInterval) == 0.25 &&
+            HelldiverNow(payload, &kGatlingSalvos) == 6);
+
+        refused_type = 0;
+        game_state = HF_STATE_PREPARE_MISSION;
+        UpgradeStateChanged(&mod, &prepare, NULL);
+        if (stacks) CHECK(fabs(gatling_cooldown - 8.5) < 0.0001);
+        game_state = HF_STATE_MISSION;
+        MissionStart(&mod, NULL, NULL);
+        if (stacks) CHECK(fabs(gatling_cooldown - 8.5) < 0.0001);
+        MissionEnd(&mod, NULL, NULL);
+        CHECK(!StratagemPicksAny(&stratagem_purchased) && gatling_cooldown == 50 &&
+            HelldiverNow(payload, &kGatlingSalvos) == 6);
+    }
+    ResetExchange();
+    puts("PASS Gatling Barrage: Elite checkout, shell intervals, salvo count, stacked cooldown, and cleanup.");
 }
 
 static void TestExosuitUpgrades(void)
@@ -3120,33 +3336,181 @@ static void TestRailcannon(void)
     puts("PASS Railcannon: co-op checkout, local throwers only, delayed calls, no recursion, mission cleanup.");
 }
 
-static void TestPickerFilter(void)
+static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_price, uint32_t free_key)
 {
-    enum { ERUPTOR_KEY = 123, ERUPTOR_VARIANT_KEY = 321, FREE_WEAPON_KEY = 456, SILO_KEY = 789, SILO_STABLE_ID = 987 };
-    PickerCatalogueEntry entries[] = {
-        {0, ERUPTOR_KEY, HF_ITEM_R36_ERUPTOR, 0, {0}},
-        {0, ERUPTOR_VARIANT_KEY, 999, 1, {0}},
-        {0, FREE_WEAPON_KEY, 998, 0, {0}},
-        {0, SILO_KEY, SILO_STABLE_ID, 0, {0}}
-    };
-    Put32(manager + INVENTORY_COUNT, sizeof entries / sizeof entries[0]);
-    memcpy(manager + INVENTORY_RECORDS + kOriginalInventory.capacity * INVENTORY_STRIDE, entries, sizeof entries);
-    HfStratagemSettings silo = {.type = HF_STRATAGEM_MS11_SOLO_SILO, .stable_id = SILO_STABLE_ID};
-    Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
-    PutPointer(0x5000 + silo.type * sizeof(uintptr_t), &silo);
-    const uintptr_t weapon = game_base + PICKER_WEAPON_CALL + PICKER_CALL_SIZE;
-    const uintptr_t stratagem = game_base + PICKER_STRATAGEM_CALL + PICKER_CALL_SIZE;
-    const size_t eruptor_price = PriceIndex("R-36 Eruptor");
-    const size_t silo_price = PriceIndex("MS-11 Solo Silo");
-    kLoadoutPrices[eruptor_price].requisition = 1000;
-    kLoadoutPrices[silo_price].requisition = 2500;
-    access[eruptor_price] = 1;
+    const uintptr_t briefing = game_base + BRIEFING_PICKER_FRAME_RETURN;
+    unsigned char* list = tint_wrapper + PICKER_WRAPPER_LIST;
+    unsigned char* row = list + PICKER_ROW_START;
+    unsigned char* tile = row + PICKER_TILE_START;
+    unsigned char* rgb = tile + 0xE68 + PICKER_ELEMENT_RGB;
+    unsigned char* free_rgb = rgb + PICKER_TILE_STRIDE;
+    unsigned char* icon = tile + 0x7D0 + PICKER_ELEMENT_RGB;
+    unsigned char* corner = tile + 0x1D70;
+    unsigned char* free_corner = corner + PICKER_TILE_STRIDE;
+    const float vanilla[3] = {0.4f, 0.4f, 0.4f}, selected[3] = {1.0f, 0.914f, 0.0f}, hovered[3] = {1.0f, 1.0f, 1.0f};
+    const float hidden_icon[4] = {0.694f, 0.694f, 0.694f, 0.0f}, opaque = 1.0f, transparent = 0.0f;
+    const uint64_t requisition = UINT64_C(0x123456789DEF), native_corner = UINT64_C(0x75D1636987E353DF);
+    pins_match = 0;
+    InitPickerTint(&mod);
+    CHECK(!picker_frame);
+    pins_match = 1;
+    memcpy(image + 0x32E51B0, &requisition, sizeof requisition);
+    InitPickerTint(&mod);
+    CHECK(picker_frame == OriginalPickerFrame);
+    picker_set_colour = PickerColour;
+    picker_set_image = PickerImage;
+    picker_set_opacity = PickerOpacity;
+    Put32(list + PICKER_LIST_KIND, PICKER_STRATAGEM_KIND);
+    Put32(list + PICKER_VISIBLE_ROWS, 1);
+    Put32(row + PICKER_ROW_TILES, 2);
+    Put32(tile + PICKER_TILE_KEY, priced_key);
+    Put32(tile + PICKER_TILE_STRIDE + PICKER_TILE_KEY, free_key);
+    memcpy(rgb, vanilla, sizeof vanilla);
+    memcpy(free_rgb, vanilla, sizeof vanilla);
+    memcpy(rgb + sizeof vanilla, &opaque, sizeof opaque);
+    memcpy(free_rgb + sizeof vanilla, &opaque, sizeof opaque);
+    memcpy(icon, hidden_icon, sizeof hidden_icon);
+    Put32(corner, 0xC0000);
+    Put32(free_corner, 0xC0000);
+    PickerImage(corner, native_corner);
+    PickerImage(free_corner, native_corner);
+
+    UpdatePickerForCaller(0, tint_wrapper, 0);
+    CHECK(picker_frames == 1 && !picker_colour_calls);
+    CHECK(PickerShowsImage(corner, native_corner, 0.0f));
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_frames == 2 && picker_colour_calls == 1);
+    float amber[3];
+    memcpy(amber, rgb, sizeof amber);
+    CHECK(amber[0] > 0.7f && amber[0] > amber[1] && amber[1] > amber[2]);
+    CHECK(!memcmp(free_rgb, vanilla, sizeof vanilla) &&
+        !memcmp(rgb + sizeof vanilla, &opaque, sizeof opaque) && !memcmp(icon, hidden_icon, sizeof hidden_icon));
+    CHECK(PickerShowsImage(corner, requisition, 1.0f) && PickerShowsImage(free_corner, native_corner, 0.0f));
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 1 && !memcmp(rgb, amber, sizeof amber));
+
+    picker_frame_rgb = selected;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 1 && !memcmp(rgb, selected, sizeof selected));
+    picker_frame_rgb = hovered;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 1 && !memcmp(rgb, hovered, sizeof hovered));
+    CHECK(PickerShowsImage(corner, requisition, 1.0f));
+    tile[0x2B5A] = 0x80;
+    PickerOpacity(corner, 0.5f);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(PickerShowsImage(corner, native_corner, 0.5f));
+    tile[0x2B5A] = 0;
+    PickerOpacity(corner, 0.0f);
+    picker_frame_rgb = vanilla;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    picker_frame_rgb = NULL;
+    CHECK(picker_colour_calls == 2 && !memcmp(rgb, amber, sizeof amber));
+    CHECK(PickerShowsImage(corner, requisition, 1.0f));
+
+    memcpy(rgb + sizeof vanilla, &transparent, sizeof transparent);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 3 && !memcmp(rgb, vanilla, sizeof vanilla));
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 3 && !memcmp(rgb + sizeof vanilla, &transparent, sizeof transparent));
+    memcpy(rgb + sizeof vanilla, &opaque, sizeof opaque);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 4 && !memcmp(rgb, amber, sizeof amber));
+
+    Put32(tile + PICKER_TILE_KEY, free_key);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 5 && !memcmp(rgb, vanilla, sizeof vanilla));
+    CHECK(PickerShowsImage(corner, native_corner, 0.0f));
+
+    Put32(tile + PICKER_TILE_KEY, priced_key);
+    kLoadoutPrices[price].requisition = 0;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 5);
+    kLoadoutPrices[alternate_price].requisition = 500;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 6 && !memcmp(rgb, amber, sizeof amber));
+    kLoadoutPrices[alternate_price].requisition = 0;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 7 && !memcmp(rgb, vanilla, sizeof vanilla));
+    CHECK(PickerShowsImage(corner, native_corner, 0.0f));
+    kLoadoutPrices[price].requisition = 500;
+    Put32(list + PICKER_LIST_KIND, 0);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 7);
+    Put32(list + PICKER_LIST_KIND, PICKER_STRATAGEM_KIND);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 8);
+    unreadable_at = (uintptr_t)tile + PICKER_TILE_KEY;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    unreadable_at = 0;
+    CHECK(picker_colour_calls == 9 && !memcmp(rgb, vanilla, sizeof vanilla));
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    Put32(list + PICKER_VISIBLE_ROWS, 0);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(picker_colour_calls == 11 && !memcmp(rgb, vanilla, sizeof vanilla));
+    CHECK(PickerShowsImage(corner, native_corner, 0.0f));
+    puts("PASS picker tint: local priced stratagems only, native focus, recycled tiles, live price changes.");
+    puts("PASS Requisition badge: native corner image, status precedence, and restoration.");
+}
+
+static void TestPickerFilterInstall(void)
+{
+    const uint8_t prologue[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20};
+    memcpy(image + PICKER_APPEND, prologue, sizeof prologue);
+    image[PICKER_WEAPON_CALL] = image[PICKER_STRATAGEM_CALL] = 0xE8;
+    uintptr_t weapon = game_base + PICKER_WEAPON_CALL, stratagem = game_base + PICKER_STRATAGEM_CALL;
+    Put32(image + PICKER_WEAPON_CALL + 1, PICKER_APPEND - PICKER_WEAPON_CALL - PICKER_CALL_SIZE);
+    Put32(image + PICKER_STRATAGEM_CALL + 1, PICKER_APPEND - PICKER_STRATAGEM_CALL - PICKER_CALL_SIZE);
     pins_match = 0;
     InitPickerFilter(&mod);
     SmrTogglePickerFilter();
     CHECK(SmrGetPickerFilter() == SMR_PICKER_FILTER_UNAVAILABLE);
     pins_match = 1;
+    picker_refused_write = stratagem + 1;
     InitPickerFilter(&mod);
+    CHECK(SmrGetPickerFilter() == SMR_PICKER_FILTER_UNAVAILABLE && PickerCallsNative(&api, weapon) &&
+        PickerCallsNative(&api, stratagem));
+    picker_refused_write = 0;
+    InitPickerFilter(&mod);
+    CHECK(SmrGetPickerFilter() == SMR_PICKER_SHOW_PRICED && !PickerCallsNative(&api, weapon) &&
+        !PickerCallsNative(&api, stratagem) && !memcmp(image + PICKER_APPEND, prologue, sizeof prologue));
+    int32_t weapon_offset, stratagem_offset;
+    CHECK(!Read(weapon + 1, &weapon_offset, sizeof weapon_offset) &&
+        !Read(stratagem + 1, &stratagem_offset, sizeof stratagem_offset));
+    CHECK(weapon + PICKER_CALL_SIZE + weapon_offset == stratagem + PICKER_CALL_SIZE + stratagem_offset);
+    picker_append = OriginalPickerAppend;
+}
+
+static void TestPickerFilter(void)
+{
+    enum {
+        ERUPTOR_KEY = 123, ERUPTOR_VARIANT_KEY = 321, FREE_WEAPON_KEY = 456, SILO_KEY = 789,
+        FREE_STRATAGEM_KEY = 790, SILO_STABLE_ID = 987
+    };
+    PickerCatalogueEntry entries[] = {
+        {0, ERUPTOR_KEY, HF_ITEM_R36_ERUPTOR, 0, {0}},
+        {0, ERUPTOR_VARIANT_KEY, 999, 1, {0}},
+        {0, FREE_WEAPON_KEY, 998, 0, {0}},
+        {0, SILO_KEY, SILO_STABLE_ID, 0, {0}},
+        {0, FREE_STRATAGEM_KEY, 996, 0, {0}}
+    };
+    Put32(manager + INVENTORY_COUNT, sizeof entries / sizeof entries[0]);
+    memcpy(manager + INVENTORY_RECORDS + kOriginalInventory.capacity * INVENTORY_STRIDE, entries, sizeof entries);
+    HfStratagemSettings silo = {.type = HF_STRATAGEM_MS11_SOLO_SILO, .stable_id = SILO_STABLE_ID};
+    HfStratagemSettings alternate = {.type = HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE, .stable_id = SILO_STABLE_ID};
+    Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
+    PutPointer(0x5000 + silo.type * sizeof(uintptr_t), &silo);
+    PutPointer(0x5000 + alternate.type * sizeof(uintptr_t), &alternate);
+    const uintptr_t weapon = game_base + PICKER_WEAPON_CALL + PICKER_CALL_SIZE;
+    const uintptr_t stratagem = game_base + PICKER_STRATAGEM_CALL + PICKER_CALL_SIZE;
+    const size_t eruptor_price = PriceIndex("R-36 Eruptor");
+    const size_t silo_price = PriceIndex("MS-11 Solo Silo");
+    const size_t alternate_price = PriceIndex("Orbital Railcannon Strike");
+    kLoadoutPrices[eruptor_price].requisition = 1000;
+    kLoadoutPrices[silo_price].requisition = 2500;
+    kLoadoutPrices[alternate_price].requisition = 0;
+    access[eruptor_price] = 1;
+    TestPickerFilterInstall();
 
     AppendPickerCard(weapon, image, ERUPTOR_KEY, 2, 1, 0);
     AppendPickerCard(stratagem, image, SILO_KEY, 2, 1, 0);
@@ -3170,7 +3534,16 @@ static void TestPickerFilter(void)
     CHECK(picker_appends == 7 && access[eruptor_price] == 1 &&
         *(uint32_t*)(history + LOADOUT) == HF_ITEM_R36_ERUPTOR &&
         *(uint32_t*)(history + LOADOUT + STRATAGEM_SLOTS) == HF_STRATAGEM_MS11_SOLO_SILO);
+    SmrTogglePickerFilter();
+    kLoadoutPrices[silo_price].requisition = 0;
+    kLoadoutPrices[alternate_price].requisition = 2500;
+    AppendPickerCard(stratagem, image, SILO_KEY, 2, 1, 0);
+    CHECK(picker_appends == 7);
+    SmrTogglePickerFilter();
+    kLoadoutPrices[silo_price].requisition = 2500;
+    kLoadoutPrices[alternate_price].requisition = 0;
     puts("PASS picker filter: priced briefing cards omitted and restored without changing ownership or selections.");
+    TestPickerTint(SILO_KEY, silo_price, alternate_price, FREE_STRATAGEM_KEY);
 }
 
 int main(int argc, char** argv)
@@ -3272,6 +3645,7 @@ int main(int argc, char** argv)
     if (argc == 2 && !strcmp(argv[1], "--stratagems"))
     {
         TestStratagems();
+        TestGatlingUpgrades();
         TestExosuitUpgrades();
         TestEagleApproach();
         TestEagleCheckout();
@@ -3298,6 +3672,7 @@ int main(int argc, char** argv)
     TestHelldiver();
     TestEquipment();
     TestStratagems();
+    TestGatlingUpgrades();
     TestExosuitUpgrades();
     TestEagleApproach();
     TestEagleCheckout();

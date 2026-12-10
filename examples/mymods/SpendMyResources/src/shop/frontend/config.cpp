@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/settings.h"
 #include "../../config/config_path.h"
 #include "json.h"
 #include "imgui_internal.h"
@@ -26,17 +27,19 @@ void ResetConfigDrafts() { drafts.clear(); }
 
 static std::string ConfigTabLabel(const char* name)
 {
-    std::string label(name);
-    const auto extension = label.rfind('.');
-    if (extension != std::string::npos) label.erase(extension);
-    bool capitalize = true;
-    for (char& c : label)
-    {
-        if (c == '-') c = ' ';
-        else if (capitalize && c >= 'a' && c <= 'z') c -= 'a' - 'A';
-        capitalize = c == ' ';
-    }
-    return label + "###" + name;
+    static constexpr struct { const char* file; const char* title; } tabs[] = {
+        {"destroyer-upgrades.json", SMR_TEXT_TAB_DESTROYER_UPGRADES},
+        {"equipment-upgrades.json", SMR_TEXT_TAB_EQUIPMENT_UPGRADES},
+        {"exchange-rates.json", SMR_TEXT_TAB_EXCHANGE_RATES},
+        {"helldiver-upgrades.json", SMR_TEXT_TAB_HELLDIVER_UPGRADES},
+        {"kill-rewards.json", SMR_TEXT_TAB_KILL_REWARDS},
+        {"modded-content.json", SMR_TEXT_TAB_MODDED_CONTENT},
+        {"prices.json", SMR_TEXT_TAB_PRICES},
+        {"stratagem-upgrades.json", SMR_TEXT_TAB_STRATAGEM_UPGRADES},
+    };
+    for (const auto& tab : tabs)
+        if (strcmp(tab.file, name) == 0) return std::string(tab.title) + "###" + name;
+    return name;
 }
 
 static bool ResetSettingButton(const hfjson::Value* original, bool modified)
@@ -50,8 +53,8 @@ static bool ResetSettingButton(const hfjson::Value* original, bool modified)
         && !(GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
     {
-        if (original) ImGui::SetTooltip("Reset to default: %s", original->text.c_str());
-        else ImGui::SetTooltip("Remove this custom entry (no shipped value).");
+        if (original) ImGui::SetTooltip(SMR_TEXT_SETTING_RESET_TO_DEFAULT, original->text.c_str());
+        else ImGui::SetTooltip(SMR_TEXT_SETTING_REMOVE_CUSTOM);
     }
     ImGui::EndDisabled();
     return pressed;
@@ -114,7 +117,7 @@ static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
             ImGui::SetNextItemWidth(UiPixels(125));
             if (canInherit)
             {
-                if (ImGui::InputTextWithHint("##value", "Inherit", &value.text, flags))
+                if (ImGui::InputTextWithHint("##value", SMR_TEXT_SETTING_INHERIT, &value.text, flags))
                 {
                     value.kind = value.text.empty() ? hfjson::Value::Null : hfjson::Value::Number;
                     changed = true;
@@ -134,11 +137,11 @@ static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
             if (modified) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
-            ImGui::Text("%s%s", member.first.c_str(), modified ? (original ? " (modified)" : " (custom)") : "");
+            ImGui::Text("%s%s", member.first.c_str(), modified ? (original ? SMR_TEXT_SETTING_MODIFIED_SUFFIX : SMR_TEXT_SETTING_CUSTOM_SUFFIX) : "");
             if (modified) ImGui::PopStyleColor();
         }
         else
-            ImGui::Text("%s: unsupported value", member.first.c_str());
+            ImGui::Text(SMR_TEXT_SETTING_UNSUPPORTED_VALUE, member.first.c_str());
         ImGui::PopID();
         if (remove) it = object.members.erase(it);
         else ++it;
@@ -158,7 +161,7 @@ static bool DrawFileToolbar(ConfigDraft& draft, bool onShip)
     if (ImGui::BeginChild("Settings toolbar", ImVec2(0, height), ImGuiChildFlags_Borders,
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
     {
-        if (ShopButton("Save this file", draft.editable && draft.dirty && onShip, true))
+        if (ShopButton(SMR_TEXT_SETTINGS_SAVE_FILE, draft.editable && draft.dirty && onShip, true))
         {
             draft.error.clear();
             if (SaveEditableConfig(draft.name, draft.values, draft.error))
@@ -170,13 +173,13 @@ static bool DrawFileToolbar(ConfigDraft& draft, bool onShip)
             else LogConfigError(draft);
         }
         ImGui::SameLine();
-        resetFile = ShopButton("Reset file to defaults", draft.editable && draft.modified && onShip);
-        ImGui::SetItemTooltip("Stage the shipped settings and remove custom entries. Save this file to keep the reset.");
+        resetFile = ShopButton(SMR_TEXT_SETTINGS_RESET_FILE, draft.editable && draft.modified && onShip);
+        ImGui::SetItemTooltip(SMR_TEXT_SETTINGS_RESET_FILE_HELP);
         if (draft.dirty)
         {
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "Unsaved changes");
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), SMR_TEXT_SETTINGS_UNSAVED);
         }
     }
     ImGui::EndChild();
@@ -197,7 +200,7 @@ static void DrawFileStatus(const ConfigDraft& draft, bool onShip)
         }
         if (draft.editable)
         {
-            if (!onShip) ImGui::TextWrapped("Configuration changes can only be saved and applied on the ship.");
+            if (!onShip) ImGui::TextWrapped(SMR_TEXT_SETTINGS_SHIP_ONLY);
             char status[384];
             const auto state = SmrConfigApplyStatus(draft.name, status, sizeof status);
             if (state != SMR_CONFIG_UNCHANGED)
@@ -215,10 +218,10 @@ static void DrawFileStatus(const ConfigDraft& draft, bool onShip)
 static bool DrawSettingsSearch(std::string& search)
 {
     const auto& style = ImGui::GetStyle();
-    ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Clear").x + 2 * style.FramePadding.x + style.ItemSpacing.x));
-    const bool changed = ImGui::InputTextWithHint("##settings-search", "Search settings...", &search);
+    ImGui::SetNextItemWidth(-(ImGui::CalcTextSize(SMR_TEXT_SETTINGS_CLEAR_SEARCH).x + 2 * style.FramePadding.x + style.ItemSpacing.x));
+    const bool changed = ImGui::InputTextWithHint("##settings-search", SMR_TEXT_SETTINGS_SEARCH_HINT, &search);
     ImGui::SameLine();
-    if (!ShopButton("Clear##settings-search", !search.empty())) return changed;
+    if (!ShopButton(SMR_TEXT_SETTINGS_CLEAR_SEARCH "##settings-search", !search.empty())) return changed;
     DiscardDeactivatedInput();
     search.clear();
     return true;
@@ -251,13 +254,13 @@ static void DrawFile(ConfigDraft& draft)
     if (ImGui::BeginChild("Settings fields"))
     {
         if (draft.values.members.empty())
-            ImGui::TextWrapped("This file has no entries. Add entries to the JSON file with the game closed.");
+            ImGui::TextWrapped(SMR_TEXT_SETTINGS_EMPTY_FILE);
         ImGui::BeginDisabled(!onShip);
         bool hasMatches = false;
         changed = DrawSettings(draft.values, &draft.defaults, query, query.empty(), hasMatches);
         ImGui::EndDisabled();
         if (!query.empty() && !hasMatches && !draft.values.members.empty())
-            ImGui::TextUnformatted("No settings match your search.");
+            ImGui::TextUnformatted(SMR_TEXT_SETTINGS_SEARCH_NO_MATCH);
     }
     ImGui::EndChild();
     if (resetFile)
@@ -282,23 +285,23 @@ void ConfigFrame(float width, float height)
     const ShopTheme theme;
     ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(1020), width), std::min(UiPixels(700), height)), ImGuiCond_Always);
-    if (ImGui::Begin("Spend My Resources - Settings", nullptr,
+    if (ImGui::Begin(SMR_TEXT_SETTINGS_WINDOW, nullptr,
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
     {
         UiScaleControls();
         UiFontControls();
         HostConfigSharing();
-        if (ShopButton("Adjust panel positions", true)) OpenLayout();
+        if (ShopButton(SMR_TEXT_SETTINGS_LAYOUT_BUTTON, true)) OpenLayout();
         ImGui::SameLine();
-        ImGui::TextWrapped("%s or Esc closes settings and discards unsaved edits.", LayoutKeyLabel());
+        ImGui::TextWrapped(SMR_TEXT_SETTINGS_CLOSE_HELP, LayoutKeyLabel());
         LayoutSaveStatus();
         ImGui::Separator();
         if (ImGui::BeginTabBar("Configuration files", ImGuiTabBarFlags_FittingPolicyScroll))
         {
-            if (ImGui::BeginTabItem("Shortcuts###ui-layout.json"))
+            if (ImGui::BeginTabItem(SMR_TEXT_SETTINGS_SHORTCUTS_TAB "###ui-layout.json"))
             {
-                ImGui::TextUnformatted("Shortcut changes apply immediately.");
+                ImGui::TextUnformatted(SMR_TEXT_SETTINGS_SHORTCUTS_HELP);
                 LayoutShortcuts();
                 ImGui::EndTabItem();
             }

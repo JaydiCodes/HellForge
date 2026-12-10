@@ -1,11 +1,6 @@
 TODO:
-- Are we able to enable host pushing config changes to other players, or joinging players to ask for host changes? (requires testing)
-- Random free loadout button
 - Delay between kills and showing req gain
   - Sound played as req counter goes up
-- Add enemies to kill rewards:
-  - Gunships
-  - 
 - Try to use NoesisGUI?
 - Extra mission rewards
   - Samples rewarded for
@@ -21,17 +16,12 @@ TODO:
   - Req slips rewarded for
 
 - **Upgrades**
-	- Exo suits
-  	- Up armored
-  	- Patriot
-    	- Bolt pistol gun
 	- Orbital Gatling
-  	- Elite
-      	- Reduce Fire Rate
-      	- Increase Fire Rate
-      	- Reduce cooldown
   	- Super
       	- Steady spread
-      	- Targeting
-      	- HE Rounds
-	- 
+        	- remove aim step
+        	- 20% increase in shell area
+      	- Targeting - Chaff
+        	- Can we make this strat target enemies during its duration, prioritizing smaller enemies first
+      	- Targeting - Heavies
+        	- Can we make this strat target enemies during its duration, prioritizing larger enemies first

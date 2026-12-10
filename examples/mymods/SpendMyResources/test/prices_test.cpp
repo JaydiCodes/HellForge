@@ -322,7 +322,7 @@ static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstr
     {
         for (size_t c = 0; c < group.count; ++c)
             CHECK(group.choices[c].price[SUPER_SAMPLES] == 5 && !group.choices[c].price[REQUISITION_SLIPS]);
-        auto& tier = valid.At(group.weapon).At("super");
+        auto& tier = valid.At(group.key).At("super");
         tier.At("requisition") = Value::MakeNumber(250, true);
         tier.At("common_samples") = Value::MakeNumber(3, true);
         tier.At("rare_samples") = Value::MakeNumber(4, true);
@@ -333,7 +333,7 @@ static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstr
             {
                 const auto& edit = group.choices[c].edits[e];
                 const bool whole = edit.field.type != HF_TYPE_F32;
-                tier.At(group.choices[c].title).At(edit.key) = Value::MakeNumber(whole ? 17 : 2.75, whole);
+                tier.At(group.choices[c].key).At(edit.key) = Value::MakeNumber(whole ? 17 : 2.75, whole);
             }
         std::reverse(tier.members.begin(), tier.members.end());
     }

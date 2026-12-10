@@ -41,5 +41,24 @@
         "damage.ap_slight": 4
       }
     }
+  },
+  "SG-8S Slugger": {
+    "super": {
+      "super_samples": 5,
+      "Bolt rounds": {
+        "sample_cost": -1,
+        "rounds.capacity_percent": -50
+      },
+      "AP rounds": {
+        "sample_cost": -1,
+        "damage.ap_direct": 4,
+        "damage.durable_damage_percent": -25
+      },
+      "HP rounds": {
+        "sample_cost": -1,
+        "damage.ap_direct": 2,
+        "damage.durable_damage_percent": 50
+      }
+    }
   }
 }

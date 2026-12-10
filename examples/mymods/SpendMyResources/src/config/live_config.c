@@ -1,4 +1,5 @@
 enum {
+#include "../text/settings.h"
     CONFIG_PRICES, CONFIG_EXCHANGE, CONFIG_DESTROYER, CONFIG_HELLDIVER, CONFIG_EQUIPMENT,
     CONFIG_MODDED, CONFIG_KILLS, CONFIG_STRATAGEM, CONFIG_COUNT
 };
@@ -49,16 +50,16 @@ void SmrRequestConfigApply(HfMod* mod, const char* name)
     }
     AcquireSRWLockExclusive(&shop_lock);
     config_apply[i].state = SMR_CONFIG_PENDING;
-    const char* message = "Saved. Waiting for the next safe ship update.";
+    const char* message = SMR_TEXT_CONFIG_WAITING;
     if (!config_runtime_ready || shop_failed)
     {
         config_apply[i].state = SMR_CONFIG_FAILED;
-        message = "Saved, but live application is unavailable. Restart the game to apply changes.";
+        message = SMR_TEXT_CONFIG_LIVE_UNAVAILABLE;
     }
     else if (i == CONFIG_MODDED)
     {
         config_apply[i].state = SMR_CONFIG_RESTART;
-        message = "Saved. Modded catalogue changes require a game restart.";
+        message = SMR_TEXT_CONFIG_MODDED_RESTART;
     }
     snprintf(config_apply[i].message, sizeof config_apply[i].message, "%s", message);
     ReleaseSRWLockExclusive(&shop_lock);
@@ -70,7 +71,7 @@ SmrConfigApplyState SmrConfigApplyStatus(const char* name, char* result, size_t 
     size_t i = ConfigIndex(name);
     if (i == CONFIG_COUNT)
     {
-        snprintf(result, size, "Unknown configuration: %s.", name);
+        snprintf(result, size, SMR_TEXT_CONFIG_UNKNOWN, name);
         return SMR_CONFIG_FAILED;
     }
     AcquireSRWLockShared(&shop_lock);
@@ -148,7 +149,7 @@ static int ReloadConfig(size_t i, char* detail, size_t size, const SmrConfigInpu
     case CONFIG_STRATAGEM:
         return SmrLoadStratagemConfig(&stratagem_tuning, detail, size, input);
     default:
-        snprintf(detail, size, "This configuration requires a game restart.");
+        snprintf(detail, size, SMR_TEXT_CONFIG_RESTART_REQUIRED);
         return 0;
     }
 }
@@ -176,7 +177,7 @@ static int ApplySavedConfig(size_t i, HfMod* mod)
     {
         config_apply[i].state = SMR_CONFIG_RESTART;
         snprintf(config_apply[i].message, sizeof config_apply[i].message,
-            "Saved. Restart the game to enable hooks unavailable at startup.");
+            SMR_TEXT_CONFIG_RESTART_FOR_HOOKS);
     }
     else if (ReloadConfig(i, detail, sizeof detail, &input))
     {
@@ -184,14 +185,14 @@ static int ApplySavedConfig(size_t i, HfMod* mod)
         if (i == CONFIG_EQUIPMENT) equipment_config_loaded = 1;
         if (i == CONFIG_STRATAGEM) stratagem_config_loaded = 1;
         config_apply[i].state = SMR_CONFIG_APPLIED;
-        snprintf(config_apply[i].message, sizeof config_apply[i].message, "Saved and applied on the ship.");
+        snprintf(config_apply[i].message, sizeof config_apply[i].message, SMR_TEXT_CONFIG_APPLIED);
         applied = 1;
     }
     else
     {
         config_apply[i].state = SMR_CONFIG_FAILED;
         snprintf(config_apply[i].message, sizeof config_apply[i].message,
-            "Saved, but could not apply: %s Existing runtime values are unchanged.", detail);
+            SMR_TEXT_CONFIG_APPLY_FAILED, detail);
     }
     HF_API(mod)->log(mod, "%s: %s", config_names[i], config_apply[i].message);
     return applied;
@@ -224,7 +225,7 @@ static void ApplyPendingConfigs(HfMod* mod)
             {
                 config_apply[i].state = SMR_CONFIG_FAILED;
                 snprintf(config_apply[i].message, sizeof config_apply[i].message,
-                    "Saved, but the shop is disabled. Restart the game to apply changes.");
+                    SMR_TEXT_CONFIG_SHOP_DISABLED);
                 HF_API(mod)->log(mod, "%s: %s", config_names[i], config_apply[i].message);
             }
             if (overridden)
@@ -233,15 +234,15 @@ static void ApplyPendingConfigs(HfMod* mod)
             continue;
         }
         if (SmrUsingHostConfig())
-            wait = "Saved. Your settings apply after the host stops sharing or you leave the lobby.";
+            wait = SMR_TEXT_CONFIG_WAIT_HOST;
         else if (!ContentCatalogueReady())
-            wait = "Saved. Waiting for the mod content catalogue.";
+            wait = SMR_TEXT_CONFIG_WAIT_CONTENT;
         else if (HF_API(mod)->game_state(mod) != HF_STATE_SHIP)
-            wait = "Saved. Waiting until you return to the ship.";
+            wait = SMR_TEXT_CONFIG_WAIT_SHIP;
         else if (TransactionInProgress() || (overridden && CheckoutGate() != CHECKOUT_IDLE))
-            wait = "Saved. Waiting for the current transaction or departure to finish.";
+            wait = SMR_TEXT_CONFIG_WAIT_TRANSACTION;
         else if (ConfigPurchaseHeld(i))
-            wait = "Saved. Waiting for purchased upgrades to be consumed and for you to return to the ship.";
+            wait = SMR_TEXT_CONFIG_WAIT_UPGRADES;
         if (wait)
         {
             if (saved) snprintf(config_apply[i].message, sizeof config_apply[i].message, "%s", wait);

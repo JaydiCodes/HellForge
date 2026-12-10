@@ -1,7 +1,8 @@
 #include "frontend/frontend_internal.h"
+#include "../text/checkout.h"
+#include "../text/settings.h"
 #include "json.h"
 #include "canvas.h"
-#include "imgui_internal.h"
 #include "local_stats.h"
 #include "sounds.h"
 #include <array>
@@ -19,9 +20,6 @@ SettingsScreen settingsScreen;
 static bool loadoutOpen;
 static bool configWarningOpen;
 static void (*closeWindow)();
-static ImRect pickerButtonRect;
-// The game must not receive the release of a click that began on the button.
-static bool pickerButtonVisible, pickerButtonPressed, pickerButtonOwnsClick;
 
 static bool HoldingInput()
 {
@@ -154,8 +152,6 @@ void Tick()
     FollowLayoutKey();
     bool onShip = api->game_state(mod) == HF_STATE_SHIP;
     loadoutOpen = SmrLoadoutOpen(mod) != 0;
-    if (!loadoutOpen || HoldingInput() || exchangeOpen)
-        pickerButtonVisible = pickerButtonPressed = false;
     if (exchangeOpen && !onShip) CloseExchange();
     if (!loadoutOpen)
     {
@@ -220,37 +216,13 @@ void AddModContent()
 }
 void ModsChanged() {}
 
-bool OverlayButtonInput(UINT message, LPARAM position, bool active)
-{
-    if (message == WM_KILLFOCUS || message == WM_CANCELMODE)
-    {
-        pickerButtonPressed = false;
-        if (message == WM_KILLFOCUS) pickerButtonOwnsClick = false;
-        return false;
-    }
-    const ImVec2 point(static_cast<short>(LOWORD(position)), static_cast<short>(HIWORD(position)));
-    const bool hit = active && pickerButtonVisible && pickerButtonRect.Contains(point) &&
-        SmrGetPickerFilter() != SMR_PICKER_FILTER_UNAVAILABLE && SmrLoadoutOpen(mod);
-    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)
-    {
-        pickerButtonOwnsClick = pickerButtonPressed = hit;
-        return hit;
-    }
-    if (message != WM_LBUTTONUP || !pickerButtonOwnsClick) return false;
-    if (pickerButtonPressed && hit) SmrTogglePickerFilter();
-    pickerButtonPressed = pickerButtonOwnsClick = false;
-    return true;
-}
-
 void Overlay(ImDrawList*, float width, float height)
 {
-    pickerButtonVisible = false;
     AutoStimOverlay(width, height);
     if (!NoticeShown()) return;
     const ShopTheme theme;
     if (!loadoutOpen || KillSummaryShowing(killClock()))
     {
-        pickerButtonPressed = false;
         KillRewardFrame(width, height);
         return;
     }
@@ -259,41 +231,29 @@ void Overlay(ImDrawList*, float width, float height)
     PreparePanel(PositionPanel::LoadoutCost, width, height);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs;
-    if (ImGui::Begin("Loadout cost", nullptr, flags))
+    if (ImGui::Begin(SMR_TEXT_LOADOUT_COST, nullptr, flags))
     {
         if (!valid)
-            ImGui::TextUnformatted("Loadout cost unavailable");
+            ImGui::TextUnformatted(SMR_TEXT_LOADOUT_COST_UNAVAILABLE);
         else
         {
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "Loadout cost: %u Req", quote.total);
-            if (quote.balance_ready) ImGui::TextDisabled("Available: %u Req", quote.balance);
-            else ImGui::TextDisabled("Requisition balance unavailable");
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), SMR_TEXT_LOADOUT_COST_TOTAL, quote.total);
+            if (quote.balance_ready) ImGui::TextDisabled(SMR_TEXT_LOADOUT_BALANCE, quote.balance);
+            else ImGui::TextDisabled(SMR_TEXT_LOADOUT_BALANCE_UNAVAILABLE);
             if (quote.count)
             {
                 ImGui::Separator();
                 for (size_t i = 0; i < quote.count; ++i)
                 {
                     const SmrQuoteLine& item = quote.items[i];
-                    if (item.due) ImGui::Text("%s - %u Req", item.name, item.due);
-                    else ImGui::TextDisabled("%s - Access ready", item.name);
+                    if (item.due) ImGui::Text(SMR_TEXT_LOADOUT_ITEM_COST, item.name, item.due);
+                    else ImGui::TextDisabled(SMR_TEXT_ACCESS_READY_FORMAT, item.name);
                 }
             }
             if (quote.balance_ready && quote.total > quote.balance)
-                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Not enough requisition");
-        }
-        const SmrPickerFilter filter = SmrGetPickerFilter();
-        const bool available = filter != SMR_PICKER_FILTER_UNAVAILABLE;
-        if (pickerButtonPressed) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        ShopButton(filter == SMR_PICKER_HIDE_PRICED ? "Show priced items" : "Hide priced items", available);
-        if (pickerButtonPressed) ImGui::PopStyleColor();
-        if (available && ImGui::IsItemVisible())
-        {
-            pickerButtonRect = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
-            pickerButtonRect.ClipWith(ImGui::GetCurrentWindow()->ClipRect);
-            pickerButtonVisible = !pickerButtonRect.IsInverted();
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_LOADOUT_INSUFFICIENT_FUNDS);
         }
     }
-    if (!pickerButtonVisible) pickerButtonPressed = false;
     TrackPanel(PositionPanel::LoadoutCost);
     ImGui::End();
 }
@@ -306,17 +266,16 @@ void Modal(ImDrawList*, float width, float height, float)
         const ShopTheme theme;
         ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(640), width), std::min(UiPixels(420), height)), ImGuiCond_Always);
-        if (ImGui::Begin("Spend My Resources: configuration needs attention", nullptr,
+        if (ImGui::Begin(SMR_TEXT_RECOVERY_WINDOW, nullptr,
                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
         {
-            ImGui::TextWrapped("Your configuration requires attention. Close the game before reviewing files in "
-                "userdata/environment/Local/SpendMyResources under your HellForge installation.");
+            ImGui::TextWrapped(SMR_TEXT_RECOVERY_INSTRUCTIONS);
             ImGui::BeginChild("Configuration issues", ImVec2(0, -UiPixels(50)));
             ImGui::PushTextWrapPos(0);
             ImGui::TextUnformatted(SmrConfigAttention());
             ImGui::PopTextWrapPos();
             ImGui::EndChild();
-            if (ImGui::Button("Acknowledge"))
+            if (ImGui::Button(SMR_TEXT_RECOVERY_ACKNOWLEDGE))
             {
                 SmrAcknowledgeConfigAttention();
                 SetConfigWarning(false);

@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "../text/notices.h"
 #include <cstdio>
 #include <cstdlib>
 #include "json.h"
@@ -63,13 +64,13 @@ extern "C" int SmrOpenLedger(const char* logs, const SmrWallet* initial, SmrWall
     ledgerProfile = ActiveProfile(logs);
     if (ledgerProfile.empty())
     {
-        snprintf(result, size, "Cannot identify the active offline profile.");
+        snprintf(result, size, SMR_TEXT_WALLET_NO_PROFILE);
         return 0;
     }
     const std::wstring folder = SmrUserDataFolder();
     if (folder.empty() || (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS))
     {
-        snprintf(result, size, "Cannot open the wallet folder in HellForge's game user data.");
+        snprintf(result, size, SMR_TEXT_WALLET_NO_FOLDER);
         return 0;
     }
     const std::wstring path = WalletPath(folder, ledgerProfile);
@@ -83,25 +84,25 @@ extern "C" int SmrOpenLedger(const char* logs, const SmrWallet* initial, SmrWall
             !WalletAmount(document.Find("version"), &version) || version != 1 ||
             document.GetString("profile") != ledgerProfile)
         {
-            snprintf(result, size, "Wallet file is invalid or belongs to a different profile.");
+            snprintf(result, size, SMR_TEXT_WALLET_INVALID_FILE);
             return 0;
         }
         const Value* balances = document.Find("balances", Value::Object);
         if (!balances || balances->members.size() != CURRENCY_COUNT)
         {
-            snprintf(result, size, "Wallet file does not contain the five currency balances.");
+            snprintf(result, size, SMR_TEXT_WALLET_MISSING_BALANCES);
             return 0;
         }
         for (size_t i = 0; i < CURRENCY_COUNT; ++i)
             if (!WalletAmount(balances->Find(std::to_string(kCurrencies[i].id)), &wallet.amount[i]))
             {
-                snprintf(result, size, "Wallet file has an invalid %s balance.", kCurrencies[i].name);
+                snprintf(result, size, SMR_TEXT_WALLET_INVALID_BALANCE, kCurrencies[i].name);
                 return 0;
             }
     }
     else if (why != "is missing" || !WriteWallet(path, ledgerProfile, wallet))
     {
-        snprintf(result, size, "Cannot read or create the wallet file in HellForge's game user data.");
+        snprintf(result, size, SMR_TEXT_WALLET_OPEN_FAILED);
         return 0;
     }
     ledgerPath = path;
@@ -113,9 +114,9 @@ extern "C" int SmrWriteLedger(const SmrWallet* wallet, char* result, size_t size
 {
     if (ledgerPath.empty() || !WriteWallet(ledgerPath, ledgerProfile, *wallet))
     {
-        snprintf(result, size, "Currency ledger could not be saved.");
+        snprintf(result, size, SMR_TEXT_WALLET_SAVE_FAILED);
         return 0;
     }
-    snprintf(result, size, "Currency ledger saved.");
+    snprintf(result, size, SMR_TEXT_WALLET_SAVED);
     return 1;
 }

@@ -1,4 +1,5 @@
 #include "json.h"
+#include "../text/diagnostics.h"
 #include "config_path.h"
 #include "../shop/shop.h"
 #include <cstdio>
@@ -36,7 +37,7 @@ static int ReadPrices(const std::string& text, const char* const* names, unsigne
     }
     if (document.kind != Value::Object || !count)
     {
-        snprintf(result, size, "Expected an object containing every supported item and its price.");
+        snprintf(result, size, SMR_TEXT_EXPECTED_ITEM_PRICES);
         return 0;
     }
     std::vector<unsigned> loaded(count);
@@ -53,22 +54,22 @@ static int ReadPrices(const std::string& text, const char* const* names, unsigne
                 constexpr unsigned maxOverride = UINT32_MAX / SMR_MAX_RESTRICTED_ITEMS;
                 unsigned amount;
                 if (!validateOverrides || ReadAmount(member.second, maxOverride, amount)) continue;
-                snprintf(result, size, "Invalid price for %s: use a whole number from 0 to %u.",
+                snprintf(result, size, SMR_TEXT_INVALID_ITEM_PRICE,
                     member.first.c_str(), maxOverride);
                 return 0;
             }
-            snprintf(result, size, "Unknown item: %s.", member.first.c_str());
+            snprintf(result, size, SMR_TEXT_UNKNOWN_ITEM, member.first.c_str());
             return 0;
         }
         if (listed[index])
         {
-            snprintf(result, size, "Duplicate item: %s.", names[index]);
+            snprintf(result, size, SMR_TEXT_DUPLICATE_ITEM, names[index]);
             return 0;
         }
         const unsigned maximum = SmrMaxLoadoutPrice(index, std::min(count, requiredCount));
         if (!ReadAmount(member.second, maximum, loaded[index]))
         {
-            snprintf(result, size, "Invalid price for %s: use a whole number from 0 to %u.", names[index], maximum);
+            snprintf(result, size, SMR_TEXT_INVALID_ITEM_PRICE, names[index], maximum);
             return 0;
         }
         listed[index] = true;
@@ -76,7 +77,7 @@ static int ReadPrices(const std::string& text, const char* const* names, unsigne
     for (size_t i = 0; i < count; ++i)
         if (i < requiredCount && !listed[i])
         {
-            snprintf(result, size, "Missing item: %s.", names[i]);
+            snprintf(result, size, SMR_TEXT_MISSING_ITEM, names[i]);
             return 0;
         }
     for (size_t i = 0; i < count; ++i) prices[i] = loaded[i];
@@ -105,7 +106,7 @@ static int ReadKillRewards(const std::string& text, const char* const* names, un
     }
     if (document.kind != Value::Object)
     {
-        snprintf(result, size, "Expected an object of Requisition rewards with an optional default.");
+        snprintf(result, size, SMR_TEXT_EXPECTED_KILL_REWARDS);
         return 0;
     }
     unsigned defaultReward = SMR_KILL_DEFAULT_VALUE;
@@ -120,12 +121,12 @@ static int ReadKillRewards(const std::string& text, const char* const* names, un
         {
             if (defaultListed)
             {
-                snprintf(result, size, "Duplicate kill reward setting: %s.", kDefaultKillRewardKey);
+                snprintf(result, size, SMR_TEXT_DUPLICATE_KILL_REWARD, kDefaultKillRewardKey);
                 return 0;
             }
             if (!ReadAmount(member.second, SMR_KILL_MAX_VALUE, defaultReward))
             {
-                snprintf(result, size, "Invalid value for %s: use a whole number from 0 to %u.",
+                snprintf(result, size, SMR_TEXT_INVALID_REWARD_VALUE,
                     kDefaultKillRewardKey, SMR_KILL_MAX_VALUE);
                 return 0;
             }
@@ -149,21 +150,21 @@ static int ReadKillRewards(const std::string& text, const char* const* names, un
             {
                 unsigned amount;
                 if (!validateOverrides || ReadAmount(member.second, SMR_KILL_MAX_VALUE, amount)) continue;
-                snprintf(result, size, "Invalid value for %s: use a whole number from 0 to %u.",
+                snprintf(result, size, SMR_TEXT_INVALID_REWARD_VALUE,
                     member.first.c_str(), SMR_KILL_MAX_VALUE);
                 return 0;
             }
-            snprintf(result, size, "Unknown enemy: %s.", member.first.c_str());
+            snprintf(result, size, SMR_TEXT_UNKNOWN_ENEMY, member.first.c_str());
             return 0;
         }
         if (matchesTitle ? titleListed[index] : listed[index])
         {
-            snprintf(result, size, "Duplicate enemy: %s.", names[index]);
+            snprintf(result, size, SMR_TEXT_DUPLICATE_ENEMY, names[index]);
             return 0;
         }
         if (!ReadAmount(member.second, SMR_KILL_MAX_VALUE, loaded[index]))
         {
-            snprintf(result, size, "Invalid value for %s: use a whole number from 0 to %u.", names[index],
+            snprintf(result, size, SMR_TEXT_INVALID_REWARD_VALUE, names[index],
                 SMR_KILL_MAX_VALUE);
             return 0;
         }

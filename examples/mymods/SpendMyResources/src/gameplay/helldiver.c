@@ -161,7 +161,7 @@ int SmrSelectHelldiver(HfMod* mod, SmrHelldiverTier tier, SmrHelldiverPerk perk)
         helldiver_selected[tier] = perk;
     }
     ReleaseSRWLockExclusive(&shop_lock);
-    if (!allowed) ShopMessage(mod, "Helldiver upgrade selection unavailable.");
+    if (!allowed) ShopMessage(mod, SMR_TEXT_HELLDIVER_SELECTION_UNAVAILABLE);
     return allowed;
 }
 
@@ -378,7 +378,7 @@ static void ApplyHelldiver(HfMod* mod, uintptr_t loadout)
     }
     ResetHelldiver(mod);
     helldiver_refused = 1;
-    ShopMessage(mod, "Helldiver upgrade could not be applied; purchase retained for a later mission.");
+    ShopMessage(mod, SMR_TEXT_HELLDIVER_APPLY_FAILED);
 }
 
 /* Ends this mission's Helldiver upgrade; returns whether it was active (and so is consumed). */

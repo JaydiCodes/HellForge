@@ -1,4 +1,5 @@
 #pragma once
+#include "../text/notices.h"
 #include "shop.h"
 #include "../access/access_items.h"
 #include "../gameplay/equipment_catalog.h"
@@ -21,7 +22,7 @@ static unsigned declared_prices[SMR_MAX_RESTRICTED_ITEMS];
 static SmrModdedEnemy modded_enemies[SMR_MAX_MODDED_ENEMIES];
 static size_t modded_enemy_count;
 static unsigned declared_rewards[SMR_MAX_MODDED_ENEMIES];
-static char shop_message[192] = "Waiting for the player's inventory.";
+static char shop_message[192] = SMR_TEXT_WAITING_FOR_INVENTORY;
 static SRWLOCK shop_lock = SRWLOCK_INIT;
 static SRWLOCK config_lock = SRWLOCK_INIT;
 static int config_runtime_ready;

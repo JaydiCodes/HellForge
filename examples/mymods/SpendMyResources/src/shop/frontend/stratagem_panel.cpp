@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/upgrades.h"
 #include <algorithm>
 
 namespace editorapp
@@ -9,16 +10,19 @@ static constexpr struct {
     const char* description;
 } kEffects[SMR_STRAT_EFFECT_COUNT] = {
     {"", "", ""},
-    {"AM", "Extra Ammo", "The sentry can fire for longer before it runs out of ammo or overheats."},
-    {"HP", "Reinforced", "The sentry can withstand more damage."},
-    {"USE", "Extra Eagle Use", "The Eagle carries additional charges into the mission and after rearming."},
-    {"DMG", "Damage", "Tunes the laser for damage, changing its duration and tracking speed."},
-    {"DUR", "Duration", "Tunes the laser for sustained fire, changing its damage and tracking speed."},
-    {"TRK", "Tracking", "Tunes the laser for target tracking, changing its damage and duration."},
-    {"2X", "Follow-up Strike", "Calls another Railcannon Strike at the same location when your beacon activates."},
-    {"2X", "Follow-up Run", "Calls another Eagle pass with a shifted target and heading after your beacon activates."},
-    {"HP", "Up armored", "Increases the exosuit's main health without changing its individual damage zones."},
-    {"BLT", "Bolt Gun", "Retunes the Patriot's right gun to fire Bolt Pistol rounds by default."},
+    {SMR_TEXT_SENTRY_AMMO_TILE, SMR_TEXT_SENTRY_AMMO_NAME, SMR_TEXT_SENTRY_AMMO_DESCRIPTION},
+    {SMR_TEXT_HEALTH_TILE, SMR_TEXT_SENTRY_HEALTH_NAME, SMR_TEXT_SENTRY_HEALTH_DESCRIPTION},
+    {SMR_TEXT_EAGLE_USE_TILE, SMR_TEXT_EAGLE_USE_NAME, SMR_TEXT_EAGLE_USE_DESCRIPTION},
+    {SMR_TEXT_LASER_DAMAGE_TILE, SMR_TEXT_LASER_DAMAGE_NAME, SMR_TEXT_LASER_DAMAGE_DESCRIPTION},
+    {SMR_TEXT_LASER_DURATION_TILE, SMR_TEXT_LASER_DURATION_NAME, SMR_TEXT_LASER_DURATION_DESCRIPTION},
+    {SMR_TEXT_LASER_TRACKING_TILE, SMR_TEXT_LASER_TRACKING_NAME, SMR_TEXT_LASER_TRACKING_DESCRIPTION},
+    {SMR_TEXT_FOLLOWUP_TILE, SMR_TEXT_RAILCANNON_FOLLOWUP_NAME, SMR_TEXT_RAILCANNON_FOLLOWUP_DESCRIPTION},
+    {SMR_TEXT_FOLLOWUP_TILE, SMR_TEXT_EAGLE_FOLLOWUP_NAME, SMR_TEXT_EAGLE_FOLLOWUP_DESCRIPTION},
+    {SMR_TEXT_HEALTH_TILE, SMR_TEXT_EXOSUIT_HEALTH_NAME, SMR_TEXT_EXOSUIT_HEALTH_DESCRIPTION},
+    {SMR_TEXT_BOLT_GUN_TILE, SMR_TEXT_BOLT_GUN_NAME, SMR_TEXT_BOLT_GUN_DESCRIPTION},
+    {SMR_TEXT_SLOWER_FIRE_TILE, SMR_TEXT_SLOWER_FIRE_NAME, SMR_TEXT_SLOWER_FIRE_DESCRIPTION},
+    {SMR_TEXT_FASTER_FIRE_TILE, SMR_TEXT_FASTER_FIRE_NAME, SMR_TEXT_FASTER_FIRE_DESCRIPTION},
+    {SMR_TEXT_COOLDOWN_TILE, SMR_TEXT_COOLDOWN_NAME, SMR_TEXT_COOLDOWN_DESCRIPTION},
 };
 
 const char* StratagemEffectName(SmrStratagemEffect effect)
@@ -32,32 +36,41 @@ static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect
     switch (effect)
     {
     case SMR_STRAT_AMMO:
-        ImGui::TextWrapped("+%g%% %s capacity", amount,
-            row.type == HF_STRATAGEM_ALAS98_LASER_SENTRY ? "heat" : "ammo");
+        ImGui::TextWrapped(SMR_TEXT_SENTRY_AMMO_STATS, amount,
+            row.type == HF_STRATAGEM_ALAS98_LASER_SENTRY ? SMR_TEXT_SENTRY_HEAT : SMR_TEXT_SENTRY_AMMO);
         break;
-    case SMR_STRAT_HEALTH: ImGui::TextWrapped("+%g%% health", amount); break;
-    case SMR_STRAT_EXOSUIT_HEALTH: ImGui::TextWrapped("+%g%% main health", amount); break;
+    case SMR_STRAT_HEALTH: ImGui::TextWrapped(SMR_TEXT_SENTRY_HEALTH_STATS, amount); break;
+    case SMR_STRAT_EXOSUIT_HEALTH: ImGui::TextWrapped(SMR_TEXT_EXOSUIT_HEALTH_STATS, amount); break;
     case SMR_STRAT_PATRIOT_BOLT_GUN:
-        ImGui::TextWrapped("Right gun: projectile %g, %g rounds per minute, %g round capacity.", amount,
+        ImGui::TextWrapped(SMR_TEXT_BOLT_GUN_STATS, amount,
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_FIRE_RATE),
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_CAPACITY));
         break;
     case SMR_STRAT_EAGLE_USE:
-        ImGui::TextWrapped("+%g use%s at deployment and after each rearm", amount, amount == 1 ? "" : "s");
+        ImGui::TextWrapped(SMR_TEXT_EAGLE_USE_STATS, amount, amount == 1 ? "" : SMR_TEXT_PLURAL_S);
         break;
     case SMR_STRAT_RAILCANNON_REPEAT:
-        ImGui::TextWrapped("Follow-up delay: %.3f s after activation.", amount / 1000);
+        ImGui::TextWrapped(SMR_TEXT_FOLLOWUP_DELAY_STATS, amount / 1000);
+        break;
+    case SMR_STRAT_GATLING_SLOW:
+    case SMR_STRAT_GATLING_FAST:
+        ImGui::TextWrapped(SMR_TEXT_FIRE_RATE_STATS, amount);
+        break;
+    case SMR_STRAT_GATLING_COOLDOWN:
+        ImGui::TextWrapped(SMR_TEXT_BARRAGE_STATS,
+            amount, SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN));
+        ImGui::TextWrapped(SMR_TEXT_BARRAGE_SALVO_HELP);
         break;
     case SMR_STRAT_EAGLE_REPEAT:
-        ImGui::TextWrapped("Call-in time: %+g s.", amount);
-        ImGui::TextWrapped("Follow-up delay: %.3f s after activation.",
+        ImGui::TextWrapped(SMR_TEXT_EAGLE_CALL_IN_STATS, amount);
+        ImGui::TextWrapped(SMR_TEXT_FOLLOWUP_DELAY_STATS,
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_DURATION) / 1000);
         break;
     case SMR_STRAT_LASER_DAMAGE:
     case SMR_STRAT_LASER_DURATION:
     case SMR_STRAT_LASER_TRACKING:
     {
-        ImGui::TextWrapped("%+g%% damage, %+g%% duration, %+g%% tracking speed",
+        ImGui::TextWrapped(SMR_TEXT_ORBITAL_LASER_STATS,
             amount, SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_DURATION),
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_TRACKING));
         break;
@@ -70,9 +83,9 @@ static const char* StratagemUnavailable(const SmrStratagemStatus& status, const 
     SmrStratagemEffect effect)
 {
     if (effect == SMR_STRAT_RAILCANNON_REPEAT && !status.railcannon_available)
-        return "Railcannon follow-up is unavailable.";
+        return SMR_TEXT_RAILCANNON_FOLLOWUP_UNAVAILABLE;
     if (effect == SMR_STRAT_EAGLE_REPEAT && !row.eagle_repeat_available)
-        return "Eagle follow-up is unavailable.";
+        return SMR_TEXT_EAGLE_FOLLOWUP_UNAVAILABLE;
     return nullptr;
 }
 
@@ -80,10 +93,10 @@ static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row
     StratagemPreview& preview, StratagemPreview& hovered)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float tileOffset = ImGui::CalcTextSize("Super").x + 2 * style.ItemSpacing.x;
+    const float tileOffset = ImGui::CalcTextSize(SMR_TEXT_TIER_SUPER).x + 2 * style.ItemSpacing.x;
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     const float side = std::max(ImGui::GetFrameHeight() * 1.6f,
-        ImGui::CalcTextSize("DMG").x + 2 * style.FramePadding.x);
+        ImGui::CalcTextSize(SMR_TEXT_LASER_DAMAGE_TILE).x + 2 * style.FramePadding.x);
     ImGui::PushID(tier);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", kHelldiverTiers[tier]);
@@ -149,12 +162,12 @@ static void StratagemDetails(const SmrStratagemStatus& status, const SmrStratage
     if (const char* unavailable = StratagemUnavailable(status, row, effect))
         ImGui::TextWrapped("%s", unavailable);
     const auto purchased = row.purchased[tier], selected = row.selected[tier];
-    if (purchased) ImGui::TextWrapped("Already purchased: %s", StratagemEffectName(purchased));
+    if (purchased) ImGui::TextWrapped(SMR_TEXT_ALREADY_PURCHASED, StratagemEffectName(purchased));
     else
     {
-        if (selected) ImGui::TextWrapped("Selected for purchase: %s", StratagemEffectName(selected));
-        if (!status.available) ImGui::TextDisabled("Upgrade selection unavailable.");
-        ImGui::TextUnformatted("Cost:");
+        if (selected) ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, StratagemEffectName(selected));
+        if (!status.available) ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
+        ImGui::TextUnformatted(SMR_TEXT_COST);
         unsigned price[CURRENCY_COUNT];
         for (size_t c = 0; c < CURRENCY_COUNT; ++c)
             price[c] = SmrStratagemPrice(&status.tuning, row.config_index, tier, effect, c);
@@ -166,15 +179,15 @@ void StratagemPanel(SmrStratagemStatus& status, bool pending)
 {
     if (!status.configured)
     {
-        ImGui::TextWrapped("Stratagem upgrades disabled: check stratagem-upgrades.json and the mod log.");
+        ImGui::TextWrapped(SMR_TEXT_STRATAGEM_DISABLED);
         return;
     }
     if (!status.count)
     {
-        ImGui::TextWrapped("No upgrades available for your equipped stratagems.");
+        ImGui::TextWrapped(SMR_TEXT_STRATAGEM_NO_UPGRADES);
         return;
     }
-    ImGui::TextWrapped("Pick one upgrade per tier for one mission. Click again to clear.");
+    ImGui::TextWrapped(SMR_TEXT_STRATAGEM_TIER_HELP);
     const ImVec2 available = ImGui::GetContentRegionAvail();
     const float height = std::max(1.0f, available.y - ImGui::GetTextLineHeightWithSpacing());
     auto& saved = upgradeDetailViews.stratagem;
@@ -210,6 +223,6 @@ void StratagemActions(const SmrStratagemStatus& status, bool pending)
     bool selected = false;
     for (size_t i = 0; i < status.count; ++i)
         for (auto effect : status.rows[i].selected) selected |= effect != SMR_STRAT_NONE;
-    if (ShopButton("Review purchase", selected && !pending, true)) checkoutPanel = CheckoutPanel::Purchase;
+    if (ShopButton(SMR_TEXT_REVIEW_PURCHASE, selected && !pending, true)) checkoutPanel = CheckoutPanel::Purchase;
 }
 }

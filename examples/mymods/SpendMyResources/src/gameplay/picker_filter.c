@@ -1,19 +1,19 @@
+/* Kept for reuse; only the shop fixture includes this unit while filtering is disconnected. */
 enum {
     PICKER_APPEND = 0x18D43A0, PICKER_WEAPON_CALL = 0x18D7C1E, PICKER_STRATAGEM_CALL = 0x18D8C75,
-    PICKER_CALL_SIZE = 5, PICKER_RECORDS_PER_READ = 64
+    PICKER_CALL_SIZE = 5
 };
 
-typedef struct PickerCatalogueEntry {
-    uint32_t definition, key, item, parent_delta, unused[2];
-} PickerCatalogueEntry;
-_Static_assert(sizeof(PickerCatalogueEntry) == 0x18, "Native picker catalogue entry");
+typedef enum SmrPickerFilter {
+    SMR_PICKER_FILTER_UNAVAILABLE, SMR_PICKER_SHOW_PRICED, SMR_PICKER_HIDE_PRICED
+} SmrPickerFilter;
 
 static HfMod* picker_filter_mod;
 static void (*picker_append)(void*, uint32_t, uint32_t, uint8_t, uint8_t);
 static SmrPickerFilter picker_filter;
 static int picker_read_warned;
 
-SmrPickerFilter SmrGetPickerFilter(void)
+static SmrPickerFilter SmrGetPickerFilter(void)
 {
     AcquireSRWLockShared(&shop_lock);
     SmrPickerFilter state = shop_failed ? SMR_PICKER_FILTER_UNAVAILABLE : picker_filter;
@@ -21,7 +21,7 @@ SmrPickerFilter SmrGetPickerFilter(void)
     return state;
 }
 
-void SmrTogglePickerFilter(void)
+static void SmrTogglePickerFilter(void)
 {
     AcquireSRWLockExclusive(&shop_lock);
     if (!shop_failed && picker_filter != SMR_PICKER_FILTER_UNAVAILABLE)
@@ -29,50 +29,13 @@ void SmrTogglePickerFilter(void)
     ReleaseSRWLockExclusive(&shop_lock);
 }
 
-static int PickerItemId(const HfApi* api, uintptr_t manager, uint32_t key, PriceKind kind, uint32_t* item)
-{
-    uint32_t count;
-    if (!manager || api->read(manager + inventory_layout->count, &count, sizeof count) ||
-        count > inventory_layout->capacity) return 0;
-    const uintptr_t entries = manager + inventory_layout->records + (uintptr_t)inventory_layout->capacity * INVENTORY_STRIDE;
-    PickerCatalogueEntry batch[PICKER_RECORDS_PER_READ];
-    for (uint32_t first = 0; first < count; )
-    {
-        uint32_t size = count - first < PICKER_RECORDS_PER_READ ? count - first : PICKER_RECORDS_PER_READ;
-        if (api->read(entries + first * sizeof batch[0], batch, size * sizeof batch[0])) return 0;
-        for (uint32_t i = 0; i < size; ++i)
-        {
-            if (batch[i].key != key) continue;
-            PickerCatalogueEntry entry = batch[i];
-            if (kind == PRICE_WEAPON && entry.parent_delta)
-            {
-                const uint32_t index = first + i;
-                if (entry.parent_delta > index ||
-                    api->read(entries + (index - entry.parent_delta) * sizeof entry, &entry, sizeof entry)) return 0;
-            }
-            *item = entry.item;
-            return 1;
-        }
-        first += size;
-    }
-    return 0;
-}
-
 static int PickerItemPriced(HfMod* mod, PriceKind kind, uint32_t item)
 {
+    const HfApi* api = HF_API(mod);
     int priced = 0;
     AcquireSRWLockShared(&shop_lock);
     for (size_t i = 0; i < loadout_price_count && !priced; ++i)
-    {
-        const AccessItem* price = &kLoadoutPrices[i];
-        if (price->kind != kind || !price->requisition) continue;
-        if (kind == PRICE_WEAPON) priced = price->id == item;
-        else
-        {
-            HfStratagemSettings row;
-            priced = ExtraRow(HF_API(mod), price->id, &row) && row.stable_id == item;
-        }
-    }
+        priced = kLoadoutPrices[i].requisition && PickerPriceMatches(api, &kLoadoutPrices[i], kind, item);
     ReleaseSRWLockShared(&shop_lock);
     return priced;
 }
@@ -104,24 +67,94 @@ static __attribute__((noinline)) void PickerAppend(void* list, uint32_t key, uin
     AppendPickerCard((uintptr_t)__builtin_return_address(0), list, key, section, enabled, blocked);
 }
 
+static uintptr_t PickerAppendThunk(void)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    uintptr_t align = system.dwAllocationGranularity - 1;
+    uintptr_t limit = game_base + PICKER_WEAPON_CALL + PICKER_CALL_SIZE + INT32_MAX;
+    for (uintptr_t at = game_base; at <= limit;)
+    {
+        MEMORY_BASIC_INFORMATION region;
+        if (!VirtualQuery((void*)at, &region, sizeof region)) break;
+        uintptr_t end = (uintptr_t)region.BaseAddress + region.RegionSize;
+        uintptr_t next = (at + align) & ~align;
+        if (region.State == MEM_FREE && next <= limit && next < end && end - next >= system.dwPageSize)
+        {
+            uint8_t code[14] = {0xFF, 0x25};
+            uintptr_t destination = (uintptr_t)PickerAppend;
+            memcpy(code + 6, &destination, sizeof destination);
+            void* thunk = VirtualAlloc((void*)next, sizeof code, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (thunk)
+            {
+                DWORD old;
+                memcpy(thunk, code, sizeof code);
+                if (VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READ, &old) &&
+                    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code)) return (uintptr_t)thunk;
+                VirtualFree(thunk, 0, MEM_RELEASE);
+                break;
+            }
+        }
+        if (end <= at) break;
+        at = end;
+    }
+    return 0;
+}
+
+static uint32_t PickerCallOffset(uintptr_t call, uintptr_t destination)
+{
+    return (uint32_t)(destination - (call + PICKER_CALL_SIZE));
+}
+
+static int PickerCallsNative(const HfApi* api, uintptr_t call)
+{
+    uint8_t opcode;
+    uint32_t offset;
+    return !api->read(call, &opcode, sizeof opcode) && opcode == 0xE8 &&
+        !api->read(call + 1, &offset, sizeof offset) && offset == PickerCallOffset(call, game_base + PICKER_APPEND);
+}
+
 static void InitPickerFilter(HfMod* mod)
 {
     const HfApi* api = HF_API(mod);
-    if (!api->code_matches(game_base + PICKER_APPEND, "40 53 48 83 EC 20 44 8B 99 84 29 09 00 41 8B D8") ||
+    uintptr_t weapon = game_base + PICKER_WEAPON_CALL, stratagem = game_base + PICKER_STRATAGEM_CALL;
+    if (!api->write_u32_if ||
+        !api->code_matches(game_base + PICKER_APPEND, "40 53 48 83 EC 20 44 8B 99 84 29 09 00 41 8B D8") ||
         !api->code_matches(game_base + PICKER_WEAPON_CALL - 14, "8B 55 04 41 B1 01 48 8B CB 44 88 5C 24 20 E8 7D C7 FF FF") ||
         !api->code_matches(game_base + PICKER_STRATAGEM_CALL - 10, "44 8B 43 F4 8B 17 88 44 24 20 E8 26 B7 FF FF") ||
+        !PickerCallsNative(api, weapon) || !PickerCallsNative(api, stratagem) ||
         !api->code_matches(game_base + EXTRA_TABLE_LEA, "4C 8D 05"))
     {
         api->log(mod, "Priced items filter unavailable: native briefing code does not match the reviewed build.");
         return;
     }
     picker_filter_mod = mod;
-    if (api->hook(mod, game_base + PICKER_APPEND, (void*)PickerAppend, (void**)&picker_append))
+    picker_append = (void (*)(void*, uint32_t, uint32_t, uint8_t, uint8_t))(game_base + PICKER_APPEND);
+    /* Leave the shared appender intact so other mods can recognize it for the Armory. */
+    uintptr_t thunk = PickerAppendThunk();
+    if (!thunk)
     {
-        api->log(mod, "Priced items filter unavailable: could not hook the briefing card appender.");
+        api->log(mod, "Priced items filter unavailable: could not allocate a briefing call target.");
+        return;
+    }
+    uint32_t weapon_native = PickerCallOffset(weapon, game_base + PICKER_APPEND);
+    uint32_t weapon_thunk = PickerCallOffset(weapon, thunk);
+    if (api->write_u32_if(mod, weapon + 1, weapon_native, weapon_thunk))
+    {
+        VirtualFree((void*)thunk, 0, MEM_RELEASE);
+        api->log(mod, "Priced items filter unavailable: could not redirect the briefing weapon call.");
+        return;
+    }
+    if (api->write_u32_if(mod, stratagem + 1, PickerCallOffset(stratagem, game_base + PICKER_APPEND),
+        PickerCallOffset(stratagem, thunk)))
+    {
+        if (api->write_u32_if(mod, weapon + 1, weapon_thunk, weapon_native))
+            api->log(mod, "Priced items filter: weapon call could not be restored; it will pass through.");
+        api->log(mod, "Priced items filter unavailable: could not redirect the briefing stratagem call.");
         return;
     }
     AcquireSRWLockExclusive(&shop_lock);
     picker_filter = SMR_PICKER_SHOW_PRICED;
     ReleaseSRWLockExclusive(&shop_lock);
+    api->log(mod, "Priced items filter installed at briefing call sites; shared Armory appender unchanged.");
 }

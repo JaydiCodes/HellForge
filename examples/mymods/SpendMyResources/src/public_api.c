@@ -39,7 +39,7 @@ static int32_t AdjustLiveWallet(uint32_t currency, int64_t delta, uint32_t state
     else inventory_remove(manager, id, (uint32_t)-delta);
     char detail[128], message[192];
     if (!ItemRecord(api, manager, id, &after) || after != (unsigned)next)
-        snprintf(detail, sizeof detail, "Runtime wallet change failed verification; ledger unchanged.");
+        snprintf(detail, sizeof detail, SMR_TEXT_PUBLIC_WALLET_UNVERIFIED);
     else if (SaveTransaction(api, manager, detail, sizeof detail))
     {
         AcquireSRWLockExclusive(&shop_lock);
@@ -49,7 +49,7 @@ static int32_t AdjustLiveWallet(uint32_t currency, int64_t delta, uint32_t state
         api->log(mod, "Public wallet: %s updated from %u to %u.", kCurrencies[currency].name, before, after);
         return SMR_API_APPLIED;
     }
-    snprintf(message, sizeof message, "Public wallet adjustment stopped. %s Shop disabled; do not retry.", detail);
+    snprintf(message, sizeof message, SMR_TEXT_PUBLIC_WALLET_STOPPED, detail);
     StopShop(mod, message);
     return SMR_API_WALLET_FAILED;
 }

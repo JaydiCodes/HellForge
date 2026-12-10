@@ -1,4 +1,5 @@
 #pragma once
+#include "../../text/common.h"
 #include <windows.h>
 #include <cstddef>
 #include <cstdint>
@@ -108,7 +109,7 @@ std::string Amount(unsigned amount, const char* name);
 void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float size);
 void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float cooldownProgress, float alpha);
 void DrawCurrencyGraphic(size_t currency, ImVec2 min, float side);
-void DrawCurrencyIcon(size_t currency, const char* detail = "wallet balance / cost");
+void DrawCurrencyIcon(size_t currency, const char* detail = SMR_TEXT_WALLET_BALANCE_COST);
 void DrawCurrencyAmount(size_t currency, uint64_t amount);
 void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT], bool stacked = false);
 

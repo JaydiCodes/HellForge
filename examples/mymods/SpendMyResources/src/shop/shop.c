@@ -92,7 +92,7 @@ static void UpdateShop(HfMod* mod, float dt)
         if (!game || !LayoutMatches(api, game))
         {
             if (api->game_state(mod) == HF_STATE_SHIP)
-                ShopMessage(mod, "Shop unavailable: inventory/loadout code does not match the reviewed build.");
+                ShopMessage(mod, SMR_TEXT_SHOP_LAYOUT_UNAVAILABLE);
             return;
         }
         AcquireSRWLockExclusive(&shop_lock);
@@ -102,7 +102,7 @@ static void UpdateShop(HfMod* mod, float dt)
         inventory_remove = (void (*)(uintptr_t, uint32_t, uint32_t))(game + 0x136F5E0);
         inventory_add = (void (*)(uintptr_t, uint32_t, uint32_t, uint32_t, const char*, int))(game + 0x136EF80);
         InitExtraSlot(mod);
-        InitPickerFilter(mod);
+        InitPickerTint(mod);
     }
     if (!InstallReadyGate(mod))
     {
@@ -140,7 +140,7 @@ static void UpdateShop(HfMod* mod, float dt)
     PruneStratagemSelection();
     ReleaseSRWLockExclusive(&shop_lock);
     if (became_ready && state == CHARGE_IDLE)
-        ShopMessage(mod, "Purchases charge your saved Spend My Resources wallet.");
+        ShopMessage(mod, SMR_TEXT_SHOP_WALLET_HELP);
 
     ProcessPurchase(mod, manager, ready, balance, state);
 }

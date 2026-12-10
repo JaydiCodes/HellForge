@@ -24,7 +24,7 @@ static int SaveTransaction(const HfApi* api, uintptr_t manager, char* result, si
     SmrWallet wallet;
     if (!ReadWallet(api, manager, &wallet))
     {
-        snprintf(result, size, "Could not read the updated inventory; ledger unchanged.");
+        snprintf(result, size, SMR_TEXT_WALLET_INVENTORY_UNREADABLE);
         return 0;
     }
     return SaveWallet(&wallet, result, size);
@@ -41,7 +41,7 @@ static int RestoreWallet(const HfApi* api, uintptr_t manager, const SmrWallet* c
         if (!record || api->read(record + 0x18, &cap, sizeof cap)) return -1;
         if (cap && ledger_wallet.amount[i] > cap)
         {
-            snprintf(result, size, "Saved %s balance exceeds the game cap.", kCurrencies[i].name);
+            snprintf(result, size, SMR_TEXT_WALLET_ABOVE_CAP, kCurrencies[i].name);
             return 0;
         }
     }
@@ -55,7 +55,7 @@ static int RestoreWallet(const HfApi* api, uintptr_t manager, const SmrWallet* c
     SmrWallet actual;
     if (!ReadWallet(api, manager, &actual) || memcmp(actual.amount, ledger_wallet.amount, sizeof actual.amount))
     {
-        snprintf(result, size, "Could not restore the saved balances into the game inventory.");
+        snprintf(result, size, SMR_TEXT_WALLET_RESTORE_FAILED);
         return 0;
     }
     return 1;
@@ -89,7 +89,7 @@ static int TrackWallet(HfMod* mod, uintptr_t manager)
     return 1;
 
 failed:
-    snprintf(message, sizeof message, "%s Shop disabled for this session.", detail);
+    snprintf(message, sizeof message, SMR_TEXT_SHOP_DISABLED, detail);
     StopShop(mod, message);
     return 0;
 }

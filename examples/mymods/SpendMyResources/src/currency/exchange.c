@@ -45,7 +45,7 @@ int SmrExchange(HfMod* mod, size_t from, size_t to, unsigned batches)
     unsigned debit, credit;
     if (HF_API(mod)->game_state(mod) != HF_STATE_SHIP)
     {
-        ShopMessage(mod, "Exchange unavailable: choose different currencies and a valid batch count on the ship.");
+        ShopMessage(mod, SMR_TEXT_EXCHANGE_INVALID_REQUEST);
         return 0;
     }
     AcquireSRWLockExclusive(&shop_lock);
@@ -60,8 +60,8 @@ int SmrExchange(HfMod* mod, size_t from, size_t to, unsigned batches)
         exchange.pending = 1;
     }
     ReleaseSRWLockExclusive(&shop_lock);
-    ShopMessage(mod, allowed ? "Exchanging currencies..." :
-        "Exchange unavailable: insufficient funds, destination cap, inventory unavailable or another transaction pending.");
+    ShopMessage(mod, allowed ? SMR_TEXT_EXCHANGE_PROCESSING :
+        SMR_TEXT_EXCHANGE_UNAVAILABLE);
     return allowed;
 }
 
@@ -97,20 +97,20 @@ static void ProcessExchange(HfMod* mod, uintptr_t manager)
     ReleaseSRWLockExclusive(&shop_lock);
     if (!valid)
     {
-        ShopMessage(mod, "Exchange cancelled: left the ship, inventory changed, insufficient funds or destination cap. Nothing changed.");
+        ShopMessage(mod, SMR_TEXT_EXCHANGE_CANCELLED);
         return;
     }
     inventory_remove(manager, kCurrencies[from].id, debit);
     unsigned after_from = 0, after_to = 0;
     char detail[128], message[192];
     if (!ItemRecord(HF_API(mod), manager, kCurrencies[from].id, &after_from) || after_from != before_from - debit)
-        snprintf(detail, sizeof detail, "Runtime deduction failed verification; ledger unchanged.");
+        snprintf(detail, sizeof detail, SMR_TEXT_DEDUCTION_UNVERIFIED);
     else
     {
         inventory_add(manager, kCurrencies[to].id, credit, 0, NULL, 0);
         if (!ItemRecord(HF_API(mod), manager, kCurrencies[to].id, &after_to) || after_to != before_to + credit ||
             !ItemRecord(HF_API(mod), manager, kCurrencies[from].id, &after_from) || after_from != before_from - debit)
-            snprintf(detail, sizeof detail, "Runtime addition failed verification; ledger unchanged.");
+            snprintf(detail, sizeof detail, SMR_TEXT_ADDITION_UNVERIFIED);
         else if (SaveTransaction(HF_API(mod), manager, detail, sizeof detail))
         {
             AcquireSRWLockExclusive(&shop_lock);
@@ -119,11 +119,11 @@ static void ProcessExchange(HfMod* mod, uintptr_t manager)
             wallet = currency_amount[0];
             exchange.pending = 0;
             ReleaseSRWLockExclusive(&shop_lock);
-            snprintf(message, sizeof message, "Exchanged %u %s for %u %s.", debit, kCurrencies[from].name, credit, kCurrencies[to].name);
+            snprintf(message, sizeof message, SMR_TEXT_EXCHANGE_SUCCEEDED, debit, kCurrencies[from].name, credit, kCurrencies[to].name);
             ShopMessage(mod, message);
             return;
         }
     }
-    snprintf(message, sizeof message, "Exchange stopped. %s Shop disabled; do not retry.", detail);
+    snprintf(message, sizeof message, SMR_TEXT_EXCHANGE_STOPPED, detail);
     StopShop(mod, message);
 }

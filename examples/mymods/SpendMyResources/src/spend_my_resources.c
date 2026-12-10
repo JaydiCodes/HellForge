@@ -7,7 +7,8 @@
 #include "gameplay/loadout.c"
 #include "gameplay/kill_rewards.c"
 #include "gameplay/extra_slot.c"
-#include "gameplay/picker_filter.c"
+#include "gameplay/picker_catalogue.c"
+#include "gameplay/picker_tint.c"
 #include "gameplay/destroyer.c"
 #include "gameplay/helldiver.c"
 #include "gameplay/equipment.c"
@@ -70,7 +71,7 @@ int SmrInit(const HfApi* api, HfMod* mod)
         api->log(mod, "Cannot load prices.json: %s Shop not enabled.", detail);
         if (SmrConfigAttention()[0])
         {
-            StopShop(mod, "Configuration requires attention. Shop disabled; the overlay will show recovery details.");
+            StopShop(mod, SMR_TEXT_CONFIG_RECOVERY_SHOP_DISABLED);
             return 0;
         }
         return 1;

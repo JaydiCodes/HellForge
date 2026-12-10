@@ -13,6 +13,9 @@ static const HfRef kPatriotRightGun = UINT64_C(0x08F6089289C83D22);
 static const HfField kPatriotProjectile = HF_FIELD(ProjectileWeapon, projectile);
 static const HfField kPatriotFireRate = HF_FIELD_AT(ProjectileWeapon, fire_rate, 1);
 static const HfField kPatriotCapacity = HF_FIELD(WeaponMagazine, capacity);
+static const HfField kGatlingInterval = HF_FIELD(Bombardment, shell_interval);
+static const HfField kGatlingRandomInterval = HF_FIELD(Bombardment, shell_interval_random);
+static const HfField kGatlingSalvos = HF_FIELD(Bombardment, salvos);
 static const HfField kLaserDuration = HF_FIELD(OrbitalAbility, duration);
 static const HfField kLaserTracking = HF_FIELD(OrbitalAbility, movement_speed);
 static const HfField kLaserDamage = HF_FIELD(DamageInfo, standard_damage);
@@ -35,6 +38,19 @@ static int stratagem_config_loaded;
 static int railcannon_checkout_available;
 static SmrItemSet eagle_checkout_available;
 static uint32_t (*stratagem_uses_for)(uintptr_t customization, uint64_t peer, uint32_t type, char flag);
+
+static const HfValue* GatlingCooldownEdit(void)
+{
+    for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+    {
+        if (kStratagemUpgrades[i].type != HF_STRATAGEM_ORBITAL_GATLING_BARRAGE) continue;
+        const StratagemUpgradeState* active = &stratagem_active[i][SMR_TIER_ELITE];
+        for (size_t j = 0; j < active->count; ++j)
+            if (active->edits[j].field == &kCooldown) return &active->edits[j].value;
+        break;
+    }
+    return NULL;
+}
 
 static void InitEagleUses(HfMod* mod)
 {
@@ -113,7 +129,7 @@ int SmrSelectStratagem(HfMod* mod, uint32_t type, SmrHelldiverTier tier, SmrStra
         break;
     }
     ReleaseSRWLockExclusive(&shop_lock);
-    if (!allowed) ShopMessage(mod, "Stratagem upgrade selection unavailable for the current loadout.");
+    if (!allowed) ShopMessage(mod, SMR_TEXT_STRATAGEM_SELECTION_UNAVAILABLE);
     return allowed;
 }
 
@@ -151,6 +167,11 @@ static int AddStratagemEdit(HfMod* mod, HfRef target, const HfField* field, doub
     double value = current.now.number * factor + add;
     if (!(current.now.number >= 0 && value >= 0 && value <= max)) return 0;
     if (field->type != HF_TYPE_F32) value = round(value);
+    if (field == &kGatlingSalvos)
+    {
+        if (current.now.number < 1) return 0;
+        if (value < 1) value = 1;
+    }
     if (field == &kUses && value >= UINT32_MAX) return 0;
     edits[(*count)++] = (StratagemEdit){target, field, {field->type, value}};
     return 1;
@@ -186,6 +207,16 @@ static int PlanStratagem(HfMod* mod, size_t index, SmrStratagemEffect effect,
             AddStratagemEdit(mod, upgrade->type, &kCallIn, 1, amount, edits, count);
     case SMR_STRAT_RAILCANNON_REPEAT:
         return RailcannonAvailable(mod);
+    case SMR_STRAT_GATLING_SLOW:
+    case SMR_STRAT_GATLING_FAST:
+        return AddStratagemEdit(mod, payload, &kGatlingInterval, 1 + amount / 100, 0, edits, count) &&
+            AddStratagemEdit(mod, payload, &kGatlingRandomInterval, 1 + amount / 100, 0, edits, count);
+    case SMR_STRAT_GATLING_COOLDOWN:
+    {
+        const double cooldown = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_COOLDOWN);
+        return AddStratagemEdit(mod, payload, &kGatlingSalvos, 1 + amount / 100, 0, edits, count) &&
+            AddStratagemEdit(mod, upgrade->type, &kCooldown, 1 + cooldown / 100, 0, edits, count);
+    }
     case SMR_STRAT_LASER_DAMAGE:
     case SMR_STRAT_LASER_DURATION:
     case SMR_STRAT_LASER_TRACKING:
@@ -284,11 +315,11 @@ static void ApplyStratagems(HfMod* mod, uintptr_t loadout, const uint32_t* types
                     {
                         UndoStratagemEdits(mod, active->edits, active->count);
                         *active = (StratagemUpgradeState){0};
-                        ShopMessage(mod, "Could not set starting Eagle uses; purchase retained for a later mission.");
+                        ShopMessage(mod, SMR_TEXT_EAGLE_USES_FAILED);
                     }
                 }
                 else if (equipped && !active->applied)
-                    ShopMessage(mod, "Too late to change Eagle uses; purchase retained for a later mission.");
+                    ShopMessage(mod, SMR_TEXT_EAGLE_USES_TOO_LATE);
                 continue;
             }
             if (!equipped || !effect || active->applied || (effect == SMR_STRAT_RAILCANNON_REPEAT && preparing))
@@ -316,7 +347,7 @@ static void ApplyStratagems(HfMod* mod, uintptr_t loadout, const uint32_t* types
                 }
             }
             UndoStratagemEdits(mod, edits, applied);
-            if (!preparing) ShopMessage(mod, "Stratagem upgrade could not be applied; purchase retained for a later mission.");
+            if (!preparing) ShopMessage(mod, SMR_TEXT_STRATAGEM_APPLY_FAILED);
         }
     }
 }

@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/checkout.h"
 #include <algorithm>
 
 namespace editorapp
@@ -21,22 +22,22 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
     unsigned balance = 0;
     if (SmrBalance(&balance))
     {
-        ImGui::TextUnformatted("Wallet balance:");
+        ImGui::TextUnformatted(SMR_TEXT_WALLET_BALANCE);
         ImGui::SameLine();
         DrawCurrencyAmount(REQUISITION_SLIPS, balance);
         if (balance < requisition)
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Not enough requisition for this purchase.");
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_PURCHASE_NOT_ENOUGH_REQ);
     }
-    else ImGui::TextDisabled("Requisition slips: unavailable");
+    else ImGui::TextDisabled(SMR_TEXT_PURCHASE_REQ_UNAVAILABLE);
     ImGui::Separator();
     SmrItem item;
     bool listed = false;
     for (size_t i = 0; SmrShopItem(i, &item); ++i)
     {
         if (!item.selected) continue;
-        if (!listed) ImGui::TextUnformatted("Restricted item access");
+        if (!listed) ImGui::TextUnformatted(SMR_TEXT_PURCHASE_RESTRICTED_ACCESS);
         listed = true;
-        if (item.access) ImGui::TextWrapped("%s - Access ready", item.name);
+        if (item.access) ImGui::TextWrapped(SMR_TEXT_ACCESS_READY_FORMAT, item.name);
         else
         {
             ImGui::TextWrapped("%s -", item.name);
@@ -49,7 +50,7 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
         ImGui::Separator();
         if (upgrade.selected) ImGui::TextUnformatted(UpgradeName(upgrade.selected));
         if (upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra_name[0])
-            ImGui::TextWrapped("Extra stratagem: %s", upgrade.extra_name);
+            ImGui::TextWrapped(SMR_TEXT_EXTRA_STRATAGEM_FORMAT, upgrade.extra_name);
         for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
             if (helldiver.selected[tier])
                 ImGui::TextWrapped("%s: %s", kHelldiverTiers[tier], PerkName(helldiver.selected[tier]));
@@ -65,7 +66,7 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
                     ImGui::TextWrapped("%s - %s: %s", SmrExtraName(row.type), kHelldiverTiers[tier],
                         StratagemEffectName(row.selected[tier]));
         }
-        ImGui::TextUnformatted("Cost:");
+        ImGui::TextUnformatted(SMR_TEXT_COST);
         ImGui::SameLine();
         UpgradeCostValues(price, upgrade.balance);
     }
@@ -81,18 +82,18 @@ static bool HasOtherCurrencyCharge(const unsigned price[CURRENCY_COUNT])
 static std::string PurchaseTotal(uint64_t requisition, const unsigned price[CURRENCY_COUNT])
 {
     std::string totalDue;
-    if (requisition || !HasOtherCurrencyCharge(price)) totalDue = std::to_string(requisition) + " Req";
+    if (requisition || !HasOtherCurrencyCharge(price)) totalDue = std::to_string(requisition) + SMR_TEXT_REQ_AMOUNT_SUFFIX;
     for (size_t i : kUpgradeCurrencies)
         if (i != REQUISITION_SLIPS && price[i])
             totalDue += (totalDue.empty() ? "" : " + ") + Amount(price[i], kCurrencies[i].name);
-    return "Total due: " + totalDue;
+    return SMR_TEXT_TOTAL_DUE " " + totalDue;
 }
 
 static void PurchaseActions(uint64_t requisition, const unsigned price[CURRENCY_COUNT], bool hasCharges,
     SmrCheckoutAction action, int& pending)
 {
     ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
-    ImGui::TextUnformatted("Total due:");
+    ImGui::TextUnformatted(SMR_TEXT_TOTAL_DUE);
     if (requisition || !HasOtherCurrencyCharge(price))
     {
         ImGui::SameLine();
@@ -105,7 +106,7 @@ static void PurchaseActions(uint64_t requisition, const unsigned price[CURRENCY_
             DrawCurrencyAmount(i, price[i]);
         }
     ImGui::PopStyleColor();
-    const char* label = pending ? "Processing..." : hasCharges ? "Purchase" : "Continue to Ready";
+    const char* label = pending ? SMR_TEXT_PROCESSING : hasCharges ? SMR_TEXT_PURCHASE : SMR_TEXT_CONTINUE_TO_READY;
     if (ShopButton(label, action != SMR_CHECKOUT_BLOCKED, true))
         pending = SmrConfirmCheckout(mod, action) != 0;
 }
@@ -113,9 +114,9 @@ static void PurchaseActions(uint64_t requisition, const unsigned price[CURRENCY_
 static void CheckoutTabs(bool pending)
 {
     static constexpr struct { const char* label; CheckoutPanel panel; } tabs[] = {
-        {"Destroyer", CheckoutPanel::Destroyer}, {"Helldiver", CheckoutPanel::Helldiver},
-        {"Equipment", CheckoutPanel::Equipment}, {"Stratagems", CheckoutPanel::Stratagems},
-        {"Purchase##tab", CheckoutPanel::Purchase}
+        {SMR_TEXT_TAB_DESTROYER, CheckoutPanel::Destroyer}, {SMR_TEXT_TAB_HELLDIVER, CheckoutPanel::Helldiver},
+        {SMR_TEXT_TAB_EQUIPMENT, CheckoutPanel::Equipment}, {SMR_TEXT_TAB_STRATAGEMS, CheckoutPanel::Stratagems},
+        {SMR_TEXT_PURCHASE "##tab", CheckoutPanel::Purchase}
     };
     constexpr size_t count = IM_ARRAYSIZE(tabs);
     ImVec2 min[count], max[count];
@@ -173,7 +174,7 @@ void CheckoutFrame(float width, float height)
     unsigned gearCost, price[CURRENCY_COUNT];
     int pending;
     SmrCheckoutAction action = SmrCheckout(&gearCost, price, &pending);
-    if (ImGui::Begin("Spend My Resources", pending ? nullptr : &visible, flags))
+    if (ImGui::Begin(SMR_TEXT_CHECKOUT_WINDOW, pending ? nullptr : &visible, flags))
     {
         CheckoutTabs(pending != 0);
         ImGui::Separator();
@@ -202,8 +203,8 @@ void CheckoutFrame(float width, float height)
             else
             {
                 PurchasePanel(requisition, price);
-                if (hasCharges) ImGui::TextDisabled("After purchase, you will ready automatically.");
-                else if (action == SMR_CHECKOUT_CONTINUE) ImGui::TextUnformatted("Nothing to purchase.");
+                if (hasCharges) ImGui::TextDisabled(SMR_TEXT_PURCHASE_AUTO_READY);
+                else if (action == SMR_CHECKOUT_CONTINUE) ImGui::TextUnformatted(SMR_TEXT_PURCHASE_NOTHING_DUE);
             }
             char message[192];
             SmrMessage(message, sizeof message);

@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/exchange.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -44,12 +45,12 @@ void Frame(ImDrawList*, float width, float height, float)
     bool visible = true;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoMove;
-    if (ImGui::Begin("Spend My Resources - Currency Exchange", &visible, flags))
+    if (ImGui::Begin(SMR_TEXT_EXCHANGE_WINDOW, &visible, flags))
     {
-        ImGui::TextUnformatted("Currency exchange (ship only)");
+        ImGui::TextUnformatted(SMR_TEXT_EXCHANGE_SHIP_ONLY);
         ImGui::SameLine();
-        ImGui::TextDisabled("%s moves panels", LayoutKeyLabel());
-        if (shopOpen) ImGui::TextDisabled("%s or Esc returns to checkout", hf_overlay_key_label);
+        ImGui::TextDisabled(SMR_TEXT_EXCHANGE_MOVE_PANELS, LayoutKeyLabel());
+        if (shopOpen) ImGui::TextDisabled(SMR_TEXT_EXCHANGE_BACK_TO_CHECKOUT, hf_overlay_key_label);
         SmrCurrency currencies[CURRENCY_COUNT] = {};
         int count = 0;
         bool ready = true, pending = false;
@@ -59,24 +60,24 @@ void Frame(ImDrawList*, float width, float height, float)
             pending |= currencies[count].pending != 0;
             ++count;
         }
-        ImGui::TextUnformatted("Wallet balances:");
+        ImGui::TextUnformatted(SMR_TEXT_EXCHANGE_WALLET_BALANCES);
         for (int i = 0; i < count; ++i)
         {
             const SmrCurrency& currency = currencies[i];
-            DrawCurrencyIcon(static_cast<size_t>(i), currency.cap ? "wallet balance / cap" : "wallet balance");
-            if (!currency.ready) ImGui::TextUnformatted("unavailable");
+            DrawCurrencyIcon(static_cast<size_t>(i), currency.cap ? SMR_TEXT_WALLET_BALANCE_CAP : SMR_TEXT_WALLET_BALANCE_HINT);
+            if (!currency.ready) ImGui::TextUnformatted(SMR_TEXT_UNAVAILABLE);
             else if (currency.cap) ImGui::Text("%u / %u", currency.amount, currency.cap);
             else ImGui::Text("%u", currency.amount);
         }
         static int from = 0, to = 1, batches = 1;
         ImGui::Separator();
         ImGui::BeginDisabled(pending);
-        ImGui::Text("Give: %s", from < count ? currencies[from].name : "unavailable");
+        ImGui::Text(SMR_TEXT_EXCHANGE_GIVE_FORMAT, from < count ? currencies[from].name : SMR_TEXT_UNAVAILABLE);
         ExchangeCurrencyRow("give", currencies, count, &from, !pending);
         ExchangeArrow(count);
-        ImGui::Text("Receive: %s", to < count ? currencies[to].name : "unavailable");
+        ImGui::Text(SMR_TEXT_EXCHANGE_RECEIVE_FORMAT, to < count ? currencies[to].name : SMR_TEXT_UNAVAILABLE);
         ExchangeCurrencyRow("receive", currencies, count, &to, !pending);
-        ImGui::InputInt("Batches", &batches);
+        ImGui::InputInt(SMR_TEXT_EXCHANGE_BATCHES, &batches);
         ImGui::EndDisabled();
         unsigned debit = 0, credit = 0, unitDebit = 0, unitCredit = 0;
         SmrCurrency source = {}, target = {};
@@ -85,37 +86,37 @@ void Frame(ImDrawList*, float width, float height, float)
         SmrCurrencyItem(to, &target);
         if (SmrExchangeQuote(from, to, 1, &unitDebit, &unitCredit))
         {
-            ImGui::TextUnformatted("Exchange rate (one batch):");
+            ImGui::TextUnformatted(SMR_TEXT_EXCHANGE_RATE);
             ImGui::SameLine();
-            DrawCurrencyIcon(from, "given per batch");
+            DrawCurrencyIcon(from, SMR_TEXT_EXCHANGE_GIVEN_PER_BATCH);
             ImGui::Text("%u", unitDebit);
             ImGui::SameLine();
             ImGui::TextUnformatted("=");
             ImGui::SameLine();
-            DrawCurrencyIcon(to, "received per batch");
+            DrawCurrencyIcon(to, SMR_TEXT_EXCHANGE_RECEIVED_PER_BATCH);
             ImGui::Text("%u", unitCredit);
         }
         if (quote)
         {
-            ImGui::TextUnformatted("Give");
+            ImGui::TextUnformatted(SMR_TEXT_EXCHANGE_GIVE);
             ImGui::SameLine();
-            DrawCurrencyIcon(from, "amount to give");
+            DrawCurrencyIcon(from, SMR_TEXT_EXCHANGE_GIVE_HINT);
             ImGui::Text("%u", debit);
             ImGui::SameLine();
-            ImGui::TextUnformatted("Receive");
+            ImGui::TextUnformatted(SMR_TEXT_EXCHANGE_RECEIVE);
             ImGui::SameLine();
-            DrawCurrencyIcon(to, "amount to receive");
+            DrawCurrencyIcon(to, SMR_TEXT_EXCHANGE_RECEIVE_HINT);
             ImGui::Text("%u", credit);
         }
         bool funds = quote && source.amount >= debit;
         bool room = quote && static_cast<uint64_t>(target.amount) + credit <=
             (target.cap ? target.cap : UINT32_MAX);
-        if (!quote) ImGui::TextDisabled("Choose different currencies and a positive, valid batch count.");
-        else if (!funds) ImGui::TextDisabled("Insufficient source currency.");
-        else if (!room) ImGui::TextDisabled("This exchange would exceed the destination cap.");
-        if (ShopButton(pending ? "Processing..." : "Exchange", ready && !pending && funds && room, true))
+        if (!quote) ImGui::TextDisabled(SMR_TEXT_EXCHANGE_QUOTE_UNAVAILABLE);
+        else if (!funds) ImGui::TextDisabled(SMR_TEXT_EXCHANGE_INSUFFICIENT_FUNDS);
+        else if (!room) ImGui::TextDisabled(SMR_TEXT_EXCHANGE_EXCEEDS_CAP);
+        if (ShopButton(pending ? SMR_TEXT_PROCESSING : SMR_TEXT_EXCHANGE_BUTTON, ready && !pending && funds && room, true))
             SmrExchange(mod, from, to, static_cast<unsigned>(batches));
-        ImGui::TextDisabled("Exact whole-unit batches only. Unspent currency stays in your balance.");
+        ImGui::TextDisabled(SMR_TEXT_EXCHANGE_BATCH_HELP);
         char message[192];
         SmrMessage(message, sizeof message);
         ImGui::PushTextWrapPos(UiPixels(520));

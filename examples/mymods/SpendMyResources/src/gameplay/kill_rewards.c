@@ -253,14 +253,14 @@ static void FinishKills(HfMod* mod)
     if (!summary.team_kills) return;
     char penalty[64] = "";
     if (abandoned)
-        snprintf(penalty, sizeof penalty, "; mission abandoned, %u%% paid", (unsigned)SMR_KILL_ABANDON_PERCENT);
+        snprintf(penalty, sizeof penalty, SMR_TEXT_MISSION_ABANDONED_SUFFIX, (unsigned)SMR_KILL_ABANDON_PERCENT);
     HF_API(mod)->log(mod, "Kill rewards: team %u kills worth %llu Req, split %u ways = %llu; your %u kills worth %llu "
         "earn a %llu Req team bonus%s. %llu Req is paid on the ship.", summary.team_kills,
         (unsigned long long)summary.team, summary.players, (unsigned long long)summary.share, summary.own_kills,
         (unsigned long long)summary.mine, (unsigned long long)summary.bonus, penalty,
         (unsigned long long)summary.earned);
     char message[192];
-    snprintf(message, sizeof message, "Mission kills: %u team kills, %llu Req share + %llu Req bonus%s.",
+    snprintf(message, sizeof message, SMR_TEXT_MISSION_KILL_SUMMARY,
         summary.team_kills, (unsigned long long)summary.share, (unsigned long long)summary.bonus, penalty);
     ShopMessage(mod, message);
 }
@@ -295,7 +295,7 @@ static void ProcessKillReward(HfMod* mod, uintptr_t manager)
     {
         inventory_add(manager, REQUISITION, credit, 0, NULL, 0);
         if (!ItemRecord(api, manager, REQUISITION, &after) || after != before + credit)
-            snprintf(detail, sizeof detail, "Runtime addition failed verification; ledger unchanged.");
+            snprintf(detail, sizeof detail, SMR_TEXT_ADDITION_UNVERIFIED);
         else if (SaveTransaction(api, manager, detail, sizeof detail))
         {
             AcquireSRWLockExclusive(&shop_lock);
@@ -305,15 +305,15 @@ static void ProcessKillReward(HfMod* mod, uintptr_t manager)
         }
         if (detail[0])
         {
-            snprintf(message, sizeof message, "Kill reward stopped. %s Shop disabled; do not retry.", detail);
+            snprintf(message, sizeof message, SMR_TEXT_KILL_REWARD_STOPPED, detail);
             StopShop(mod, message);
             return;
         }
     }
     if (forfeited)
-        snprintf(message, sizeof message, "Kill reward: %u Req added; %llu Req over the cap forfeited.", credit,
+        snprintf(message, sizeof message, SMR_TEXT_KILL_REWARD_PAID_WITH_OVERFLOW, credit,
             (unsigned long long)forfeited);
     else
-        snprintf(message, sizeof message, "Kill reward: %u Req added.", credit);
+        snprintf(message, sizeof message, SMR_TEXT_KILL_REWARD_PAID, credit);
     ShopMessage(mod, message);
 }

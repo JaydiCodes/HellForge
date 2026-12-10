@@ -1,4 +1,5 @@
 #include <cstdio>
+#include "../text/diagnostics.h"
 #include <cstring>
 #include <set>
 #include "config_path.h"
@@ -19,7 +20,7 @@ std::wstring ConfigPath(const wchar_t* filename, char* result, size_t size)
     const auto folder = SmrUserDataFolder();
     if (folder.empty())
     {
-        snprintf(result, size, "Cannot locate HellForge's game user data (LOCALAPPDATA).");
+        snprintf(result, size, SMR_TEXT_NO_USER_DATA);
         return {};
     }
     return folder + L"\\" + filename;
@@ -50,7 +51,7 @@ static bool ReadConfigObject(const std::string& text, hfjson::Value& document, s
 {
     if (!hfjson::Parse(text, &document, &error)) return false;
     if (document.kind == hfjson::Value::Object && UniqueKeys(document)) return true;
-    error = "Expected an object with unique setting names.";
+    error = SMR_TEXT_EXPECTED_UNIQUE_SETTINGS;
     return false;
 }
 
@@ -60,10 +61,10 @@ bool ReadDefaultConfig(const char* name, hfjson::Value& document, std::string& e
         if (!strcmp(name, file.name))
         {
             if (ReadConfigObject(file.contents, document, error)) return true;
-            error = "Cannot read the embedded defaults: " + error;
+            error = SMR_TEXT_EMBEDDED_DEFAULTS_UNREADABLE + error;
             return false;
         }
-    error = "No embedded defaults for this file.";
+    error = SMR_TEXT_NO_EMBEDDED_DEFAULTS;
     return false;
 }
 
@@ -102,7 +103,7 @@ bool SaveEditableConfig(const char* name, const hfjson::Value& document, std::st
     const auto staging = path + L"." + std::to_wstring(GetCurrentProcessId()) + L".edit";
     if (!hfjson::WriteAtomically(staging, text))
     {
-        error = "Cannot write a temporary settings file.";
+        error = SMR_TEXT_TEMP_SETTINGS_UNWRITABLE;
         return false;
     }
     if (!ValidateConfigFile(name, staging, detail, sizeof detail, true))
@@ -110,8 +111,8 @@ bool SaveEditableConfig(const char* name, const hfjson::Value& document, std::st
     else if (MoveFileExW(staging.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return true;
     else
-        error = "Cannot replace the settings file (Windows error " + std::to_string(GetLastError()) + ").";
-    if (!DeleteFileW(staging.c_str())) error += " Cannot remove the temporary settings file.";
+        error = SMR_TEXT_SETTINGS_REPLACE_ERROR + std::to_string(GetLastError()) + ").";
+    if (!DeleteFileW(staging.c_str())) error += SMR_TEXT_TEMP_SETTINGS_REMOVE_ERROR;
     return false;
 }
 
@@ -156,19 +157,19 @@ static bool BackupConfig(HfMod* mod, const std::wstring& path, const char* name,
         const auto suffix = L".backup" + (i ? L"." + std::to_wstring(i) : std::wstring());
         if (CopyFileW(path.c_str(), (path + suffix).c_str(), TRUE))
         {
-            Attention(mod, name, reason + " Original saved as " + name + ".backup" +
-                (i ? "." + std::to_string(i) : "") + ". Review it after closing the game.");
+            Attention(mod, name, reason + SMR_TEXT_BACKUP_SAVED + name + ".backup" +
+                (i ? "." + std::to_string(i) : "") + SMR_TEXT_BACKUP_REVIEW);
             return true;
         }
         const DWORD error = GetLastError();
         if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
         {
-            Attention(mod, name, "Backup failed (Windows error " + std::to_string(error) +
-                "); original left untouched. This configuration requires attention.");
+            Attention(mod, name, SMR_TEXT_BACKUP_ERROR + std::to_string(error) +
+                SMR_TEXT_BACKUP_ERROR_SUFFIX);
             return false;
         }
     }
-    Attention(mod, name, "Backup names are exhausted; original left untouched.");
+    Attention(mod, name, SMR_TEXT_BACKUP_NAMES_EXHAUSTED);
     return false;
 }
 
@@ -179,13 +180,13 @@ static void SeedConfig(HfMod* mod, const std::wstring& folder, const char* name,
     const bool exists = hfjson::ReadFile(path, &text, &why);
     if (!exists && why != "is missing")
     {
-        Attention(mod, name, "Cannot read the file: " + why + ". Original left untouched.");
+        Attention(mod, name, SMR_TEXT_UNREADABLE_FILE + why + SMR_TEXT_ORIGINAL_UNTOUCHED);
         return;
     }
     hfjson::Value defaults, existing;
     if (!hfjson::Parse(blueprint, &defaults, &why))
     {
-        Attention(mod, name, "The embedded blueprint is invalid: " + why);
+        Attention(mod, name, SMR_TEXT_INVALID_BLUEPRINT + why);
         return;
     }
     auto merged = defaults;
@@ -198,7 +199,7 @@ static void SeedConfig(HfMod* mod, const std::wstring& folder, const char* name,
     std::string contents = exists && !recovered ? hfjson::Write(merged) : blueprint;
     if (!hfjson::WriteAtomically(staging, contents))
     {
-        Attention(mod, name, "Cannot write a working configuration; original left untouched.");
+        Attention(mod, name, SMR_TEXT_WORKING_CONFIG_UNWRITABLE);
         return;
     }
     if (!ValidateConfigFile(name, staging, detail, sizeof detail, true) && exists && !recovered)
@@ -207,27 +208,27 @@ static void SeedConfig(HfMod* mod, const std::wstring& folder, const char* name,
         contents = blueprint;
         if (!hfjson::WriteAtomically(staging, contents))
         {
-            Attention(mod, name, "Cannot write recovery defaults; original left untouched.");
-            if (!DeleteFileW(staging.c_str())) Attention(mod, name, "Cannot remove the staging file.");
+            Attention(mod, name, SMR_TEXT_RECOVERY_DEFAULTS_UNWRITABLE);
+            if (!DeleteFileW(staging.c_str())) Attention(mod, name, SMR_TEXT_STAGING_REMOVE_ERROR);
             return;
         }
     }
     if (!ValidateConfigFile(name, staging, detail, sizeof detail, true))
-        Attention(mod, name, std::string("Cannot validate the working configuration: ") + detail);
+        Attention(mod, name, std::string(SMR_TEXT_WORKING_CONFIG_INVALID) + detail);
     else if (!(exists && (recovered || removed)) ||
-        BackupConfig(mod, path, name, recovered ? "Could not merge settings; recovery uses defaults." :
-            "Obsolete fields require removal; compatible values kept."))
+        BackupConfig(mod, path, name, recovered ? SMR_TEXT_SETTINGS_MERGE_FAILED :
+            SMR_TEXT_SETTINGS_OBSOLETE_FIELDS))
     {
         // Avoid rewriting unchanged user files, including their formatting and timestamps.
         const bool unchanged = exists && !recovered && !removed &&
             hfjson::Write(existing) == hfjson::Write(merged);
         if (!unchanged && !MoveFileExW(staging.c_str(), path.c_str(),
                 MOVEFILE_WRITE_THROUGH | (exists ? MOVEFILE_REPLACE_EXISTING : 0)))
-            Attention(mod, name, "Cannot install the working configuration (Windows error " +
+            Attention(mod, name, SMR_TEXT_WORKING_CONFIG_INSTALL_ERROR +
                 std::to_string(GetLastError()) + ").");
     }
     if (GetFileAttributesW(staging.c_str()) != INVALID_FILE_ATTRIBUTES && !DeleteFileW(staging.c_str()))
-        Attention(mod, name, "Cannot remove the staging file.");
+        Attention(mod, name, SMR_TEXT_STAGING_REMOVE_ERROR);
 }
 
 extern "C" void SmrEnsureConfigFiles(HfMod* mod)
@@ -236,7 +237,7 @@ extern "C" void SmrEnsureConfigFiles(HfMod* mod)
     const auto folder = SmrUserDataFolder();
     if (folder.empty() || (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS))
     {
-        Attention(mod, "settings", "Cannot open the configuration folder in HellForge's game user data.");
+        Attention(mod, "settings", SMR_TEXT_CONFIG_FOLDER_UNAVAILABLE);
         return;
     }
     for (const auto& file : blueprints) SeedConfig(mod, folder, file.name, file.contents);

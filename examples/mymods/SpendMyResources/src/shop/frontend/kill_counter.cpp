@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/rewards.h"
 #include <algorithm>
 #include <cmath>
 #include <cfloat>
@@ -123,9 +124,9 @@ void KillRewardFrame(float width, float height)
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs |
         ImGuiWindowFlags_NoNav;
-    if (ImGui::Begin("Kill reward", nullptr, flags))
+    if (ImGui::Begin(SMR_TEXT_KILL_REWARD, nullptr, flags))
     {
-        const char* title = killCard.summary ? "Mission kill rewards" : "Kill reward";
+        const char* title = killCard.summary ? SMR_TEXT_MISSION_KILL_REWARDS : SMR_TEXT_KILL_REWARD;
         CenterNextLine(ImGui::CalcTextSize(title).x);
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", title);
         const uint64_t reward = static_cast<uint64_t>(std::llround(KillCardAmount(now)));
@@ -135,18 +136,18 @@ void KillRewardFrame(float width, float height)
         if (killCard.summary)
         {
             ImGui::Separator();
-            ImGui::Text("Team kills: %u (%llu Req)", missionSummary.team_kills,
+            ImGui::Text(SMR_TEXT_TEAM_KILLS, missionSummary.team_kills,
                 static_cast<unsigned long long>(missionSummary.team));
-            ImGui::Text("Your kills: %u (%llu Req)", missionSummary.own_kills,
+            ImGui::Text(SMR_TEXT_OWN_KILLS, missionSummary.own_kills,
                 static_cast<unsigned long long>(missionSummary.mine));
-            ImGui::Text("Your share (%u player%s): %llu Req", missionSummary.players,
-                missionSummary.players == 1 ? "" : "s",
+            ImGui::Text(SMR_TEXT_KILL_REWARD_SHARE, missionSummary.players,
+                missionSummary.players == 1 ? "" : SMR_TEXT_PLURAL_S,
                 static_cast<unsigned long long>(missionSummary.share));
-            ImGui::Text("Contribution bonus: %llu Req", static_cast<unsigned long long>(missionSummary.bonus));
+            ImGui::Text(SMR_TEXT_KILL_REWARD_BONUS, static_cast<unsigned long long>(missionSummary.bonus));
             if (missionSummary.abandoned)
-                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Mission abandoned: %u%% paid",
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_KILL_REWARD_ABANDONED,
                     static_cast<unsigned>(SMR_KILL_ABANDON_PERCENT));
-            ImGui::TextDisabled("Earned reward before the wallet cap.");
+            ImGui::TextDisabled(SMR_TEXT_KILL_REWARD_BEFORE_CAP);
         }
     }
     TrackPanel(PositionPanel::KillReward);

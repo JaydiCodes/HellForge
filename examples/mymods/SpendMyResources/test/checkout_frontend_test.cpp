@@ -43,11 +43,13 @@ static SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT] = {
 };
 static constexpr uint32_t kCustomExtra = 150;
 static constexpr char kCustomIcon[] = "fixture/icons/custom";
+static constexpr char kHellbombIcon[] = "B-100 Portable Hellbomb";
 static char customModFolder[MAX_PATH * 4];
 static constexpr SmrExtraChoice extraChoices[] = {
     {HF_STRATAGEM_EAGLE_500KG_BOMB, "Eagle 500kg Bomb", HF_CATEGORY_OFFENSIVE, 0, 0, nullptr},
     {HF_STRATAGEM_EAGLE_AIRSTRIKE, "Eagle Airstrike", HF_CATEGORY_OFFENSIVE, 0, 0, nullptr},
     {HF_STRATAGEM_MS11_SOLO_SILO, "MS-11 Solo Silo", HF_CATEGORY_SUPPLY, 0, 0, nullptr},
+    {HF_STRATAGEM_HELLBOMB_BACKPACK, "Hellbomb Backpack", HF_CATEGORY_SUPPLY, 0, 0, nullptr},
     {HF_STRATAGEM_AG16_GATLING_SENTRY, "A/G-16 Gatling Sentry", HF_CATEGORY_DEFENSIVE, 0, 0, nullptr},
     {kCustomExtra, "Custom Eagle", HF_CATEGORY_OFFENSIVE, 1, HF_STRATAGEM_EAGLE_AIRSTRIKE, kCustomIcon},
     {151, "Inherited Eagle", HF_CATEGORY_OFFENSIVE, 2, HF_STRATAGEM_EAGLE_AIRSTRIKE, nullptr},
@@ -86,7 +88,7 @@ static int CustomStratagemContent(HfMod*, uint32_t index, HfContent* entry)
     return 1;
 }
 
-static void RegisterCustomStratagemIcon(const std::wstring& folder)
+static void RegisterStratagemIcons(const std::wstring& folder)
 {
     CHECK(WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), -1, customModFolder, sizeof customModFolder, nullptr, nullptr));
     const auto spec = folder + L"\\hellforge-data.json", image = folder + L"\\fixture.bmp";
@@ -108,6 +110,7 @@ static void RegisterCustomStratagemIcon(const std::wstring& folder)
     fixtureApi.content = CustomStratagemContent;
     editorapp::AddModContent();
     CHECK(icons::Find(icons::STRATAGEM, kCustomIcon) && icons::Find(icons::STRATAGEM_WHITE, kCustomIcon));
+    CHECK(icons::AddStratagem(kHellbombIcon, image, true));
     CHECK(DeleteFileW(spec.c_str()) && DeleteFileW(image.c_str()));
 }
 
@@ -184,6 +187,7 @@ extern "C" int SmrSelectUpgrade(HfMod*, SmrUpgrade selected, uint32_t extra)
 }
 extern "C" const char* SmrExtraName(uint32_t type)
 {
+    if (type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE) return "Orbital Gatling Barrage";
     if (type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) return "Orbital Railcannon Strike";
     for (const auto& choice : extraChoices)
         if (choice.type == type) return choice.name;
@@ -210,12 +214,6 @@ extern "C" size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity)
 extern "C" int SmrBalance(unsigned* balance) { *balance = upgrade.balance[REQUISITION_SLIPS]; return 1; }
 extern "C" int SmrLoadoutOpen(HfMod*) { return pickerOpen && fixtureState == HF_STATE_SHIP; }
 extern "C" int SmrQuoteLoadout(HfMod*, SmrLoadoutQuote* out) { *out = loadoutQuote; return quoteValid; }
-static SmrPickerFilter pickerFilter = SMR_PICKER_SHOW_PRICED;
-extern "C" SmrPickerFilter SmrGetPickerFilter() { return pickerFilter; }
-extern "C" void SmrTogglePickerFilter()
-{
-    pickerFilter = pickerFilter == SMR_PICKER_SHOW_PRICED ? SMR_PICKER_HIDE_PRICED : SMR_PICKER_SHOW_PRICED;
-}
 static SmrKillNotice killNotice;
 static SmrKillSummary killSummary;
 static ULONGLONG fixtureNow = 1000;
@@ -314,10 +312,8 @@ static void CheckCostPanel(const char* total, bool breakdown, float width = 1280
         CHECK((strstr(text, "MS-11 Solo Silo - 2000 Req") != nullptr) == breakdown);
         CHECK((strstr(text, "Available: 1000 Req") != nullptr) == (quoteValid && loadoutQuote.balance_ready));
         CHECK((strstr(text, "Not enough requisition") != nullptr) == breakdown);
-        const char* lastLine = strstr(text, breakdown ? "Not enough requisition" : quoteValid ?
-            (loadoutQuote.balance_ready ? "Available: 1000 Req" : "Requisition balance unavailable") : total);
-        const char* toggle = pickerFilter == SMR_PICKER_HIDE_PRICED ? "Show priced items" : "Hide priced items";
-        CHECK(lastLine && strstr(lastLine, toggle));
+        CHECK((strstr(text, "Requisition balance unavailable") != nullptr) == (quoteValid && !loadoutQuote.balance_ready));
+        CHECK(!strstr(text, "Hide priced items") && !strstr(text, "Show priced items"));
         ImGui::LogFinish();
         ImGui::Render();
     }
@@ -347,31 +343,6 @@ static void CheckCustomCostPosition()
         ImGui::Render();
         CHECK(panel->Pos.x == 180 && panel->Pos.y == 90 && (panel->Flags & ImGuiWindowFlags_NoInputs));
     }
-}
-
-static void CheckCostPanelToggle()
-{
-    using namespace editorapp;
-    ImGuiWindow* panel = ImGui::FindWindowByName("Loadout cost");
-    CHECK(panel && pickerFilter == SMR_PICKER_SHOW_PRICED);
-    const LPARAM button = MAKELPARAM(static_cast<int>(panel->DC.CursorStartPos.x + 10),
-        static_cast<int>(panel->DC.CursorPosPrevLine.y + panel->DC.PrevLineSize.y / 2));
-    const LPARAM outside = MAKELPARAM(20, 20);
-    CHECK(!OverlayButtonInput(WM_LBUTTONDOWN, outside, true));
-    CHECK(!OverlayButtonInput(WM_LBUTTONUP, button, true) && pickerFilter == SMR_PICKER_SHOW_PRICED);
-    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
-    CHECK(OverlayButtonInput(WM_LBUTTONUP, outside, true) && pickerFilter == SMR_PICKER_SHOW_PRICED);
-    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
-    CHECK(OverlayButtonInput(WM_LBUTTONUP, button, false) && pickerFilter == SMR_PICKER_SHOW_PRICED);
-    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
-    CHECK(OverlayButtonInput(WM_LBUTTONUP, button, true) && pickerFilter == SMR_PICKER_HIDE_PRICED);
-    CHECK(OverlayButtonInput(WM_LBUTTONDOWN, button, true));
-    CHECK(OverlayButtonInput(WM_LBUTTONUP, button, true) && pickerFilter == SMR_PICKER_SHOW_PRICED);
-    pickerFilter = SMR_PICKER_FILTER_UNAVAILABLE;
-    CHECK(!OverlayButtonInput(WM_LBUTTONDOWN, button, true));
-    CHECK(!OverlayButtonInput(WM_LBUTTONUP, button, true));
-    pickerFilter = SMR_PICKER_SHOW_PRICED;
-    CHECK(!modalShown);
 }
 
 static std::string DrawKillCard()
@@ -1336,8 +1307,11 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     else Draw();
     CHECK(ImGui::GetDrawData()->TotalVtxCount > 0);
     unsigned atlasIndices = 0, currencyIndices = 0, currencyByType[CURRENCY_COUNT] = {};
-    unsigned customIndices[2] = {};
-    const icons::Icon* customLayers[] = {icons::Find(icons::STRATAGEM, kCustomIcon), icons::Find(icons::STRATAGEM_WHITE, kCustomIcon)};
+    const icons::Icon* stratagemLayers[] = {
+        icons::Find(icons::STRATAGEM, kCustomIcon), icons::Find(icons::STRATAGEM_WHITE, kCustomIcon),
+        icons::Find(icons::STRATAGEM, kHellbombIcon), icons::Find(icons::STRATAGEM_WHITE, kHellbombIcon),
+    };
+    unsigned stratagemIndices[IM_ARRAYSIZE(stratagemLayers)] = {};
     const ImDrawData& data = *ImGui::GetDrawData();
     for (const ImDrawList* list : data.CmdLists)
         for (const ImDrawCmd& command : list->CmdBuffer)
@@ -1351,10 +1325,10 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
                     const ImVec2 uv = list->VtxBuffer[vertex].uv;
                     const int currency = CurrencyIndexForUv(uv);
                     if (currency >= 0) { ++currencyIndices; ++currencyByType[currency]; }
-                    for (size_t layer = 0; layer < IM_ARRAYSIZE(customLayers); ++layer)
-                        if (const auto* icon = customLayers[layer]; icon &&
+                    for (size_t layer = 0; layer < IM_ARRAYSIZE(stratagemLayers); ++layer)
+                        if (const auto* icon = stratagemLayers[layer]; icon &&
                             uv.x >= icon->uv0.x && uv.x <= icon->uv1.x && uv.y >= icon->uv0.y && uv.y <= icon->uv1.y)
-                            ++customIndices[layer];
+                            ++stratagemIndices[layer];
                 }
             }
     if (exchange)
@@ -1367,8 +1341,9 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     {
         const bool destroyer = editorapp::checkoutPanel == editorapp::CheckoutPanel::Destroyer;
         const unsigned expectedIcons = destroyer ? (4 + 4 + 1) * 2 : 7;
-        const unsigned expectedGameIndices = (expectGameIcons ? expectedIcons * 6u : 0) + (destroyer ? 12u : 0);
-        CHECK(customIndices[0] == (destroyer ? 6u : 0) && customIndices[1] == customIndices[0]);
+        const unsigned expectedGameIndices = (expectGameIcons ? expectedIcons * 6u : 0) + (destroyer ? 24u : 0);
+        CHECK(stratagemIndices[0] == (destroyer ? 6u : 0) && stratagemIndices[1] == stratagemIndices[0]);
+        CHECK(stratagemIndices[2] == (destroyer ? 6u : 0) && stratagemIndices[3] == stratagemIndices[2]);
         if (atlasIndices - currencyIndices != expectedGameIndices)
             printf("Game icon atlas indices: %u (expected %u)\n", atlasIndices - currencyIndices, expectedGameIndices);
         CHECK(atlasIndices - currencyIndices == expectedGameIndices);
@@ -2034,10 +2009,10 @@ static void CheckEquipmentTab()
     static EquipmentEdit api[] = {{HF_DAMAGE_R4_HYENA, HF_FIELD_AT(DamageInfo, armor_penetration, 0),
         "damage.ap_direct", "Direct penetration", 5}};
     static SmrEquipmentChoice choices[] = {
-        {"FDI", "FDI fixture description.", fdi, 1, {0, 0, 0, 5}},
-        {"API", "API fixture description.", api, 1, {0, 0, 0, 9}}
+        {"fdi", "FDI", "FDI fixture description.", fdi, 1, {0, 0, 0, 5}},
+        {"api", "API", "API fixture description.", api, 1, {0, 0, 0, 9}}
     };
-    static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "R-4 Hyena", SMR_TIER_SUPER, choices, 2};
+    static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "hyena", "R-4 Hyena", SMR_TIER_SUPER, choices, 2};
     auto& row = equipment.tiers[SMR_TIER_SUPER];
     row = {&group, 0, 0, 1};
     CheckModalText("R-4 Hyena", "FDI", "API");
@@ -2055,8 +2030,10 @@ static void CheckEquipmentTab()
     ToggleUpgradeStats(SMR_TIER_SUPER);
     static EquipmentEdit aphe[] = {{HF_DAMAGE_R36_ERUPTOR, HF_FIELD(DamageInfo, standard_damage),
         "damage.standard_damage", "Direct damage", 225}};
-    static SmrEquipmentChoice eruptorChoices[] = {{"APHE", "APHE fixture description.", aphe, 1, {0, 0, 0, 5}}};
-    static const SmrEquipmentGroup eruptor = {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", SMR_TIER_SUPER, eruptorChoices, 1};
+    static SmrEquipmentChoice eruptorChoices[] = {{"aphe", "APHE", "APHE fixture description.", aphe, 1, {0, 0, 0, 5}}};
+    static const SmrEquipmentGroup eruptor = {
+        HF_ITEM_R36_ERUPTOR, "eruptor", "R-36 Eruptor", SMR_TIER_SUPER, eruptorChoices, 1
+    };
     row = {&eruptor, 0, 0, 1};
     CheckModalText("R-36 Eruptor", "APHE fixture description.", "Show Stats", "Direct damage: 225");
     PressModalButton("APHE", true, SMR_TIER_SUPER);
@@ -2167,6 +2144,20 @@ static void CheckStratagemTab()
     CHECK(row.selected[SMR_TIER_SUPER] == SMR_STRAT_RAILCANNON_REPEAT);
     PressModalButton("Review purchase");
     CheckModalText("Orbital Railcannon Strike - Super: Follow-up Strike");
+
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    PressModalButton("Stratagems");
+    row = {};
+    row.type = HF_STRATAGEM_ORBITAL_GATLING_BARRAGE;
+    row.first[SMR_TIER_ELITE] = SMR_STRAT_GATLING_SLOW;
+    row.last[SMR_TIER_ELITE] = SMR_STRAT_GATLING_COOLDOWN;
+    CheckModalText("Elite: Reduce Fire Rate", "+50% time between shells");
+    PressModalButton(list, "FR+", SMR_TIER_ELITE, row.type);
+    CheckModalText("Elite: Increase Fire Rate", "-50% time between shells");
+    PressModalButton(list, "CD", SMR_TIER_ELITE, row.type);
+    CheckModalText("Elite: Reduce Cooldown", "-50% salvos, -50% cooldown");
+    PressModalButton("Review purchase");
+    CheckModalText("Orbital Gatling Barrage - Elite: Reduce Cooldown");
     stratagems = {};
     PressModalButton("Destroyer");
     Draw(0.20f);
@@ -2307,7 +2298,7 @@ int main(int argc, char** argv)
     if (expectGameIcons) host.modsFolder = argv[2];
     if (argc == 4) host.modFolder = argv[3];
     editorapp::Init(host);
-    RegisterCustomStratagemIcon(fixtureData);
+    RegisterStratagemIcons(fixtureData);
     ImGui::CreateContext();
     for (auto& position : editorapp::panelPositions) position = {};
     hf_overlay_hotkey = VK_F2;
@@ -2370,7 +2361,6 @@ int main(int argc, char** argv)
     CheckCostPanel("Loadout cost unavailable", false);
     CheckCostPanel("Loadout cost unavailable", false, 1920, 1080);
     CheckCustomCostPosition();
-    CheckCostPanelToggle();
     requested = true;
     editorapp::Tick();
     CHECK(modalShown && editorapp::shopOpen && !editorapp::NoticeShown());

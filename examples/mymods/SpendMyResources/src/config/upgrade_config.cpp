@@ -1,4 +1,5 @@
 #include <cmath>
+#include "../text/diagnostics.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -24,7 +25,7 @@ static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SM
     }
     if (document.kind != Value::Object)
     {
-        snprintf(result, size, "Expected an object containing the upgrade sections.");
+        snprintf(result, size, SMR_TEXT_EXPECTED_UPGRADE_SECTIONS);
         return 0;
     }
     constexpr unsigned eagle = 1u << SMR_UPGRADE_EAGLE,
@@ -60,7 +61,7 @@ static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SM
         const unsigned bit = 1u << index;
         if (index == SMR_UPGRADE_COUNT || (seenSections & bit) || member.second.kind != Value::Object)
         {
-            snprintf(result, size, "Unknown, duplicate or non-object upgrade section: %s.", member.first.c_str());
+            snprintf(result, size, SMR_TEXT_INVALID_UPGRADE_SECTION, member.first.c_str());
             return 0;
         }
         seenSections |= bit;
@@ -71,7 +72,7 @@ static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SM
             while (i < sizeof fields / sizeof fields[0] && entry.first != fields[i].name) ++i;
             if (i == sizeof fields / sizeof fields[0] || !(fields[i].sections & bit) || (seen & (1u << i)))
             {
-                snprintf(result, size, "Unknown or duplicate setting: %s.%s.", sections[index], entry.first.c_str());
+                snprintf(result, size, SMR_TEXT_UNKNOWN_OR_DUPLICATE_SETTING, sections[index], entry.first.c_str());
                 return 0;
             }
             const auto& field = fields[i];
@@ -82,8 +83,8 @@ static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SM
                 !std::isfinite(number) || number < field.min || number > field.max ||
                 (!field.number && value.text.find_first_not_of("0123456789") != std::string::npos))
             {
-                snprintf(result, size, "%s.%s must be a %s from %.0f to %.0f.", sections[index], field.name,
-                    field.number ? "number" : "whole number", field.min, field.max);
+                snprintf(result, size, SMR_TEXT_SETTING_NUMBER_RANGE, sections[index], field.name,
+                    field.number ? SMR_TEXT_NUMBER : SMR_TEXT_WHOLE_NUMBER, field.min, field.max);
                 return 0;
             }
             if (field.number) loaded[index].*field.number = number;
@@ -99,18 +100,18 @@ static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SM
                     usedDefaultRequisition = true;
                     continue;
                 }
-                snprintf(result, size, "Missing setting: %s.%s.", sections[index], fields[i].name);
+                snprintf(result, size, SMR_TEXT_MISSING_SETTING, sections[index], fields[i].name);
                 return 0;
             }
     }
     for (unsigned i = 1; i < SMR_UPGRADE_COUNT; ++i)
         if ((required & (1u << i)) && !(seenSections & (1u << i)))
         {
-            snprintf(result, size, "Missing upgrade section: %s.", sections[i]);
+            snprintf(result, size, SMR_TEXT_MISSING_UPGRADE_SECTION, sections[i]);
             return 0;
         }
     for (unsigned i = 0; i < SMR_UPGRADE_COUNT; ++i) tuning[i] = loaded[i];
-    if (usedDefaultRequisition) snprintf(result, size, "Missing requisition settings use %u Req.", defaultRequisition);
+    if (usedDefaultRequisition) snprintf(result, size, SMR_TEXT_DEFAULT_UPGRADE_REQUISITION, defaultRequisition);
     else if (size) result[0] = '\0';
     return 1;
 }
@@ -144,7 +145,7 @@ static bool ReadSampleOverride(const hfjson::Value* value, SmrSampleOverride& co
     return true;
 }
 
-static constexpr const char* kSampleCostRange = " must be -1 (inherit) or a whole number from 0 to 4294967295.";
+static constexpr const char* kSampleCostRange = SMR_TEXT_SAMPLE_COST_RANGE;
 
 static int ReadExchangeRates(const std::string& text, unsigned points[CURRENCY_COUNT], char* result, size_t size)
 {
@@ -158,7 +159,7 @@ static int ReadExchangeRates(const std::string& text, unsigned points[CURRENCY_C
     }
     if (document.kind != Value::Object || document.members.size() != CURRENCY_COUNT)
     {
-        snprintf(result, size, "Expected exactly one point value for each of the five currencies.");
+        snprintf(result, size, SMR_TEXT_EXPECTED_EXCHANGE_POINTS);
         return 0;
     }
     unsigned loaded[CURRENCY_COUNT];
@@ -168,7 +169,7 @@ static int ReadExchangeRates(const std::string& text, unsigned points[CURRENCY_C
         double number;
         if (!value || !ReadConfigNumber(*value, 1, UINT32_MAX, true, &number))
         {
-            snprintf(result, size, "%s must be a whole number from 1 to %u.", kCurrencyKeys[i], UINT32_MAX);
+            snprintf(result, size, SMR_TEXT_EXCHANGE_POINT_RANGE, kCurrencyKeys[i], UINT32_MAX);
             return 0;
         }
         loaded[i] = static_cast<unsigned>(number);
@@ -196,7 +197,7 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
     }
     if (document.kind != Value::Object)
     {
-        snprintf(result, size, "Expected an object containing the plus, elite and super sections.");
+        snprintf(result, size, SMR_TEXT_EXPECTED_HELLDIVER_TIERS);
         return 0;
     }
     constexpr const char* tiers[SMR_TIER_COUNT] = {"plus", "elite", "super"};
@@ -246,7 +247,7 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
         while (tier < SMR_TIER_COUNT && section.first != tiers[tier]) ++tier;
         if (tier == SMR_TIER_COUNT || (seenTiers & (1u << tier)) || section.second.kind != Value::Object)
         {
-            snprintf(result, size, "Unknown, duplicate or non-object Helldiver tier: %s.", section.first.c_str());
+            snprintf(result, size, SMR_TEXT_INVALID_HELLDIVER_TIER, section.first.c_str());
             return 0;
         }
         seenTiers |= 1u << tier;
@@ -261,12 +262,12 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
                 double number;
                 if (seenCurrencies & (1u << c))
                 {
-                    snprintf(result, size, "Duplicate setting: %s.%s.", tiers[tier], entry.first.c_str());
+                    snprintf(result, size, SMR_TEXT_DUPLICATE_SETTING, tiers[tier], entry.first.c_str());
                     return 0;
                 }
                 if (!ReadConfigNumber(entry.second, 0, UINT32_MAX, true, &number))
                 {
-                    snprintf(result, size, "%s.%s must be a whole number from 0 to %u.", tiers[tier],
+                    snprintf(result, size, SMR_TEXT_TIER_PRICE_RANGE, tiers[tier],
                         entry.first.c_str(), UINT32_MAX);
                     return 0;
                 }
@@ -279,7 +280,7 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
             if (perk == SMR_PERK_COUNT || static_cast<unsigned>(SmrPerkTier(static_cast<P>(perk))) != tier || (seenPerks & (1u << perk)) ||
                 entry.second.kind != Value::Object)
             {
-                snprintf(result, size, "Unknown, duplicate or non-object setting: %s.%s.", tiers[tier],
+                snprintf(result, size, SMR_TEXT_INVALID_PERK_SETTING, tiers[tier],
                     entry.first.c_str());
                 return 0;
             }
@@ -292,12 +293,12 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
                 {
                     if (seenSampleCost)
                     {
-                        snprintf(result, size, "Duplicate setting: %s.%s.sample_cost.", tiers[tier], perks[perk]);
+                        snprintf(result, size, SMR_TEXT_DUPLICATE_PERK_SAMPLE_COST, tiers[tier], perks[perk]);
                         return 0;
                     }
                     if (!ReadSampleOverride(&setting.second, sampleCosts[perk]))
                     {
-                        snprintf(result, size, "%s.%s.sample_cost%s", tiers[tier], perks[perk], kSampleCostRange);
+                        snprintf(result, size, SMR_TEXT_PERK_SAMPLE_COST, tiers[tier], perks[perk], kSampleCostRange);
                         return 0;
                     }
                     seenSampleCost = true;
@@ -307,15 +308,15 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
                 while (i < sizeof fields / sizeof fields[0] && setting.first != fields[i].name) ++i;
                 if (i == sizeof fields / sizeof fields[0] || !(fields[i].perks & (1u << perk)) || (seen & (1u << i)))
                 {
-                    snprintf(result, size, "Unknown or duplicate setting: %s.%s.%s.", tiers[tier], perks[perk],
+                    snprintf(result, size, SMR_TEXT_UNKNOWN_OR_DUPLICATE_PERK_SETTING, tiers[tier], perks[perk],
                         setting.first.c_str());
                     return 0;
                 }
                 double number;
                 if (!ReadConfigNumber(setting.second, fields[i].min, fields[i].max, fields[i].whole, &number))
                 {
-                    snprintf(result, size, fields[i].whole ? "%s.%s.%s must be a whole number from %.0f to %.0f." :
-                        "%s.%s.%s must be a number from %.0f to %.0f.", tiers[tier], perks[perk], fields[i].name,
+                    snprintf(result, size, fields[i].whole ? SMR_TEXT_PERK_WHOLE_NUMBER_RANGE :
+                        SMR_TEXT_PERK_NUMBER_RANGE, tiers[tier], perks[perk], fields[i].name,
                         fields[i].min, fields[i].max);
                     return 0;
                 }
@@ -340,13 +341,13 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
                         usedDefaultHealRate = true;
                         continue;
                     }
-                    snprintf(result, size, "Missing setting: %s.%s.%s.", tiers[tier], perks[perk], fields[i].name);
+                    snprintf(result, size, SMR_TEXT_MISSING_PERK_SETTING, tiers[tier], perks[perk], fields[i].name);
                     return 0;
                 }
         }
         if (!seenCurrencies)
         {
-            snprintf(result, size, "Missing price for Helldiver tier: %s.", tiers[tier]);
+            snprintf(result, size, SMR_TEXT_MISSING_HELLDIVER_PRICE, tiers[tier]);
             return 0;
         }
         for (unsigned perk = 1; perk < SMR_PERK_COUNT; ++perk)
@@ -354,7 +355,7 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
             if (static_cast<unsigned>(SmrPerkTier(static_cast<P>(perk))) != tier) continue;
             if (!(seenPerks & (1u << perk)))
             {
-                snprintf(result, size, "Missing setting: %s.%s.", tiers[tier], perks[perk]);
+                snprintf(result, size, SMR_TEXT_MISSING_SETTING, tiers[tier], perks[perk]);
                 return 0;
             }
             memcpy(loaded[perk].price, price, sizeof price);
@@ -364,14 +365,14 @@ static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tunin
     for (unsigned tier = 0; tier < SMR_TIER_COUNT; ++tier)
         if (!(seenTiers & (1u << tier)))
         {
-            snprintf(result, size, "Missing Helldiver tier: %s.", tiers[tier]);
+            snprintf(result, size, SMR_TEXT_MISSING_HELLDIVER_TIER, tiers[tier]);
             return 0;
         }
     for (unsigned i = 0; i < SMR_PERK_COUNT; ++i) tuning[i] = loaded[i];
         if (usedDefaultSuperArmor || usedDefaultHealRate)
-            snprintf(result, size, "%s%s%s", usedDefaultSuperArmor ? "Missing super armor settings use -10%." : "",
+            snprintf(result, size, "%s%s%s", usedDefaultSuperArmor ? SMR_TEXT_DEFAULT_SUPER_ARMOR : "",
                 usedDefaultSuperArmor && usedDefaultHealRate ? " " : "",
-                usedDefaultHealRate ? "Missing heal_per_second uses 1 HP/s." : "");
+                usedDefaultHealRate ? SMR_TEXT_DEFAULT_HEAL_RATE : "");
         else if (size) result[0] = '\0';
     return 1;
 }
@@ -387,14 +388,14 @@ static bool EquipmentObject(const hfjson::Value& value, const std::string& path,
 {
     if (value.kind != hfjson::Value::Object || value.members.empty())
     {
-        why = "Expected a non-empty object: " + path;
+        why = SMR_TEXT_EXPECTED_OBJECT + path;
         return false;
     }
     for (size_t i = 0; i < value.members.size(); ++i)
         for (size_t j = 0; j < i; ++j)
             if (value.members[i].first == value.members[j].first)
             {
-                why = "Duplicate setting: " + path + "." + value.members[i].first;
+                why = SMR_TEXT_DUPLICATE_SETTING_PREFIX + path + "." + value.members[i].first;
                 return false;
             }
     return true;
@@ -411,24 +412,28 @@ static bool ReadEquipmentChoice(const hfjson::Value& object, const SmrEquipmentC
     for (size_t i = 0; i < choice.edit_count; ++i)
     {
         auto& edit = choice.edits[i];
+        if (!edit.key) continue;
         const auto* value = object.Find(edit.key);
-        const bool whole = edit.field.type != HF_TYPE_F32;
-        const double max = whole ?
+        const bool percent = edit.op == SMR_EQUIPMENT_PERCENT;
+        const bool whole = !percent && edit.field.type != HF_TYPE_F32;
+        const double max = percent ? 1000 : whole ?
             (edit.field.type == HF_TYPE_I32 ? static_cast<double>(INT32_MAX) : static_cast<double>(UINT32_MAX)) : FLT_MAX;
         double number;
-        if (!value || !ReadConfigNumber(*value, 0, max, whole, &number))
+        if (!value || !ReadConfigNumber(*value, percent ? -100 : 0, max, whole, &number))
         {
-            why = "Missing or invalid " + path + "." + edit.key + " (expected a non-negative " +
-                (whole ? "whole number" : "number") + " within the field's range).";
+            why = SMR_TEXT_EQUIPMENT_INVALID_FIELD + path + "." + edit.key + (percent ? SMR_TEXT_EXPECTED_PERCENT :
+                std::string(SMR_TEXT_EXPECTED_NONNEGATIVE) + (whole ? SMR_TEXT_WHOLE_NUMBER : SMR_TEXT_NUMBER) + SMR_TEXT_EXPECTED_FIELD_RANGE);
             return false;
         }
         values.emplace_back(&edit.value, number);
     }
-    if (object.members.size() != choice.edit_count + (object.Find("sample_cost") ? 1 : 0))
-    {
-        why = "Unknown setting in " + path;
-        return false;
-    }
+    for (const auto& member : object.members)
+        if (member.first != "sample_cost" && std::none_of(choice.edits, choice.edits + choice.edit_count,
+            [&](const EquipmentEdit& edit) { return edit.key && member.first == edit.key; }))
+        {
+            why = SMR_TEXT_UNKNOWN_SETTING_PREFIX + path + "." + member.first;
+            return false;
+        }
     return true;
 }
 
@@ -448,7 +453,7 @@ static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGro
             double number;
             if (!ReadConfigNumber(member.second, 0, UINT32_MAX, true, &number))
             {
-                why = "Invalid price: " + path + "." + member.first + " (expected a whole number from 0 to 4294967295).";
+                why = SMR_TEXT_EQUIPMENT_INVALID_PRICE + path + "." + member.first + SMR_TEXT_EQUIPMENT_EXPECTED_PRICE;
                 return false;
             }
             price[c] = static_cast<unsigned>(number);
@@ -456,10 +461,10 @@ static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGro
             continue;
         }
         size_t i = 0;
-        while (i < group.count && member.first != group.choices[i].title) ++i;
+        while (i < group.count && member.first != group.choices[i].key) ++i;
         if (i == group.count)
         {
-            why = "Unknown setting: " + path + "." + member.first;
+            why = SMR_TEXT_UNKNOWN_SETTING_PREFIX + path + "." + member.first;
             return false;
         }
         if (!ReadEquipmentChoice(member.second, group.choices[i], path + "." + member.first, values, why)) return false;
@@ -467,16 +472,16 @@ static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGro
     }
     if (!priced || choices != group.count)
     {
-        why = "Missing price or upgrade choice in " + path;
+        why = SMR_TEXT_EQUIPMENT_MISSING_PRICE_OR_CHOICE + path;
         return false;
     }
     for (size_t i = 0; i < group.count; ++i)
     {
         auto& choice = group.choices[i];
         SmrSampleOverride cost;
-        if (!ReadSampleOverride(object.Find(choice.title)->Find("sample_cost"), cost))
+        if (!ReadSampleOverride(object.Find(choice.key)->Find("sample_cost"), cost))
         {
-            why = path + "." + choice.title + ".sample_cost" + kSampleCostRange;
+            why = path + "." + choice.key + ".sample_cost" + kSampleCostRange;
             return false;
         }
         auto resolved = price;
@@ -504,11 +509,11 @@ static int ReadEquipmentConfig(const std::string& text, SmrEquipmentGroup* group
         for (const auto& tier : weapon.second.members)
         {
             size_t i = 0;
-            while (i < count && (weapon.first != groups[i].weapon || tier.first != tiers[groups[i].tier])) ++i;
+            while (i < count && (weapon.first != groups[i].key || tier.first != tiers[groups[i].tier])) ++i;
             const std::string name = weapon.first + "." + tier.first;
             if (i == count)
             {
-                why = "Unknown equipment tier: " + name;
+                why = SMR_TEXT_EQUIPMENT_UNKNOWN_TIER + name;
                 goto failed;
             }
             if (!ReadEquipmentTier(tier.second, groups[i], name, prices, values, why)) goto failed;
@@ -518,7 +523,7 @@ static int ReadEquipmentConfig(const std::string& text, SmrEquipmentGroup* group
     for (size_t i = 0; i < count; ++i)
         if (!seen[i])
         {
-            why = std::string("Missing equipment tier: ") + groups[i].weapon + "." + tiers[groups[i].tier];
+            why = std::string(SMR_TEXT_EQUIPMENT_MISSING_TIER) + groups[i].key + "." + tiers[groups[i].tier];
             goto failed;
         }
     for (const auto& value : values) *value.first = value.second;
@@ -562,6 +567,10 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         {"attack.primary.projectile", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_PROJECTILE, 1, UINT16_MAX, true},
         {"weapon.fire_rate", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_FIRE_RATE, 1, INT32_MAX},
         {"weapon.capacity", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_CAPACITY, 1, 2047, true},
+        {"shell_interval_percent", 1u << SMR_STRAT_GATLING_SLOW, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
+        {"shell_interval_percent", 1u << SMR_STRAT_GATLING_FAST, SMR_STRAT_VALUE_AMOUNT, -99, 0},
+        {"salvos_percent", 1u << SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_AMOUNT, -99, 0},
+        {"cooldown_percent", 1u << SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_COOLDOWN, -99, 0},
     };
     if (!EquipmentObject(object, path, why)) return false;
     for (const auto& value : object.members)
@@ -571,15 +580,15 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         });
         if (field == std::end(fields))
         {
-            why = "Unknown effect setting: " + path + "." + value.first + ".";
+            why = SMR_TEXT_EFFECT_UNKNOWN_SETTING + path + "." + value.first + ".";
             return false;
         }
         if (value.second.IsNull()) continue;
         if (!ReadConfigNumber(value.second, field->min, field->max, field->whole, &overrides.values[field->field]))
         {
-            why = "Invalid effect value: " + path + "." + value.first + " (expected null or a " +
-                (field->whole ? "whole number" : "number") + " from " + std::to_string(static_cast<int>(field->min)) +
-                " to " + std::to_string(static_cast<int>(field->max)) + ").";
+            why = SMR_TEXT_EFFECT_INVALID_VALUE + path + "." + value.first + SMR_TEXT_EFFECT_EXPECTED_VALUE +
+                (field->whole ? SMR_TEXT_WHOLE_NUMBER : SMR_TEXT_NUMBER) + SMR_TEXT_RANGE_FROM + std::to_string(static_cast<int>(field->min)) +
+                SMR_TEXT_RANGE_TO + std::to_string(static_cast<int>(field->max)) + ").";
             return false;
         }
         overrides.set |= 1u << field->field;
@@ -592,7 +601,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
 {
     constexpr const char* effects[SMR_STRAT_EFFECT_COUNT] = {
         "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike",
-        "follow_up_run", "up_armored", "bolt_gun"
+        "follow_up_run", "up_armored", "bolt_gun", "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown"
     };
     if (!EquipmentObject(object, path, why)) return false;
     for (const auto& stratagem : object.members)
@@ -602,7 +611,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
         const auto name = path + "." + stratagem.first;
         if (i == STRATAGEM_UPGRADE_COUNT || !kStratagemUpgrades[i].first[tier])
         {
-            why = "No upgrade at this tier for " + name + ".";
+            why = SMR_TEXT_TIER_NO_UPGRADE + name + ".";
             return false;
         }
         if (!EquipmentObject(stratagem.second, name, why)) return false;
@@ -613,7 +622,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
             while (effect <= upgrade.last[tier] && option.first != effects[effect]) ++effect;
             if (effect > upgrade.last[tier])
             {
-                why = "Unknown option: " + name + "." + option.first + ".";
+                why = SMR_TEXT_UNKNOWN_OPTION_PREFIX + name + "." + option.first + ".";
                 return false;
             }
             if (effectValues)
@@ -669,7 +678,7 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
     }
     if (document.members.size() != SMR_TIER_COUNT)
     {
-        snprintf(result, size, "Expected plus, elite and super stratagem tiers.");
+        snprintf(result, size, SMR_TEXT_EXPECTED_STRATAGEM_TIERS);
         return 0;
     }
     for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
@@ -677,7 +686,7 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
         const auto* section = document.Find(tiers[tier]);
         if (!section || !EquipmentObject(*section, tiers[tier], why))
         {
-            snprintf(result, size, "Missing or invalid stratagem tier: %s. %s", tiers[tier], why.c_str());
+            snprintf(result, size, SMR_TEXT_INVALID_STRATAGEM_TIER, tiers[tier], why.c_str());
             return 0;
         }
         size_t read = 0;
@@ -688,7 +697,7 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
                 double number;
                 if (!ReadConfigNumber(*value, 0, UINT32_MAX, true, &number))
                 {
-                    snprintf(result, size, "Invalid stratagem price: %s.%s.", tiers[tier], kCurrencyKeys[c]);
+                    snprintf(result, size, SMR_TEXT_INVALID_STRATAGEM_PRICE, tiers[tier], kCurrencyKeys[c]);
                     return 0;
                 }
                 loaded.price[tier][c] = static_cast<unsigned>(number);
@@ -702,7 +711,7 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
             double number;
             if (!value || !ReadConfigNumber(*value, field.min, field.max, field.whole, &number))
             {
-                snprintf(result, size, "Missing or invalid stratagem setting: %s.%s.", tiers[tier], field.key);
+                snprintf(result, size, SMR_TEXT_INVALID_STRATAGEM_SETTING, tiers[tier], field.key);
                 return 0;
             }
             if (field.field) loaded.*field.field = number;
@@ -722,18 +731,18 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
             }
         if (!priced || read != section->members.size())
         {
-            snprintf(result, size, "Missing positive price or unknown setting in stratagem tier: %s.", tiers[tier]);
+            snprintf(result, size, SMR_TEXT_INVALID_STRATAGEM_TIER_PRICE, tiers[tier]);
             return 0;
         }
     }
     if (loaded.eagle_follow_up_distance_min > loaded.eagle_follow_up_distance_max)
     {
-        snprintf(result, size, "super.eagle_follow_up_distance_min must not exceed eagle_follow_up_distance_max.");
+        snprintf(result, size, SMR_TEXT_FOLLOWUP_DISTANCE_BOUNDS);
         return 0;
     }
     if (loaded.eagle_follow_up_angle_min_degrees > loaded.eagle_follow_up_angle_max_degrees)
     {
-        snprintf(result, size, "super.eagle_follow_up_angle_min_degrees must not exceed eagle_follow_up_angle_max_degrees.");
+        snprintf(result, size, SMR_TEXT_FOLLOWUP_ANGLE_BOUNDS);
         return 0;
     }
     *tuning = loaded;
@@ -775,7 +784,7 @@ static bool ValidateGameplayText(const char* name, const std::string& text, char
     std::string why;
     if (!hfjson::Parse(text, &document, &why) || document.kind != hfjson::Value::Object)
     {
-        snprintf(result, size, "Expected a modded-content object: %s", why.c_str());
+        snprintf(result, size, SMR_TEXT_EXPECTED_MODDED_CONTENT, why.c_str());
         return false;
     }
 
@@ -798,7 +807,7 @@ static bool ValidateGameplayText(const char* name, const std::string& text, char
     }
     return true;
 invalid:
-    snprintf(result, size, "Invalid modded-content category or value.");
+    snprintf(result, size, SMR_TEXT_INVALID_MODDED_CONTENT);
     return false;
 }
 

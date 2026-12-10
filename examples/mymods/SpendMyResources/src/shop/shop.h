@@ -128,22 +128,29 @@ typedef struct SmrAutoStimView {
 } SmrAutoStimView;
 SmrAutoStimView SmrGetAutoStimView(void);
 
+typedef enum SmrEquipmentOp {
+    SMR_EQUIPMENT_SET, SMR_EQUIPMENT_PERCENT, SMR_EQUIPMENT_CAP
+} SmrEquipmentOp;
 typedef struct EquipmentEdit {
     HfRef target;
     HfField field;
-    const char* key;
+    const char* key; /* NULL for a fixed catalogue value. */
     const char* label;
     double value;
+    SmrEquipmentOp op;
 } EquipmentEdit;
 typedef struct SmrEquipmentChoice {
+    const char* key;
     const char* title;
     const char* description;
     EquipmentEdit* edits;
     size_t edit_count;
     unsigned price[CURRENCY_COUNT];
+    uint64_t package;
 } SmrEquipmentChoice;
 typedef struct SmrEquipmentGroup {
     uint32_t primary;
+    const char* key;
     const char* weapon;
     SmrHelldiverTier tier;
     SmrEquipmentChoice* choices;
@@ -176,15 +183,17 @@ int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result
 typedef enum SmrStratagemEffect {
     SMR_STRAT_NONE, SMR_STRAT_AMMO, SMR_STRAT_HEALTH, SMR_STRAT_EAGLE_USE,
     SMR_STRAT_LASER_DAMAGE, SMR_STRAT_LASER_DURATION, SMR_STRAT_LASER_TRACKING, SMR_STRAT_RAILCANNON_REPEAT,
-    SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_EFFECT_COUNT
+    SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_PATRIOT_BOLT_GUN,
+    SMR_STRAT_GATLING_SLOW, SMR_STRAT_GATLING_FAST, SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_EFFECT_COUNT
 } SmrStratagemEffect;
-enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 24 };
+enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 25 };
 typedef struct SmrSampleOverride { unsigned amount; int set; } SmrSampleOverride;
 typedef enum SmrStratagemValue {
     SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING, SMR_STRAT_VALUE_COUNT,
     SMR_STRAT_VALUE_PROJECTILE = SMR_STRAT_VALUE_AMOUNT,
     SMR_STRAT_VALUE_FIRE_RATE = SMR_STRAT_VALUE_DURATION,
-    SMR_STRAT_VALUE_CAPACITY = SMR_STRAT_VALUE_TRACKING
+    SMR_STRAT_VALUE_CAPACITY = SMR_STRAT_VALUE_TRACKING,
+    SMR_STRAT_VALUE_COOLDOWN = SMR_STRAT_VALUE_DURATION
 } SmrStratagemValue;
 typedef struct SmrStratagemOverrides {
     double values[SMR_STRAT_VALUE_COUNT];
@@ -217,6 +226,9 @@ static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, s
     case SMR_STRAT_RAILCANNON_REPEAT: return tuning->railcannon_follow_up_delay_ms;
     case SMR_STRAT_EAGLE_REPEAT:
         return field == SMR_STRAT_VALUE_DURATION ? tuning->eagle_follow_up_delay_ms : tuning->eagle_call_in_extra_seconds;
+    case SMR_STRAT_GATLING_SLOW: return 50;
+    case SMR_STRAT_GATLING_FAST:
+    case SMR_STRAT_GATLING_COOLDOWN: return -50;
     default:
         return ((effect == SMR_STRAT_LASER_DAMAGE && field == SMR_STRAT_VALUE_AMOUNT) ||
             (effect == SMR_STRAT_LASER_DURATION && field == SMR_STRAT_VALUE_DURATION) ||
@@ -264,11 +276,6 @@ int SmrInit(const HfApi* api, HfMod* mod);
 int SmrShopItem(size_t i, SmrItem* out);
 int SmrLoadoutOpen(HfMod* mod);
 int SmrQuoteLoadout(HfMod* mod, SmrLoadoutQuote* out);
-typedef enum SmrPickerFilter {
-    SMR_PICKER_FILTER_UNAVAILABLE, SMR_PICKER_SHOW_PRICED, SMR_PICKER_HIDE_PRICED
-} SmrPickerFilter;
-SmrPickerFilter SmrGetPickerFilter(void);
-void SmrTogglePickerFilter(void);
 int SmrBalance(unsigned* out);
 void SmrMessage(char* out, size_t size);
 typedef enum SmrCheckoutAction {

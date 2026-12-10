@@ -199,7 +199,7 @@ static void SwitchHostRules(HfMod* mod, int restore)
     }
     ReleaseSRWLockExclusive(&shop_lock);
     ReleaseSRWLockExclusive(&config_lock);
-    if (rollback_failed) StopShop(mod, "Cannot restore gameplay settings. Restart the game to re-enable the shop.");
+    if (rollback_failed) StopShop(mod, SMR_TEXT_HOST_CONFIG_RESTORE_FAILED);
 }
 
 static void UpdateHostConfig(HfMod* mod)

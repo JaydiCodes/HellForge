@@ -19,7 +19,7 @@ static int ReadReadyLoadout(HfMod* mod, uintptr_t card, SmrItemSet* selected)
     PruneStratagemSelection();
     if (selected) *selected = WithExtraAccess(equipped);
     ReleaseSRWLockExclusive(&shop_lock);
-    if (!valid) ShopMessage(mod, "Ready blocked: could not read the current local loadout.");
+    if (!valid) ShopMessage(mod, SMR_TEXT_READY_LOADOUT_UNREADABLE);
     return valid;
 }
 
@@ -27,7 +27,7 @@ static void RequestCheckout(HfMod* mod, uintptr_t card)
 {
     if (!ReadReadyLoadout(mod, card, NULL)) return;
     RefreshExtraOptions(mod);
-    ShopMessage(mod, "Review your loadout costs before readying up.");
+    ShopMessage(mod, SMR_TEXT_READY_REVIEW_COSTS);
     InterlockedCompareExchange(&checkout_gate, CHECKOUT_REQUESTED, CHECKOUT_IDLE);
 }
 
@@ -43,7 +43,7 @@ static int ResumeReady(HfMod* mod, uintptr_t card)
         SmrItemSetEqual(&unpaid, &(SmrItemSet){0}) && !upgrade_selected &&
         !helldiver_selected[SMR_TIER_PLUS] && !helldiver_selected[SMR_TIER_ELITE] && !helldiver_selected[SMR_TIER_SUPER];
     ReleaseSRWLockShared(&shop_lock);
-    if (!ready) ShopMessage(mod, "Automatic Ready cancelled: review the current loadout costs.");
+    if (!ready) ShopMessage(mod, SMR_TEXT_AUTO_READY_CANCELLED);
     return ready;
 }
 
@@ -82,13 +82,13 @@ static int InstallReadyGate(HfMod* mod)
         !api->code_matches(game_base + 0x146DA08,
             "48 8D 8B 78 3A 05 00 49 8B D7 E8 39 E8 42 00"))
     {
-        ShopMessage(mod, "Shop unavailable: Ready validation code does not match the reviewed build.");
+        ShopMessage(mod, SMR_TEXT_READY_BUILD_UNAVAILABLE);
         return 0;
     }
     ready_mod = mod;
     if (api->hook(mod, game_base + READY_INPUT, (void*)ReadyInput, (void**)&ready_input_original))
     {
-        ShopMessage(mod, "Shop unavailable: could not install the Ready access check.");
+        ShopMessage(mod, SMR_TEXT_READY_CHECK_UNAVAILABLE);
         return 0;
     }
     api->log(mod, "Ready access check installed (local loadout Ready input only).");

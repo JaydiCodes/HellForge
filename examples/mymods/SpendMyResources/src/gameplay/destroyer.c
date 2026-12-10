@@ -62,7 +62,7 @@ int SmrSelectUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra)
         SetExtraSelection(choice);
     }
     ReleaseSRWLockExclusive(&shop_lock);
-    if (!allowed) ShopMessage(mod, "Destroyer upgrade selection unavailable.");
+    if (!allowed) ShopMessage(mod, SMR_TEXT_DESTROYER_SELECTION_UNAVAILABLE);
     return allowed;
 }
 
@@ -177,13 +177,20 @@ static int CanApplyUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra, uint3
     return 1;
 }
 
-static void ResetUpgrade(HfMod* mod)
+static const HfValue* GatlingCooldownEdit(void);
+
+static void ResetUpgrade(HfMod* mod, int rollback)
 {
     const HfApi* api = HF_API(mod);
     while (upgraded_count)
     {
         const UpgradeEdit* edit = &applied_edits[--upgraded_count];
-        api->set_live(mod, edit->type, edit->field, NULL, 0);
+        /* The SDK keeps one live value per mod and field, so a failed Destroyer upgrade must keep the Elite value. */
+        const HfValue* restore = rollback && edit->type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE &&
+            edit->field == &kCooldown ? GatlingCooldownEdit() : NULL;
+        if (!api->set_live(mod, edit->type, edit->field, restore, 0))
+            api->log(mod, "Could not restore Destroyer stratagem %u field %s+%u.",
+                edit->type, edit->field->component, edit->field->offset);
     }
 }
 
@@ -212,7 +219,7 @@ static void ApplyUpgrade(HfMod* mod, uintptr_t loadout, int preparing)
             for (size_t i = 0; i < count; ++i)
                 if (edits[i].field == &kUses)
                 {
-                    ShopMessage(mod, "Too late to set stratagem uses; upgrade retained for a later mission.");
+                    ShopMessage(mod, SMR_TEXT_DESTROYER_CHANGE_TOO_LATE);
                     return;
                 }
         if (ApplyUpgradeEdits(mod, edits, count))
@@ -221,6 +228,6 @@ static void ApplyUpgrade(HfMod* mod, uintptr_t loadout, int preparing)
             return;
         }
     }
-    ResetUpgrade(mod);
-    ShopMessage(mod, "Destroyer upgrade could not be applied; purchase retained for a later mission.");
+    ResetUpgrade(mod, 1);
+    ShopMessage(mod, SMR_TEXT_DESTROYER_APPLY_FAILED);
 }

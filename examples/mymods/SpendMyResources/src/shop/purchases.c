@@ -92,7 +92,7 @@ int SmrConfirmCheckout(HfMod* mod, SmrCheckoutAction action)
 {
     if (HF_API(mod)->game_state(mod) != HF_STATE_SHIP)
     {
-        ShopMessage(mod, "Checkout unavailable: no longer on the ship.");
+        ShopMessage(mod, SMR_TEXT_CHECKOUT_LEFT_SHIP);
         return 0;
     }
     AcquireSRWLockExclusive(&shop_lock);
@@ -105,7 +105,7 @@ int SmrConfirmCheckout(HfMod* mod, SmrCheckoutAction action)
         action != CheckoutAction(gear_cost, upgrade, upgrade_price, CheckoutPending()))
     {
         ReleaseSRWLockExclusive(&shop_lock);
-        ShopMessage(mod, "Checkout unavailable: check the loadout, balance and pending purchase.");
+        ShopMessage(mod, SMR_TEXT_CHECKOUT_UNAVAILABLE);
         return 0;
     }
     if (action == SMR_CHECKOUT_CONTINUE)
@@ -128,7 +128,7 @@ int SmrConfirmCheckout(HfMod* mod, SmrCheckoutAction action)
     charge.stratagems = stratagem_selected;
     charge.state = CHARGE_QUEUED;
     ReleaseSRWLockExclusive(&shop_lock);
-    ShopMessage(mod, "Processing loadout purchase...");
+    ShopMessage(mod, SMR_TEXT_PURCHASE_PROCESSING);
     return 1;
 }
 
@@ -195,19 +195,33 @@ static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, un
         AcquireSRWLockExclusive(&shop_lock);
         charge.state = CHARGE_IDLE;
         ReleaseSRWLockExclusive(&shop_lock);
-        ShopMessage(mod, "Purchase cancelled: loadout, upgrade or funds unavailable. Nothing deducted.");
+        ShopMessage(mod, SMR_TEXT_PURCHASE_CANCELLED);
+        return;
+    }
+    const int equipment_assets = EquipmentAssets(mod, equipment);
+    if (equipment_assets == HF_PACKAGE_LOADING)
+    {
+        ShopMessage(mod, SMR_TEXT_PURCHASE_WAITING_FOR_ASSETS);
+        return;
+    }
+    if (equipment_assets != HF_PACKAGE_RESIDENT)
+    {
+        AcquireSRWLockExclusive(&shop_lock);
+        charge.state = CHARGE_IDLE;
+        ReleaseSRWLockExclusive(&shop_lock);
+        ShopMessage(mod, SMR_TEXT_PURCHASE_ASSETS_UNAVAILABLE);
         return;
     }
     unsigned after = balance, upgrade_after[CURRENCY_COUNT];
     memcpy(upgrade_after, before, sizeof before);
-    char detail[128] = "Currency ledger saved.", message[192];
+    char detail[128] = SMR_TEXT_WALLET_SAVED, message[192];
     unsigned req_cost = (unsigned)requisition;
     int paid = 0, deducted = !req_cost || DeductRuntime(api, manager, REQUISITION, req_cost, balance, &after);
     for (size_t i = COMMON_SAMPLES; i < CURRENCY_COUNT && deducted; ++i)
         if (upgrade_price[i])
             deducted = DeductRuntime(api, manager, kCurrencies[i].id, upgrade_price[i], before[i], &upgrade_after[i]);
     if (!deducted)
-        snprintf(detail, sizeof detail, "Runtime deduction failed verification; ledger unchanged.");
+        snprintf(detail, sizeof detail, SMR_TEXT_DEDUCTION_UNVERIFIED);
     else
         paid = SaveTransaction(api, manager, detail, sizeof detail);
     if (paid)
@@ -255,9 +269,9 @@ static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, un
             (unsigned long long)mask.words[1], (unsigned long long)mask.words[2],
             (unsigned long long)mask.words[3], upgrade, helldiver[SMR_TIER_PLUS],
             helldiver[SMR_TIER_ELITE], helldiver[SMR_TIER_SUPER], detail);
-        ShopMessage(mod, "Loadout purchased. Readying automatically.");
+        ShopMessage(mod, SMR_TEXT_PURCHASE_SUCCEEDED);
         return;
     }
-    snprintf(message, sizeof message, "Purchase stopped. %s No access or upgrade granted; shop disabled.", detail);
+    snprintf(message, sizeof message, SMR_TEXT_PURCHASE_STOPPED, detail);
     StopShop(mod, message);
 }

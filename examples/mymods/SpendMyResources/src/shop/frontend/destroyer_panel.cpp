@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/upgrades.h"
 #include <cstdio>
 #include <cstring>
 
@@ -19,44 +20,44 @@ static constexpr struct {
     ImU32 tint;
     SmrUpgrade upgrade;
 } kDestroyerUpgrades[] = {
-    {"Orbital Upgrade", "Majority of Destroyer personnel is reassigned to orbital operations, increasing its efficiency, but sacrificing efficiency in other sectors.",
+    {SMR_TEXT_ORBITAL_NAME, SMR_TEXT_ORBITAL_DESCRIPTION,
         UpgradeIcon::Orbital, "Orbital Precision Strike", kOffensiveTint, SMR_UPGRADE_ORBITAL},
-    {"Eagle Upgrade", "Majority of Destroyer personnel is reassigned to the Eagle bay allowing quicker rearms and coordination with other Eagles in the airspace. All other sectors suffer delays.",
+    {SMR_TEXT_EAGLE_NAME, SMR_TEXT_EAGLE_DESCRIPTION,
         UpgradeIcon::Eagle, "Eagle Airstrike", kOffensiveTint, SMR_UPGRADE_EAGLE},
-    {"Defensive Upgrade", "Majority of Destroyer personnel is reassigned to defense stratagem preparation, allowing rapid deployment of defenses. All other sectors suffer delays.",
+    {SMR_TEXT_DEFENSIVE_NAME, SMR_TEXT_DEFENSIVE_DESCRIPTION,
         UpgradeIcon::Defensive, "A/G-16 Gatling Sentry", kDefensiveTint, SMR_UPGRADE_DEFENSIVE},
-    {"Support Upgrade", "Majority of Destroyer personnel is reassigned to support stratagem preparation, increasing their deployment rate. All other sectors suffer delays.",
+    {SMR_TEXT_SUPPORT_NAME, SMR_TEXT_SUPPORT_DESCRIPTION,
         UpgradeIcon::Support, "B-1 Supply Pack", kSupportTint, SMR_UPGRADE_SUPPORT},
-    {"Extra Stratagem Slot", "Non essential personnel from the Destroyer sectors are reassigned to manage an additional stratagem assignment. All sectors suffer a slight delay in efficiency.",
+    {SMR_TEXT_EXTRA_SLOT_NAME, SMR_TEXT_EXTRA_SLOT_DESCRIPTION,
         UpgradeIcon::Slot, nullptr, 0, SMR_UPGRADE_EXTRA_SLOT},
 };
 
 static void DrawUpgradeStats(SmrUpgrade upgrade, const SmrUpgradeTuning& tuning)
 {
     if (upgrade == SMR_UPGRADE_ORBITAL)
-        ImGui::TextWrapped("Equipped orbital cooldowns: %+.6g%%.", tuning.cooldown_percent);
+        ImGui::TextWrapped(SMR_TEXT_ORBITAL_STATS, tuning.cooldown_percent);
     else if (upgrade == SMR_UPGRADE_EAGLE)
-        ImGui::TextWrapped("Eagle rearm: %.6g s. Call-in time: %+.6g s. Cooldown: %.6g s.",
+        ImGui::TextWrapped(SMR_TEXT_EAGLE_STATS,
             tuning.rearm_seconds, tuning.call_in_extra_seconds, tuning.cooldown_seconds);
     else if (upgrade == SMR_UPGRADE_EXTRA_SLOT)
     {
-        ImGui::TextWrapped("One additional owned Stratagem.");
-        ImGui::TextWrapped("All other stratagem equipped cooldowns: %+.6g%%.",
+        ImGui::TextWrapped(SMR_TEXT_EXTRA_SLOT_STAT);
+        ImGui::TextWrapped(SMR_TEXT_EXTRA_SLOT_COOLDOWNS,
             tuning.other_cooldown_percent);
         return;
     }
     else
-        ImGui::TextWrapped("Equipped %s stratagems: %+.6g%% to cooldowns and unlimited uses.",
-            upgrade == SMR_UPGRADE_DEFENSIVE ? "defensive" : "support", tuning.cooldown_percent);
-    ImGui::TextWrapped("Other equipped cooldowns%s: %+.6g%%.",
-        upgrade == SMR_UPGRADE_EAGLE ? "" : " and Eagle rearm", tuning.other_cooldown_percent);
+        ImGui::TextWrapped(SMR_TEXT_DESTROYER_UNLIMITED_STATS,
+            upgrade == SMR_UPGRADE_DEFENSIVE ? SMR_TEXT_DEFENSIVE_LOWER : SMR_TEXT_SUPPORT_LOWER, tuning.cooldown_percent);
+    ImGui::TextWrapped(SMR_TEXT_DESTROYER_OTHER_COOLDOWNS,
+        upgrade == SMR_UPGRADE_EAGLE ? "" : SMR_TEXT_DESTROYER_AND_REARM, tuning.other_cooldown_percent);
 }
 
 const char* UpgradeName(SmrUpgrade upgrade)
 {
     for (const auto& choice : kDestroyerUpgrades)
         if (choice.upgrade == upgrade) return choice.name;
-    return "Destroyer Upgrade";
+    return SMR_TEXT_DESTROYER_UPGRADE;
 }
 
 static bool DrawGameStratagemIcon(const char* sprite, ImU32 tint, ImVec2 center, float size)
@@ -112,7 +113,7 @@ static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending)
 {
     size_t preview = destroyerSelection;
     size_t hovered = IM_ARRAYSIZE(kDestroyerUpgrades);
-    ImGui::TextUnformatted("Choose an upgrade");
+    ImGui::TextUnformatted(SMR_TEXT_DESTROYER_CHOOSE);
     constexpr int count = IM_ARRAYSIZE(kDestroyerUpgrades) + 1;
     const float preferred = ImGui::GetFrameHeight() * 2.75f;
     const float fit = (ImGui::GetContentRegionAvail().x - (count - 1) * ImGui::GetStyle().ItemSpacing.x) / count;
@@ -149,7 +150,7 @@ static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending)
     ImGui::SameLine();
     const bool canRemove = !pending && !upgrade.purchased && (upgrade.selected || destroyerExtra || destroyerSelection);
     ImGui::BeginDisabled(!canRemove);
-    if (UpgradeTile(" X ##Clear destroyer", side, false) && canRemove &&
+    if (UpgradeTile(SMR_TEXT_CLEAR_TILE "##Clear destroyer", side, false) && canRemove &&
         SmrSelectUpgrade(mod, SMR_UPGRADE_NONE, 0))
     {
         destroyerSelection = 0;
@@ -158,9 +159,15 @@ static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending)
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("Remove Destroyer upgrade");
+        ImGui::SetTooltip(SMR_TEXT_DESTROYER_REMOVE);
     ImGui::Separator();
     return hovered < IM_ARRAYSIZE(kDestroyerUpgrades) ? hovered : preview;
+}
+
+static const char* VanillaStratagemIcon(uint32_t type)
+{
+    if (type == HF_STRATAGEM_HELLBOMB_BACKPACK) return "B-100 Portable Hellbomb";
+    return type <= SMR_VANILLA_STRATAGEM_MAX ? SmrExtraName(type) : nullptr;
 }
 
 static void ExtraTile(const SmrExtraChoice& choice, ImU32 tint, float side, bool enabled)
@@ -176,8 +183,7 @@ static void ExtraTile(const SmrExtraChoice& choice, ImU32 tint, float side, bool
         const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
         const ImVec2 center((min.x + max.x) / 2, (min.y + max.y) / 2);
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        const char* baseIcon = choice.base ? SmrExtraName(choice.base) :
-            choice.type <= SMR_VANILLA_STRATAGEM_MAX ? choice.name : nullptr;
+        const char* baseIcon = VanillaStratagemIcon(choice.base ? choice.base : choice.type);
         if (!DrawGameStratagemIcon(choice.icon, tint, center, side * 0.84f) &&
             !DrawGameStratagemIcon(baseIcon, tint, center, side * 0.84f))
         {
@@ -204,20 +210,20 @@ static bool ExtraPicker(bool enabled)
     const size_t count = SmrExtraChoices(choices, IM_ARRAYSIZE(choices));
     if (!count)
     {
-        ImGui::TextDisabled("No eligible extras. Check your loadout and the mod log.");
+        ImGui::TextDisabled(SMR_TEXT_EXTRA_SLOT_NO_CHOICES);
         return false;
     }
     static constexpr struct { uint32_t category; const char* name; ImU32 tint; } groups[] = {
-        {HF_CATEGORY_OFFENSIVE, "Offensive", kOffensiveTint},
-        {HF_CATEGORY_SUPPLY, "Support", kSupportTint},
-        {HF_CATEGORY_DEFENSIVE, "Defensive", kDefensiveTint},
-        {HF_CATEGORY_SPECIAL, "Special", IM_COL32(214, 186, 110, 255)},
+        {HF_CATEGORY_OFFENSIVE, SMR_TEXT_CATEGORY_OFFENSIVE, kOffensiveTint},
+        {HF_CATEGORY_SUPPLY, SMR_TEXT_CATEGORY_SUPPORT, kSupportTint},
+        {HF_CATEGORY_DEFENSIVE, SMR_TEXT_CATEGORY_DEFENSIVE, kDefensiveTint},
+        {HF_CATEGORY_SPECIAL, SMR_TEXT_CATEGORY_SPECIAL, IM_COL32(214, 186, 110, 255)},
     };
     const ImGuiStyle& style = ImGui::GetStyle();
     const float side = ImGui::GetFrameHeight() * 2.5f, gap = style.ItemSpacing.x;
     const float preferred = 8 * side + 7 * gap + 2 * style.WindowPadding.x + style.ScrollbarSize;
     const float limit = ImGui::GetContentRegionAvail().x;
-    ImGui::TextUnformatted("Choose an extra stratagem");
+    ImGui::TextUnformatted(SMR_TEXT_EXTRA_SLOT_CHOOSE);
     const float remaining = ImGui::GetContentRegionAvail().y;
     const float gridHeight = remaining < 100 ? 100 : remaining;
     if (ImGui::BeginChild("Extra stratagem grid", ImVec2(preferred < limit ? preferred : limit, gridHeight),
@@ -247,10 +253,10 @@ static bool ExtraPicker(bool enabled)
     for (size_t i = 0; i < count; ++i)
         if (choices[i].type == destroyerExtra)
         {
-            ImGui::TextWrapped("Selected: %s", choices[i].name);
+            ImGui::TextWrapped(SMR_TEXT_EXTRA_SLOT_SELECTED, choices[i].name);
             return true;
         }
-    ImGui::TextDisabled("Selected: None");
+    ImGui::TextDisabled(SMR_TEXT_EXTRA_SLOT_NOT_SELECTED);
     return false;
 }
 
@@ -258,13 +264,13 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
 {
     if (upgrade.purchased)
     {
-        ImGui::TextWrapped("%s already purchased for your next mission.", UpgradeName(upgrade.purchased));
+        ImGui::TextWrapped(SMR_TEXT_PURCHASED_NEXT_MISSION, UpgradeName(upgrade.purchased));
         if (upgrade.purchased == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra_name[0])
-            ImGui::TextWrapped("Extra stratagem: %s", upgrade.extra_name);
+            ImGui::TextWrapped(SMR_TEXT_EXTRA_STRATAGEM_FORMAT, upgrade.extra_name);
     }
     else if (upgrade.selected)
-        ImGui::TextWrapped("Selected for purchase: %s", UpgradeName(upgrade.selected));
-    else ImGui::TextDisabled("No upgrade selected");
+        ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, UpgradeName(upgrade.selected));
+    else ImGui::TextDisabled(SMR_TEXT_DESTROYER_NOT_SELECTED);
     ImGui::Separator();
     const size_t preview = DestroyerPicker(upgrade, pending);
     upgrade = SmrDestroyer(mod);
@@ -283,15 +289,15 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
         else ImGui::TextWrapped("%s", choice.description);
     }
     else if (extraSlot)
-        ImGui::TextWrapped("Extra slot disabled: check the extra_slot section in destroyer-upgrades.json and the mod log.");
-    else ImGui::TextWrapped("Upgrades disabled: check destroyer-upgrades.json and the mod log.");
+        ImGui::TextWrapped(SMR_TEXT_EXTRA_SLOT_DISABLED);
+    else ImGui::TextWrapped(SMR_TEXT_DESTROYER_DISABLED);
     ImGui::Separator();
     if (tuning && !upgrade.purchased)
     {
-        if (!upgrade.available) ImGui::TextDisabled("Upgrade selection unavailable.");
+        if (!upgrade.available) ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
         else
         {
-            ImGui::TextUnformatted("Cost:");
+            ImGui::TextUnformatted(SMR_TEXT_COST);
             ImGui::SameLine();
             UpgradeCostValues(tuning->price, upgrade.balance);
             if (extraSlot)
@@ -306,7 +312,7 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
 void DestroyerActions(bool pending)
 {
     const SmrDestroyerStatus upgrade = SmrDestroyer(mod);
-    if (ShopButton("Review purchase", upgrade.selected && !pending, true))
+    if (ShopButton(SMR_TEXT_REVIEW_PURCHASE, upgrade.selected && !pending, true))
         checkoutPanel = CheckoutPanel::Purchase;
 }
 }

@@ -1,4 +1,4 @@
-static int waiting_for_spawn;
+static int waiting_for_spawn, deployed_primary_verified;
 
 static unsigned TrackSelectedAccess(HfMod* mod, const uint32_t weapons[3], const uint32_t* stratagems, uint32_t count)
 {
@@ -44,7 +44,9 @@ static int LogLoadout(HfMod* mod, uintptr_t loadout, const char* when)
     api->log(mod, "  Total listed loadout price: %u Requisition slips (charged at purchase, not again at deployment)", total);
     ApplyUpgrade(mod, loadout, 0);
     ApplyHelldiver(mod, loadout);
-    ApplyEquipment(mod, weapons[0]);
+    FinishEquipment(mod, weapons[0], 0);
+    ApplyEquipment(mod, weapons[0], 0);
+    deployed_primary_verified = 1;
     ApplyStratagems(mod, loadout, stratagems, count, 0);
     return 1;
 }
@@ -70,7 +72,7 @@ static void ExtraSlotTick(HfMod* mod, float dt)
     if (extra_deployment.seconds < extra_deployment.next_check) return;
     if (extra_deployment.seconds >= 90)
     {
-        RetainExtra(mod, "Extra stratagem deployment or assets timed out; purchase retained for a later mission.");
+        RetainExtra(mod, SMR_TEXT_EXTRA_DEPLOYMENT_TIMED_OUT);
         return;
     }
     extra_deployment.next_check = extra_deployment.seconds + 0.25f;
@@ -91,14 +93,14 @@ static void ExtraSlotTick(HfMod* mod, float dt)
     uintptr_t at = EligibleExtra(api, Inventory(api), context.picks, context.count, type, &row);
     if (!at || !ExtraIdentityMatches(stable, &row))
     {
-        RetainExtra(mod, "Extra stratagem no longer eligible or mission list full; purchase retained for a later mission.");
+        RetainExtra(mod, SMR_TEXT_EXTRA_NO_LONGER_ELIGIBLE);
         return;
     }
     int assets = ExtraPackages(mod, at, &row);
     if (assets == HF_PACKAGE_LOADING) return;
     if (assets != HF_PACKAGE_RESIDENT)
     {
-        RetainExtra(mod, "Extra stratagem assets unavailable; purchase retained for a later mission.");
+        RetainExtra(mod, SMR_TEXT_EXTRA_ASSETS_UNAVAILABLE);
         return;
     }
     UpgradeEdit edits[MAX_UPGRADE_EDITS];
@@ -107,8 +109,8 @@ static void ExtraSlotTick(HfMod* mod, float dt)
     if (!PlanUpgrade(mod, context.loadout, SMR_UPGRADE_EXTRA_SLOT, type, edits, &count) ||
         !ApplyUpgradeEdits(mod, edits, count) || !(added = AppendExtra(mod, &context, &row)))
     {
-        ResetUpgrade(mod);
-        RetainExtra(mod, "Extra stratagem grant could not be verified; purchase retained and not retried in this mission.");
+        ResetUpgrade(mod, 1);
+        RetainExtra(mod, SMR_TEXT_EXTRA_GRANT_UNVERIFIED);
         return;
     }
     extra_deployment.finished = 1;
@@ -126,12 +128,15 @@ static void UpgradeStateChanged(HfMod* mod, const HfStateEvent* event, void* use
         uintptr_t loadout = ReadLocalLoadout(mod);
         ApplyUpgrade(mod, loadout, 1);
         ApplyHelldiver(mod, loadout);
+        uint32_t weapons[3];
+        if (ReadWeapons(HF_API(mod), loadout, weapons)) ApplyEquipment(mod, weapons[0], 1);
         uint32_t picks[MAX_STRATAGEMS], slots;
         if (ReadStratagems(HF_API(mod), loadout, picks, &slots)) ApplyStratagems(mod, loadout, picks, slots, 1);
     }
     else if (event->from == HF_STATE_PREPARE_MISSION && event->to != HF_STATE_MISSION)
     {
-        ResetUpgrade(mod);
+        ResetUpgrade(mod, 0);
+        FinishEquipment(mod, 0, 0);
         FinishHelldiver(mod);
         FinishStratagems(mod, 0);
     }
@@ -141,7 +146,7 @@ static void MissionStart(HfMod* mod, const HfStateEvent* event, void* user)
 {
     const HfApi* api = HF_API(mod);
     uintptr_t game = api->module_base("game.dll", NULL);
-    waiting_for_spawn = 0;
+    waiting_for_spawn = deployed_primary_verified = 0;
     memset(&extra_deployment, 0, sizeof extra_deployment);
     FinishKills(mod);
     ResetKills();
@@ -182,9 +187,9 @@ static void MissionEnd(HfMod* mod, const HfStateEvent* event, void* user)
     memset(&extra_deployment, 0, sizeof extra_deployment);
     SettleKills(mod);
     int consumed_upgrade = upgraded_count != 0;
-    ResetUpgrade(mod);
+    ResetUpgrade(mod, 0);
+    FinishEquipment(mod, 0, deployed_primary_verified);
     int consumed_helldiver = FinishHelldiver(mod);
-    FinishEquipment(mod);
     FinishStratagems(mod, 1);
     AcquireSRWLockExclusive(&shop_lock);
     if (consumed_upgrade)

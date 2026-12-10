@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdarg>
 #include <cstdlib>
@@ -259,8 +260,29 @@ static void CheckOptionPrices(HfMod* mod, const std::wstring& userData)
         SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
     CHECK(kHyenaSuper[0].price[SUPER_SAMPLES] == 0 && kHyenaSuper[1].price[SUPER_SAMPLES] == 6 &&
         kEruptorSuper[0].price[SUPER_SAMPLES] == 5);
+    SmrEquipmentGroup renamedGroups[EQUIPMENT_GROUP_COUNT];
+    std::copy_n(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, renamedGroups);
+    SmrEquipmentChoice renamedChoices[] = {kHyenaSuper[0], kHyenaSuper[1]};
+    renamedChoices[0].title = "Renamed upgrade";
+    renamedGroups[1].weapon = "Renamed weapon";
+    renamedGroups[1].choices = renamedChoices;
+    CHECK(SmrLoadEquipmentConfig(renamedGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
+    CHECK(renamedChoices[0].price[SUPER_SAMPLES] == 0 && renamedChoices[1].price[SUPER_SAMPLES] == 6);
     super.At("API").At("sample_cost") = Value::MakeNumber(2.5, false);
     CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("API.sample_cost") != std::string::npos);
+
+    CHECK(ReadEditableConfig(equipment, draft, error));
+    draft.Erase("SG-8S Slugger");
+    CHECK(WriteAtomically(userData + L"\\equipment-upgrades.json", Write(draft)));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0] && SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
+    CHECK(kHyenaSuper[0].price[SUPER_SAMPLES] == 0 && kHyenaSuper[1].price[SUPER_SAMPLES] == 6 &&
+        kSluggerSuper[0].price[SUPER_SAMPLES] == 5);
+    CHECK(kSluggerBolt[1].value == -50 && kSluggerAp[0].value == -25 && kSluggerAp[1].value == 4 &&
+        kSluggerHp[0].value == 50 && kSluggerHp[1].value == 2);
+    CHECK(ReadEditableConfig(equipment, draft, error));
+    draft.At("SG-8S Slugger").At("super").At("Bolt rounds").At("rounds.capacity_percent") = Value::MakeNumber(-101, true);
+    CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("Bolt rounds.rounds.capacity_percent") != std::string::npos);
 }
 
 static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
@@ -277,8 +299,11 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     draft.At("super").At("effects").At("Eagle 110mm Rocket Pods").At("follow_up_run").At("delay_ms") = hfjson::Value{};
     draft.At("super").At("sample_costs").At("Eagle 110mm Rocket Pods").At("follow_up_run") = hfjson::Value::MakeNumber(-1, true);
     constexpr const char* patriot = "EXO-45 Patriot Exosuit";
+    constexpr const char* gatling = "Orbital Gatling Barrage";
     draft.At("super").At("effects").Erase(patriot);
     draft.At("elite").At("effects").Erase(patriot);
+    draft.At("elite").At("effects").Erase(gatling);
+    draft.At("elite").At("sample_costs").Erase(gatling);
     for (const char* key : {"eagle_call_in_extra_seconds", "eagle_follow_up_delay_ms", "railcannon_follow_up_delay_ms",
             "eagle_follow_up_distance_min", "eagle_follow_up_distance_max", "eagle_follow_up_angle_min_degrees",
             "eagle_follow_up_angle_max_degrees"})
@@ -311,6 +336,11 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("eagle_extra_uses") != std::string::npos);
     draft.At("elite").At("eagle_extra_uses") = hfjson::Value::MakeNumber(2, true);
     draft.At("elite").At("requisition") = hfjson::Value::MakeNumber(50, true);
+    auto& gatlingEffects = draft.At("elite").At("effects").At(gatling);
+    auto& gatlingCooldown = gatlingEffects.At("reduce_cooldown");
+    gatlingCooldown.At("cooldown_percent") = hfjson::Value::MakeNumber(-100, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("reduce_cooldown.cooldown_percent") != std::string::npos);
+    gatlingCooldown.At("cooldown_percent") = hfjson::Value::MakeNumber(-35, true);
     auto& costs = super.At("sample_costs");
     costs.At("Orbital Railcannon Strike").At("follow_up_strike") = hfjson::Value::MakeNumber(9, true);
     costs.At("Orbital Laser").At("tracking") = hfjson::Value::MakeNumber(0, true);
@@ -373,6 +403,14 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
         {
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_RAILCANNON_REPEAT, SUPER_SAMPLES) == 9);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 2500);
+        }
+        if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE)
+        {
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_ELITE, SMR_STRAT_GATLING_SLOW, RARE_SAMPLES) == 10);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_SLOW, SMR_STRAT_VALUE_AMOUNT) == 50);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_FAST, SMR_STRAT_VALUE_AMOUNT) == -50);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_AMOUNT) == -50);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_COOLDOWN) == -35);
         }
         if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_LASER)
         {

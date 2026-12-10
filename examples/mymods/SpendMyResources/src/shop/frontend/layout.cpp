@@ -1,4 +1,8 @@
 #include "frontend_internal.h"
+#include "../../text/settings.h"
+#include "../../text/checkout.h"
+#include "../../text/exchange.h"
+#include "../../text/rewards.h"
 #include "../../config/config_path.h"
 #include "json.h"
 #include <algorithm>
@@ -249,7 +253,7 @@ void HostConfigSharing()
     HfSession session{};
     if (api->session) api->session(mod, &session);
     ImGui::BeginDisabled(session.role == HF_SESSION_JOINER);
-    if (ImGui::Checkbox("Share gameplay settings when hosting", &share))
+    if (ImGui::Checkbox(SMR_TEXT_HOST_SHARING, &share))
     {
         sharingSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, display, share);
         if (!sharingSaveFailed)
@@ -258,11 +262,11 @@ void HostConfigSharing()
             SmrSetHostConfigSharing(share);
         }
     }
-    ImGui::SetItemTooltip("Shares saved prices, exchange rates, kill rewards, and upgrades. Wallets and local files are not shared.");
+    ImGui::SetItemTooltip(SMR_TEXT_HOST_SHARING_HELP);
     ImGui::EndDisabled();
     if (sharingSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save host sharing. Previous setting kept.");
-    if (SmrUsingHostConfig()) ImGui::TextDisabled("Playing with the host's gameplay settings.");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_HOST_SHARING_SAVE_FAILED);
+    if (SmrUsingHostConfig()) ImGui::TextDisabled(SMR_TEXT_HOST_SHARING_ACTIVE);
 }
 
 bool SetShortcut(bool exchange, unsigned key)
@@ -363,11 +367,11 @@ void FollowLayoutKey()
 static void LayoutPanel(PositionPanel panel, float width, float height)
 {
     static constexpr struct { const char* window; const char* title; const char* about; } kPreviews[] = {
-        {"Spend My Resources###layout-checkout", "Checkout", "Opens when you press Ready with gear or upgrades to buy."},
-        {"Spend My Resources - Currency Exchange###layout-exchange", "Currency exchange", "Opens on the ship."},
-        {"###layout-loadout-cost", "Loadout cost", "Shows while the loadout picker is open."},
-        {"###layout-kill-reward", "Kill reward", "Shows for 5 seconds after each counted kill."},
-        {"###layout-auto-stim", "Auto-stim indicator", "Shows during cooldown and fades when ready."},
+        {SMR_TEXT_CHECKOUT_WINDOW "###layout-checkout", SMR_TEXT_LAYOUT_CHECKOUT, SMR_TEXT_LAYOUT_CHECKOUT_HELP},
+        {SMR_TEXT_EXCHANGE_WINDOW "###layout-exchange", SMR_TEXT_LAYOUT_EXCHANGE, SMR_TEXT_LAYOUT_EXCHANGE_HELP},
+        {"###layout-loadout-cost", SMR_TEXT_LOADOUT_COST, SMR_TEXT_LAYOUT_LOADOUT_HELP},
+        {"###layout-kill-reward", SMR_TEXT_KILL_REWARD, SMR_TEXT_LAYOUT_KILL_REWARD_HELP},
+        {"###layout-auto-stim", SMR_TEXT_LAYOUT_AUTO_STIM, SMR_TEXT_LAYOUT_AUTO_STIM_HELP},
     };
     static_assert(static_cast<size_t>(IM_ARRAYSIZE(kPreviews)) == kPanelCount, "Each panel needs a layout preview.");
     const size_t i = PositionIndex(panel);
@@ -447,19 +451,19 @@ static void ShortcutCombo(const char* label, bool exchange)
 
 void LayoutShortcuts()
 {
-    ShortcutCombo("Exchange key", true);
-    ShortcutCombo("Settings key", false);
+    ShortcutCombo(SMR_TEXT_EXCHANGE_SHORTCUT, true);
+    ShortcutCombo(SMR_TEXT_SETTINGS_SHORTCUT, false);
     if (shortcutSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save the shortcut. Previous key kept.");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_SHORTCUT_SAVE_FAILED);
 }
 
 void LayoutSaveStatus()
 {
     if (positionSaveFailed)
     {
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save panel positions.");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_LAYOUT_SAVE_FAILED);
         ImGui::SameLine();
-        if (ShopButton("Retry", true)) SavePanelPositions();
+        if (ShopButton(SMR_TEXT_LAYOUT_RETRY, true)) SavePanelPositions();
     }
 }
 
@@ -476,16 +480,16 @@ void UiScaleControls()
     const int percent = display.percent;
     int next = percent;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "UI size: %d%%", percent);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), SMR_TEXT_UI_SIZE, percent);
     ImGui::SameLine();
-    if (ShopButton("-5%##UiSize", percent > kMinScale)) next = percent - kScaleStep;
+    if (ShopButton(SMR_TEXT_UI_SIZE_DOWN "##UiSize", percent > kMinScale)) next = percent - kScaleStep;
     ImGui::SameLine();
-    if (ShopButton("+5%##UiSize", percent < kMaxScale, true)) next = percent + kScaleStep;
+    if (ShopButton(SMR_TEXT_UI_SIZE_UP "##UiSize", percent < kMaxScale, true)) next = percent + kScaleStep;
     ImGui::SameLine();
-    if (ShopButton("Reset##UiSize", percent != kDefaultScale)) next = kDefaultScale;
+    if (ShopButton(SMR_TEXT_UI_SIZE_RESET "##UiSize", percent != kDefaultScale)) next = kDefaultScale;
     if (next != percent) scaleSaveFailed = !SaveDisplay({next, display.font, display.fontPixels});
     if (scaleSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save UI size. Previous size kept.");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_UI_SIZE_SAVE_FAILED);
 }
 
 static void SetFontPixels(int pixels)
@@ -504,12 +508,12 @@ static void UiFontSizeControls()
     ImGui::SetNextItemWidth(std::max(UiPixels(55), ImGui::CalcTextSize("30").x + 2 * style.FramePadding.x + 2));
     // ImGui holds the draft while editing, so the font only changes on commit.
     ImGui::BeginDisabled(automatic);
-    const bool entered = ImGui::InputText("Font size (px)", text, sizeof text,
+    const bool entered = ImGui::InputText(SMR_TEXT_FONT_SIZE, text, sizeof text,
         ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
     const bool commit = entered || ImGui::IsItemDeactivatedAfterEdit();
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Checkbox("Match UI size", &automatic))
+    if (ImGui::Checkbox(SMR_TEXT_FONT_SIZE_AUTOMATIC, &automatic))
         SetFontPixels(automatic ? 0 : current);
     else if (!automatic && commit)
     {
@@ -526,13 +530,13 @@ static void UiFontSizeControls()
     {
     case FontSizeStatus::Invalid:
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning),
-            "Enter a whole number: %d-%d px.", kMinFontPixels, kMaxFontPixels);
+            SMR_TEXT_FONT_SIZE_RANGE, kMinFontPixels, kMaxFontPixels);
         break;
     case FontSizeStatus::SaveFailed:
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save font size.");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_FONT_SIZE_SAVE_FAILED);
         break;
     case FontSizeStatus::Ready:
-        ImGui::TextDisabled("Fixed font size: %d-%d px.", kMinFontPixels, kMaxFontPixels);
+        ImGui::TextDisabled(SMR_TEXT_FONT_SIZE_FIXED, kMinFontPixels, kMaxFontPixels);
         break;
     }
 }
@@ -543,14 +547,14 @@ void UiFontControls()
     const float previewWidth = ImGui::CalcTextSize(kUiFonts[active].label).x + ImGui::GetFrameHeight() +
         2 * ImGui::GetStyle().FramePadding.x;
     ImGui::SetNextItemWidth(std::max(UiPixels(155), previewWidth));
-    if (ImGui::BeginCombo("Font", kUiFonts[active].label))
+    if (ImGui::BeginCombo(SMR_TEXT_FONT, kUiFonts[active].label))
     {
         for (size_t i = 0; i < IM_ARRAYSIZE(kUiFonts); ++i)
         {
             const bool available = UiFontAvailable(i);
             ImGui::BeginDisabled(!available);
             std::string label = kUiFonts[i].label;
-            if (!available) label += " (unavailable)";
+            if (!available) label += SMR_TEXT_FONT_UNAVAILABLE_SUFFIX;
             if (ImGui::Selectable(label.c_str(), active == i) && available && display.font != i)
                 fontSaveFailed = !SaveDisplay({display.percent, i, display.fontPixels});
             ImGui::EndDisabled();
@@ -559,9 +563,9 @@ void UiFontControls()
     }
     UiFontSizeControls();
     if (fontSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "Could not save font. Previous font kept.");
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_FONT_SAVE_FAILED);
     else if (!UiFontAvailable(display.font))
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), "%s is unavailable. Using ProggyClean.",
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_FONT_FALLBACK,
             kUiFonts[display.font].label);
 }
 
@@ -572,12 +576,12 @@ void LayoutFrame(float width, float height)
     for (size_t i = 0; i < IM_ARRAYSIZE(panelPositions); ++i) LayoutPanel(static_cast<PositionPanel>(i), width, height);
     ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(340), width), 0), ImGuiCond_Always);
-    if (ImGui::Begin("UI panel layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
+    if (ImGui::Begin(SMR_TEXT_LAYOUT_WINDOW, nullptr, ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
     {
         UiScaleControls();
         ImGui::Separator();
-        ImGui::TextWrapped("Drag panels to move them. %s or Esc saves positions and returns to settings.", LayoutKeyLabel());
+        ImGui::TextWrapped(SMR_TEXT_LAYOUT_CLOSE_HELP, LayoutKeyLabel());
     }
     ImGui::End();
 }

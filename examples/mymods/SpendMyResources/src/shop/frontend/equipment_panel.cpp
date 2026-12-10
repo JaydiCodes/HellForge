@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/upgrades.h"
 #include <algorithm>
 
 namespace editorapp
@@ -8,7 +9,7 @@ void EquipmentPanel(bool pending)
     const SmrEquipmentStatus status = SmrEquipment();
     if (!status.configured)
     {
-        ImGui::TextWrapped("Equipment upgrades disabled: check equipment-upgrades.json and the mod log.");
+        ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_DISABLED);
         return;
     }
     bool any = false;
@@ -19,7 +20,7 @@ void EquipmentPanel(bool pending)
         if (!any)
         {
             ImGui::TextUnformatted(group.weapon);
-            ImGui::TextWrapped("Pick one upgrade per tier for one mission.");
+            ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_TIER_HELP);
         }
         any = true;
         ImGui::PushID(group.tier);
@@ -51,27 +52,33 @@ void EquipmentPanel(bool pending)
         if (UpgradeStatsToggle(upgradeDetailViews.equipment[group.tier]))
         {
             for (size_t i = 0; i < choice.edit_count; ++i)
-                ImGui::BulletText("%s: %.6g", choice.edits[i].label, choice.edits[i].value);
+            {
+                const auto& edit = choice.edits[i];
+                if (!edit.label) continue;
+                if (!edit.key) ImGui::BulletText("%s", edit.label);
+                else if (edit.op == SMR_EQUIPMENT_PERCENT) ImGui::BulletText("%s: %+.6g%%", edit.label, edit.value);
+                else ImGui::BulletText("%s: %.6g", edit.label, edit.value);
+            }
         }
         else ImGui::TextWrapped("%s", choice.description);
-        if (row.purchased) ImGui::TextWrapped("Already purchased: %s", group.choices[row.purchased - 1].title);
+        if (row.purchased) ImGui::TextWrapped(SMR_TEXT_ALREADY_PURCHASED, group.choices[row.purchased - 1].title);
         else
         {
-            if (selected) ImGui::TextWrapped("Selected for purchase: %s", group.choices[selected - 1].title);
-            else ImGui::TextDisabled("No %s upgrade selected", kHelldiverTiers[group.tier]);
-            ImGui::TextUnformatted("Cost:");
+            if (selected) ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, group.choices[selected - 1].title);
+            else ImGui::TextDisabled(SMR_TEXT_NO_TIER_UPGRADE_SELECTED, kHelldiverTiers[group.tier]);
+            ImGui::TextUnformatted(SMR_TEXT_COST);
             ImGui::SameLine();
             UpgradeCostValues(choice.price, status.balance);
         }
         ImGui::PopID();
     }
-    if (!any) ImGui::TextWrapped("No upgrades available for your equipped primary.");
+    if (!any) ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_NO_UPGRADES);
 }
 
 void EquipmentActions(bool pending)
 {
     bool selected = false;
     for (const auto& row : SmrEquipment().tiers) selected |= row.selected != 0;
-    if (ShopButton("Review purchase", selected && !pending, true)) checkoutPanel = CheckoutPanel::Purchase;
+    if (ShopButton(SMR_TEXT_REVIEW_PURCHASE, selected && !pending, true)) checkoutPanel = CheckoutPanel::Purchase;
 }
 }
