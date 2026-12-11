@@ -155,6 +155,11 @@ ImVec2 CheckoutSize(float width, float height);
 void CheckoutFrame(float width, float height);
 
 extern ULONGLONG (WINAPI* killClock)();
+constexpr size_t kKillBlipCount = 5;
+constexpr ULONGLONG kKillCountMs = 700, kKillBlipIntervalMs = kKillCountMs / kKillBlipCount;
+void QueueKillBlip(size_t pitch);
+bool CanPreviewKillBlips(uint32_t state);
+void RequestKillBlipPreview(uint32_t state);
 bool KillCardShowing(ULONGLONG now);
 bool KillSummaryShowing(ULONGLONG now);
 float KillCardAlpha(ULONGLONG now);

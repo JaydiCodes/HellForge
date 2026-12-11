@@ -3336,7 +3336,7 @@ static void TestRailcannon(void)
     puts("PASS Railcannon: co-op checkout, local throwers only, delayed calls, no recursion, mission cleanup.");
 }
 
-static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_price, uint32_t free_key)
+static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_price, uint32_t machine_gun_key)
 {
     const uintptr_t briefing = game_base + BRIEFING_PICKER_FRAME_RETURN;
     unsigned char* list = tint_wrapper + PICKER_WRAPPER_LIST;
@@ -3349,6 +3349,7 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     unsigned char* free_corner = corner + PICKER_TILE_STRIDE;
     const float vanilla[3] = {0.4f, 0.4f, 0.4f}, selected[3] = {1.0f, 0.914f, 0.0f}, hovered[3] = {1.0f, 1.0f, 1.0f};
     const float hidden_icon[4] = {0.694f, 0.694f, 0.694f, 0.0f}, opaque = 1.0f, transparent = 0.0f;
+    const float requisition_opacity = 0.65f;
     const uint64_t requisition = UINT64_C(0x123456789DEF), native_corner = UINT64_C(0x75D1636987E353DF);
     pins_match = 0;
     InitPickerTint(&mod);
@@ -3364,7 +3365,7 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     Put32(list + PICKER_VISIBLE_ROWS, 1);
     Put32(row + PICKER_ROW_TILES, 2);
     Put32(tile + PICKER_TILE_KEY, priced_key);
-    Put32(tile + PICKER_TILE_STRIDE + PICKER_TILE_KEY, free_key);
+    Put32(tile + PICKER_TILE_STRIDE + PICKER_TILE_KEY, machine_gun_key);
     memcpy(rgb, vanilla, sizeof vanilla);
     memcpy(free_rgb, vanilla, sizeof vanilla);
     memcpy(rgb + sizeof vanilla, &opaque, sizeof opaque);
@@ -3383,9 +3384,10 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     float amber[3];
     memcpy(amber, rgb, sizeof amber);
     CHECK(amber[0] > 0.7f && amber[0] > amber[1] && amber[1] > amber[2]);
+    CHECK(amber[0] - amber[2] <= 0.4f * amber[0]);
     CHECK(!memcmp(free_rgb, vanilla, sizeof vanilla) &&
         !memcmp(rgb + sizeof vanilla, &opaque, sizeof opaque) && !memcmp(icon, hidden_icon, sizeof hidden_icon));
-    CHECK(PickerShowsImage(corner, requisition, 1.0f) && PickerShowsImage(free_corner, native_corner, 0.0f));
+    CHECK(PickerShowsImage(corner, requisition, requisition_opacity) && PickerShowsImage(free_corner, native_corner, 0.0f));
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
     CHECK(picker_colour_calls == 1 && !memcmp(rgb, amber, sizeof amber));
 
@@ -3395,7 +3397,7 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     picker_frame_rgb = hovered;
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
     CHECK(picker_colour_calls == 1 && !memcmp(rgb, hovered, sizeof hovered));
-    CHECK(PickerShowsImage(corner, requisition, 1.0f));
+    CHECK(PickerShowsImage(corner, requisition, requisition_opacity));
     tile[0x2B5A] = 0x80;
     PickerOpacity(corner, 0.5f);
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
@@ -3406,7 +3408,7 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
     picker_frame_rgb = NULL;
     CHECK(picker_colour_calls == 2 && !memcmp(rgb, amber, sizeof amber));
-    CHECK(PickerShowsImage(corner, requisition, 1.0f));
+    CHECK(PickerShowsImage(corner, requisition, requisition_opacity));
 
     memcpy(rgb + sizeof vanilla, &transparent, sizeof transparent);
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
@@ -3417,7 +3419,7 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
     CHECK(picker_colour_calls == 4 && !memcmp(rgb, amber, sizeof amber));
 
-    Put32(tile + PICKER_TILE_KEY, free_key);
+    Put32(tile + PICKER_TILE_KEY, machine_gun_key);
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
     CHECK(picker_colour_calls == 5 && !memcmp(rgb, vanilla, sizeof vanilla));
     CHECK(PickerShowsImage(corner, native_corner, 0.0f));
@@ -3451,6 +3453,20 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     CHECK(PickerShowsImage(corner, native_corner, 0.0f));
     puts("PASS picker tint: local priced stratagems only, native focus, recycled tiles, live price changes.");
     puts("PASS Requisition badge: native corner image, status precedence, and restoration.");
+
+    size_t machine_gun_price = PriceIndex("MG-43 Machine Gun");
+    Put32(list + PICKER_VISIBLE_ROWS, 1);
+    Pick(HF_ITEM_AR23_LIBERATOR, HF_STRATAGEM_MG43_MACHINE_GUN);
+    SmrLoadoutQuote quote;
+    CHECK(SmrQuoteLoadout(&mod, &quote) && quote.count == 0 && quote.total == 0);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(PickerShowsImage(free_corner, native_corner, 0.0f));
+    kLoadoutPrices[machine_gun_price].requisition = 250;
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(!memcmp(free_rgb, amber, sizeof amber) && PickerShowsImage(free_corner, requisition, requisition_opacity));
+    CHECK(SmrQuoteLoadout(&mod, &quote) && quote.count == 1 && quote.total == 250 &&
+        !strcmp(quote.items[0].name, "MG-43 Machine Gun") && quote.items[0].due == 250);
+    puts("PASS MG-43 pricing: changing its price marks the stratagem card and adds it to the checkout quote.");
 }
 
 static void TestPickerFilterInstall(void)
@@ -3485,22 +3501,24 @@ static void TestPickerFilter(void)
 {
     enum {
         ERUPTOR_KEY = 123, ERUPTOR_VARIANT_KEY = 321, FREE_WEAPON_KEY = 456, SILO_KEY = 789,
-        FREE_STRATAGEM_KEY = 790, SILO_STABLE_ID = 987
+        MACHINE_GUN_KEY = 790, SILO_STABLE_ID = 987
     };
     PickerCatalogueEntry entries[] = {
         {0, ERUPTOR_KEY, HF_ITEM_R36_ERUPTOR, 0, {0}},
         {0, ERUPTOR_VARIANT_KEY, 999, 1, {0}},
         {0, FREE_WEAPON_KEY, 998, 0, {0}},
         {0, SILO_KEY, SILO_STABLE_ID, 0, {0}},
-        {0, FREE_STRATAGEM_KEY, 996, 0, {0}}
+        {0, MACHINE_GUN_KEY, HF_ITEM_MG43_MACHINE_GUN, 0, {0}}
     };
     Put32(manager + INVENTORY_COUNT, sizeof entries / sizeof entries[0]);
     memcpy(manager + INVENTORY_RECORDS + kOriginalInventory.capacity * INVENTORY_STRIDE, entries, sizeof entries);
     HfStratagemSettings silo = {.type = HF_STRATAGEM_MS11_SOLO_SILO, .stable_id = SILO_STABLE_ID};
     HfStratagemSettings alternate = {.type = HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE, .stable_id = SILO_STABLE_ID};
+    HfStratagemSettings machine_gun = {.type = HF_STRATAGEM_MG43_MACHINE_GUN, .stable_id = HF_ITEM_MG43_MACHINE_GUN};
     Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
     PutPointer(0x5000 + silo.type * sizeof(uintptr_t), &silo);
     PutPointer(0x5000 + alternate.type * sizeof(uintptr_t), &alternate);
+    PutPointer(0x5000 + machine_gun.type * sizeof(uintptr_t), &machine_gun);
     const uintptr_t weapon = game_base + PICKER_WEAPON_CALL + PICKER_CALL_SIZE;
     const uintptr_t stratagem = game_base + PICKER_STRATAGEM_CALL + PICKER_CALL_SIZE;
     const size_t eruptor_price = PriceIndex("R-36 Eruptor");
@@ -3543,7 +3561,7 @@ static void TestPickerFilter(void)
     kLoadoutPrices[silo_price].requisition = 2500;
     kLoadoutPrices[alternate_price].requisition = 0;
     puts("PASS picker filter: priced briefing cards omitted and restored without changing ownership or selections.");
-    TestPickerTint(SILO_KEY, silo_price, alternate_price, FREE_STRATAGEM_KEY);
+    TestPickerTint(SILO_KEY, silo_price, alternate_price, MACHINE_GUN_KEY);
 }
 
 int main(int argc, char** argv)

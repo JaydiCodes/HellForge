@@ -10,8 +10,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "sounds.h"
 #include <stdarg.h>
 #include <stdlib.h>
+#include <vector>
 
 #define CHECK(test) do { if (!(test)) { printf("FAIL line %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 
@@ -218,6 +220,43 @@ static SmrKillNotice killNotice;
 static SmrKillSummary killSummary;
 static ULONGLONG fixtureNow = 1000;
 static ULONGLONG WINAPI FixtureClock() { return fixtureNow; }
+static std::vector<uint32_t> playedKillBlips;
+static HfTickCallback audioTick;
+static bool wwiseAccepts = true;
+static uint64_t CaptureKillBlip(void* world, uint32_t event, void* object, uint64_t flags)
+{
+    CHECK(world == reinterpret_cast<void*>(0x30000) && object == reinterpret_cast<void*>(42) && flags == 0);
+    playedKillBlips.push_back(event);
+    return wwiseAccepts ? 1 : 0;
+}
+
+static void InitAudioFixture()
+{
+    fixtureApi.size = sizeof fixtureApi;
+    fixtureApi.build_id = []() { return "25480438"; };
+    fixtureApi.module_base = [](const char* name, size_t* size) -> uintptr_t
+    {
+        CHECK(!strcmp(name, "game.dll"));
+        *size = 0x4000000;
+        return 0x10000000;
+    };
+    fixtureApi.code_matches = [](uintptr_t, const char*) -> int { return 1; };
+    fixtureApi.read = [](uintptr_t address, void* out, size_t size) -> int
+    {
+        switch (address)
+        {
+            case 0x13326318: { const uintptr_t p = 0x10000; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
+            case 0x13326340: { const uintptr_t p = 0x20000; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
+            case 0x210F8: { const uintptr_t p = 0x30000; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
+            case 0x34148: { const uint32_t p = 42; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
+            case 0x10338: { const auto p = CaptureKillBlip; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
+            default: CHECK(false);
+        }
+        return 0;
+    };
+    fixtureApi.on_game_thread = [](HfMod*, HfTickCallback callback, void*) -> int { audioTick = callback; return 1; };
+    CHECK(sounds::Init(&fixtureApi, &fixtureMod) && audioTick);
+}
 extern "C" void SmrLastKill(SmrKillNotice* out) { *out = killNotice; }
 extern "C" void SmrLastKillSummary(SmrKillSummary* out) { *out = killSummary; }
 extern "C" SmrCheckoutAction SmrCheckout(unsigned* total, unsigned upgrade_price[CURRENCY_COUNT], int* pending)
@@ -354,6 +393,60 @@ static std::string DrawKillCard()
     ImGui::LogFinish();
     ImGui::Render();
     return text;
+}
+
+static void CheckKillBlips()
+{
+    InitAudioFixture();
+    editorapp::killClock = FixtureClock;
+    fixtureState = HF_STATE_MISSION;
+    killNotice = {1, 10000, 10000, 11000};
+    editorapp::Tick();
+    DrawKillCard();
+    CHECK(playedKillBlips.empty());
+    for (int i = 0; i < 80; ++i)
+    {
+        fixtureNow += 10;
+        DrawKillCard();
+        if (i == 0) CHECK(playedKillBlips.empty());
+        audioTick(&fixtureMod, 0, nullptr);
+    }
+    const std::vector<uint32_t> pitches{
+        hf_wwise_id("jedsdead_smr_req_m4"), hf_wwise_id("jedsdead_smr_req_m2"), hf_wwise_id("jedsdead_smr_req_0"),
+        hf_wwise_id("jedsdead_smr_req_p2"), hf_wwise_id("jedsdead_smr_req_p4")
+    };
+    CHECK(playedKillBlips == pitches);
+
+    killNotice = {2, 10000, 11000, 11000};
+    editorapp::Tick();
+    fixtureNow += 250;
+    DrawKillCard();
+    audioTick(&fixtureMod, 0, nullptr);
+    CHECK(playedKillBlips == pitches);
+
+    killSummary = {1, 1, 1, 1000, 1000, 1, 1000, 0, 1000, 0};
+    fixtureState = HF_STATE_SHIP;
+    editorapp::Tick();
+    fixtureNow += 3250;
+    editorapp::Tick();
+    CHECK(editorapp::KillSummaryShowing(fixtureNow));
+    DrawKillCard();
+    audioTick(&fixtureMod, 0, nullptr);
+    CHECK(playedKillBlips == pitches);
+
+    fixtureState = HF_STATE_MISSION;
+    killNotice = {3, 10000, 10000, 11000};
+    editorapp::Tick();
+    fixtureNow += 10;
+    wwiseAccepts = false;
+    DrawKillCard();
+    audioTick(&fixtureMod, 0, nullptr);
+    CHECK(fixtureLog.find("Wwise returned no playing ID") != std::string::npos);
+    wwiseAccepts = true;
+    fixtureNow += 140;
+    DrawKillCard();
+    audioTick(&fixtureMod, 0, nullptr);
+    CHECK(playedKillBlips.size() == pitches.size() + 2 && playedKillBlips.back() == pitches[1]);
 }
 
 static void CheckKillCard()
@@ -543,6 +636,29 @@ static void ActivateLayoutItem(ImGuiWindow* window, const char* label)
 {
     CHECK(window);
     ActivateSettingsId(window, window->GetID(label));
+}
+
+static void CheckKillBlipPreview()
+{
+    const std::vector<uint32_t> onePass(playedKillBlips.begin(), playedKillBlips.begin() + 5);
+    playedKillBlips.clear();
+    fixtureState = HF_STATE_SHIP;
+    editorapp::ToggleSettings();
+    Draw();
+    ActivateLayoutItem(ImGui::FindWindowByName("Spend My Resources - Settings"), "Test reward sound");
+    CHECK(playedKillBlips.empty());
+    for (size_t i = 0; i < onePass.size() * 2; ++i)
+    {
+        audioTick(&fixtureMod, 0, nullptr);
+        CHECK(playedKillBlips.size() == i + 1 && playedKillBlips.back() == onePass[i % onePass.size()]);
+        fixtureNow += 139;
+        audioTick(&fixtureMod, 0, nullptr);
+        CHECK(playedKillBlips.size() == i + 1);
+        ++fixtureNow;
+    }
+    audioTick(&fixtureMod, 0, nullptr);
+    CHECK(playedKillBlips.size() == 10);
+    editorapp::ToggleSettings();
 }
 
 static ImGuiID SettingsTabId(ImGuiWindow* window, const char* tab)
@@ -2280,7 +2396,8 @@ int main(int argc, char** argv)
         return CheckCurrencyImages(argv[2], !strcmp(argv[1], "--currency-icons12"));
     if (argc > 4)
     {
-        puts("Usage: checkout_frontend_test.exe [screenshot.bmp [HellForge mods folder or - [mod folder]]]");
+        puts("Usage: checkout_frontend_test.exe [screenshot.bmp [HellForge mods folder or - [mod folder]]]\n"
+            "       checkout_frontend_test.exe --kill-audio <mod folder>");
         return 2;
     }
     fixtureApi.game_state = FixtureState;
@@ -2294,9 +2411,11 @@ int main(int argc, char** argv)
     CheckIconCachePaths();
     editorapp::Host host = {};
     host.api = &fixtureApi; host.mod = &fixtureMod; host.modal = Show; host.close = Close;
-    const bool expectGameIcons = argc >= 3 && strcmp(argv[2], "-") != 0;
+    const bool killAudioOnly = argc == 3 && !strcmp(argv[1], "--kill-audio");
+    const bool expectGameIcons = !killAudioOnly && argc >= 3 && strcmp(argv[2], "-") != 0;
     if (expectGameIcons) host.modsFolder = argv[2];
     if (argc == 4) host.modFolder = argv[3];
+    if (killAudioOnly) host.modFolder = argv[2];
     editorapp::Init(host);
     RegisterStratagemIcons(fixtureData);
     ImGui::CreateContext();
@@ -2316,6 +2435,15 @@ int main(int argc, char** argv)
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     SmrEnsureConfigFiles(&fixtureMod);
     CHECK(!SmrConfigAttention()[0]);
+    if (killAudioOnly)
+    {
+        CheckKillBlips();
+        CheckKillBlipPreview();
+        editorapp::SavePanelPositions();
+        RemoveSettingsFixture(fixtureData);
+        puts("PASS frontend: game-thread Wwise posts all five pitches; the F3 preview plays twice at 140 ms intervals.");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--host-config"))
     {
         CheckHostSharing();

@@ -7,15 +7,17 @@
 namespace editorapp
 {
 /* The kill reward card: fades in, counts to the new amount, and fades out once no kill has come for 5 s. */
-static constexpr ULONGLONG kKillFadeInMs = 250, kKillCountMs = 700, kKillHoldMs = 5000, kKillFadeOutMs = 500;
+static constexpr ULONGLONG kKillFadeInMs = 250, kKillHoldMs = 5000, kKillFadeOutMs = 500;
 static constexpr ULONGLONG kSummaryDelayMs = 3000, kSummaryHoldMs = 10000;
 ULONGLONG (WINAPI* killClock)() = GetTickCount64;
+// A new kill can restart the animation before the current clip is done.
+static ULONGLONG lastBlipAt;
 struct KillCard
 {
     uint32_t sequence;
     ULONGLONG shownAt, killAt;
     double from;
-    uint64_t reward;
+    uint64_t reward, drawnAmount;
     bool visible, summary;
 };
 static KillCard killCard;
@@ -56,6 +58,17 @@ double KillCardAmount(ULONGLONG now)
     return killCard.from + (killCard.reward - killCard.from) * eased;
 }
 
+static void FollowKillBlips(ULONGLONG now, uint64_t amount)
+{
+    const bool rising = amount > killCard.drawnAmount;
+    killCard.drawnAmount = amount;
+    const ULONGLONG elapsed = now - killCard.killAt;
+    if (killCard.summary || !rising || elapsed > kKillCountMs || now - lastBlipAt < kKillBlipIntervalMs) return;
+    const size_t pitch = std::min<ULONGLONG>(elapsed / kKillBlipIntervalMs, kKillBlipCount - 1);
+    lastBlipAt = now;
+    QueueKillBlip(pitch);
+}
+
 // A kill while the card shows counts on from the amount on screen, and fades back in from the current alpha.
 void FollowKills()
 {
@@ -70,6 +83,7 @@ void FollowKills()
     const ULONGLONG now = killClock();
     const bool showing = KillCardShowing(now);
     killCard.from = showing ? KillCardAmount(now) : notice.before - notice.base;
+    killCard.drawnAmount = static_cast<uint64_t>(std::llround(killCard.from));
     killCard.shownAt = now - static_cast<ULONGLONG>(KillCardAlpha(now) * kKillFadeInMs);
     killCard.sequence = notice.sequence;
     killCard.reward = notice.after - notice.base;
@@ -130,6 +144,7 @@ void KillRewardFrame(float width, float height)
         CenterNextLine(ImGui::CalcTextSize(title).x);
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", title);
         const uint64_t reward = static_cast<uint64_t>(std::llround(KillCardAmount(now)));
+        FollowKillBlips(now, reward);
         const std::string amount = std::to_string(reward);
         CenterNextLine(UiPixels(kCurrencyIconSize) + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(amount.c_str()).x);
         DrawCurrencyAmount(REQUISITION_SLIPS, reward);

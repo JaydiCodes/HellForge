@@ -397,9 +397,3 @@ void SetSandboxSaveFolder(const std::wstring&) {}
 bool Pending() { return false; }
 bool Save(const std::string&, std::string*) { return false; }
 }
-namespace sounds {
-bool Init(const HfApi*, HfMod*) { return false; }
-bool Flush() { return false; }
-bool Waiting() { return false; }
-bool OnGameThread() { return false; }
-}

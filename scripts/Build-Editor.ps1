@@ -8,9 +8,10 @@
 # Usage: scripts/Build-Editor.ps1 [-Install <installation>] [-Test [-SkipOverlayTest]]   (with -Install, the folder is copied into
 # its mods, with the game icons extracted from that installation's game copy; -SkipOverlayTest leaves out overlay_test, which
 # needs a GPU and a desktop to draw on, as on CI's hosted runners)
-# Usage: scripts/Build-Editor.ps1 -SpendMyResources [-Test]   (standalone shop; -Test runs native/profile and D3D12/11 fixtures)
+# Usage: scripts/Build-Editor.ps1 -SpendMyResources [-GameData <game data folder>] [-Test]
+# For the shop's Wwise patch, -GameData defaults to the game data in Documents\HellForge.
 # Usage: scripts/Build-Editor.ps1 -UnbalancePass [-Test]
-param([string]$Install,[switch]$Test,[switch]$SkipOverlayTest,[switch]$SpendMyResources,[switch]$UnbalancePass)
+param([string]$Install,[switch]$Test,[switch]$SkipOverlayTest,[switch]$SpendMyResources,[switch]$UnbalancePass,[string]$GameData)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if($SpendMyResources -and ($Install -or $SkipOverlayTest)){
@@ -19,6 +20,7 @@ if($SpendMyResources -and ($Install -or $SkipOverlayTest)){
 if($UnbalancePass -and ($SpendMyResources -or $Install -or $SkipOverlayTest)){
     throw '-UnbalancePass builds a standalone mod. Do not combine it with -SpendMyResources, -Install or -SkipOverlayTest.'
 }
+if($GameData -and !$SpendMyResources){throw '-GameData is only used with -SpendMyResources.'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project=Split-Path -Parent $PSScriptRoot
 $buildTools=& (Join-Path $PSScriptRoot 'Get-BuildTools.ps1')
@@ -151,6 +153,10 @@ if($SpendMyResources){
     $mod=Join-Path $project 'examples/mymods/SpendMyResources'
     $src=Join-Path $mod 'src'
     $editor=Join-Path $project 'native/editor'
+    if(!$GameData){$GameData=Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'HellForge\game\data'}
+    if(!(Test-Path -LiteralPath (Join-Path $GameData 'bundles.nxa') -PathType Leaf)){
+        throw "Cannot find local game data at $GameData. Use -GameData to build the kill reward Wwise bank."
+    }
     $blueprintDir=Join-Path $src 'config\blueprints'
     $blueprints=@(Get-ChildItem -LiteralPath $blueprintDir -File -Filter '*.json' | Sort-Object Name)
     if(-not $blueprints.Count){throw 'No Spend My Resources configuration blueprints found.'}
@@ -246,7 +252,7 @@ if($SpendMyResources){
     $frontend=@(
         'shop\shop_frontend.cpp','shop\frontend\widgets.cpp','shop\frontend\layout.cpp',
         'shop\frontend\config.cpp',
-        'shop\frontend\kill_counter.cpp','shop\frontend\checkout.cpp','shop\frontend\destroyer_panel.cpp',
+        'shop\frontend\kill_counter.cpp','shop\frontend\kill_audio.cpp','shop\frontend\checkout.cpp','shop\frontend\destroyer_panel.cpp',
         'shop\frontend\helldiver_panel.cpp','shop\frontend\equipment_panel.cpp','shop\frontend\stratagem_panel.cpp',
         'shop\frontend\exchange.cpp'
     )|ForEach-Object {Join-Path $src $_}
@@ -286,6 +292,10 @@ if($SpendMyResources){
         }
     }
     Copy-Item -LiteralPath (Join-Path $project 'data\forge-credits\currency-icon.png') -Destination (Join-Path $imageOut 'Forge_Credit.png') -Force
+    # Generate the raw patch locally; SDK 16 stages it without needing to read the sounds spec.
+    & dotnet run --project (Join-Path $project 'src\HellForge.Cli\HellForge.Cli.csproj') -- build-data `
+        --mod (Join-Path $mod 'sounds') --game-data $GameData --out (Join-Path $out 'data')
+    if($LASTEXITCODE){throw 'The kill reward Wwise patch could not be built.'}
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
@@ -293,6 +303,19 @@ if($SpendMyResources){
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null
+        $pickerPricesTest=Join-Path $testOut 'picker_prices_test.exe'
+        & $zig c++ -target x86_64-windows-gnu -O1 -std=c++17 -Wall -Werror -I (Join-Path $project 'native\mod-sdk') -I $editor `
+            (Join-Path $mod 'test\picker_prices_test.cpp') (Join-Path $editor 'json.cpp') -o $pickerPricesTest
+        if($LASTEXITCODE){throw 'The picker price audit did not compile.'}
+        & $pickerPricesTest (Join-Path $project 'mappings\catalog.json')
+        if($LASTEXITCODE){throw 'The picker price audit failed.'}
+        $checkoutTest=Join-Path $testOut 'checkout_frontend_test.exe'
+        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $editor -I $objects `
+            (Join-Path $mod 'test/checkout_frontend_test.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage @built `
+            -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -o $checkoutTest
+        if($LASTEXITCODE){throw 'The checkout frontend fixture did not compile.'}
+        & $checkoutTest '--kill-audio' $out
+        if($LASTEXITCODE){throw 'The kill reward audio fixture failed.'}
         $shopTest=Join-Path $testOut 'shop_test.exe'
         & $zig cc -target x86_64-windows-gnu -O1 -Wall -Werror -Wno-unused-parameter -I (Join-Path $project 'native/mod-sdk') -I $objects `
             (Join-Path $mod 'test/shop_test.c') -o $shopTest
@@ -321,11 +344,6 @@ if($SpendMyResources){
         if($LASTEXITCODE){throw 'The modded content fixture did not compile.'}
         & $moddedContentTest $blueprints.FullName
         if($LASTEXITCODE){throw 'The modded content fixture failed.'}
-        $checkoutTest=Join-Path $testOut 'checkout_frontend_test.exe'
-        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $editor -I $objects `
-            (Join-Path $mod 'test/checkout_frontend_test.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage @built `
-            -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -o $checkoutTest
-        if($LASTEXITCODE){throw 'The checkout frontend fixture did not compile.'}
         $fixture=(New-Item -ItemType Directory -Path (Join-Path $testOut ('smr-icons-'+[guid]::NewGuid()))).FullName
         try {
             $valid=Join-Path $fixture 'valid\images'

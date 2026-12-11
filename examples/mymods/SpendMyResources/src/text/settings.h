@@ -27,6 +27,8 @@
 #define SMR_TEXT_SETTINGS_SEARCH_NO_MATCH "No settings match your search."
 #define SMR_TEXT_SETTINGS_WINDOW "Spend My Resources - Settings"
 #define SMR_TEXT_SETTINGS_LAYOUT_BUTTON "Adjust panel positions"
+#define SMR_TEXT_SETTINGS_TEST_BLIPS "Test reward sound"
+#define SMR_TEXT_SETTINGS_TEST_BLIPS_HELP "Plays all five kill reward pitches twice through the game's audio."
 #define SMR_TEXT_SETTINGS_CLOSE_HELP "%s or Esc closes settings and discards unsaved edits."
 #define SMR_TEXT_SETTINGS_SHORTCUTS_TAB "Shortcuts"
 #define SMR_TEXT_SETTINGS_SHORTCUTS_HELP "Shortcut changes apply immediately."

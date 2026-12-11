@@ -33,6 +33,7 @@ static int picker_badge_applied_logged;
 
 static int UpdatePickerBadge(const HfApi* api, uintptr_t tile, PickerTintTile* state, int priced)
 {
+    static const float badge_opacity = 0.65f;
     if (!picker_req_sprite || (!priced && !state->badge_applied)) return 1;
     uintptr_t corner = tile + PICKER_TILE_CORNER;
     uint32_t type;
@@ -64,11 +65,11 @@ static int UpdatePickerBadge(const HfApi* api, uintptr_t tile, PickerTintTile* s
         picker_set_image((void*)corner, picker_req_sprite);
         state->badge_applied = 1;
     }
-    if (opacity != 1.0f) picker_set_opacity((void*)corner, 1.0f);
+    if (opacity != badge_opacity) picker_set_opacity((void*)corner, badge_opacity);
     if (!picker_badge_applied_logged)
     {
         if (api->read(corner + PICKER_IMAGE_RESOURCE, &resource, sizeof resource) || resource != picker_req_sprite ||
-            api->read(corner + PICKER_ELEMENT_OPACITY, &opacity, sizeof opacity) || opacity != 1.0f) return 0;
+            api->read(corner + PICKER_ELEMENT_OPACITY, &opacity, sizeof opacity) || opacity != badge_opacity) return 0;
         picker_badge_applied_logged = 1;
         api->log(picker_tint_mod, "Priced stratagem highlight: set the native corner image to Requisition.");
     }
@@ -103,7 +104,7 @@ static int TintPickerTile(const HfApi* api, uintptr_t tile, PickerTintTile* stat
     if (!priced && !state->applied) return readable;
 
     /* Only the idle border gets a price colour; the native border also signals hover and selection. */
-    static const float idle[3] = {0.4f, 0.4f, 0.4f}, amber[3] = {0.86f, 0.61f, 0.38f};
+    static const float idle[3] = {0.4f, 0.4f, 0.4f}, amber[3] = {0.84f, 0.67f, 0.52f};
     uintptr_t border = tile + PICKER_TILE_BORDER;
     float rgba[4];
     if (api->read(border + PICKER_ELEMENT_RGB, rgba, sizeof rgba)) return 0;

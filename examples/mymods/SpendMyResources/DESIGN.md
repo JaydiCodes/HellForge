@@ -1,6 +1,4 @@
 TODO:
-- Delay between kills and showing req gain
-  - Sound played as req counter goes up
 - Try to use NoesisGUI?
 - Extra mission rewards
   - Samples rewarded for

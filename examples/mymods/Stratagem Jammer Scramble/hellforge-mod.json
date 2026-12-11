@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "jedsdead.jammer-scramble",
+  "name": "Stratagem Jammer Scramble",
+  "version": "0.1.0",
+  "description": "Solo test: active Automaton Stratagem Jammers scramble codes within 250 m.",
+  "gameplay": true,
+  "code": { "dll": "jammer_scramble.dll", "sdk": 16 }
+}

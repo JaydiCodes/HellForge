@@ -47,7 +47,7 @@
       "super_samples": 5,
       "Bolt rounds": {
         "sample_cost": -1,
-        "rounds.capacity_percent": -50
+        "rounds.capacity_percent": -33
       },
       "AP rounds": {
         "sample_cost": -1,

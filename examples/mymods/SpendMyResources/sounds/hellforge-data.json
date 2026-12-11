@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "patches": [
+    {
+      "archives": ["f6fb08cc02d24255", "fc5b6bff0db90aab"],
+      "resources": [
+        {
+          "name": "jedsdead/spend_my_resources/requisition",
+          "mixer_bank": "content/audio/ui_ship",
+          "mixer": "0x2D200575",
+          "sounds": [
+            {"event": "jedsdead_smr_req_m4", "wav": "blip_-4.wav", "gain": 15},
+            {"event": "jedsdead_smr_req_m2", "wav": "blip_-2.wav", "gain": 15},
+            {"event": "jedsdead_smr_req_0", "wav": "blip_+0.wav", "gain": 7},
+            {"event": "jedsdead_smr_req_p2", "wav": "blip_+2.wav", "gain": 15},
+            {"event": "jedsdead_smr_req_p4", "wav": "blip_+4.wav", "gain": 12}
+          ]
+        }
+      ]
+    }
+  ]
+}
