@@ -29,8 +29,6 @@
 static EquipmentEdit kFdi[] = {HYENA};
 static EquipmentEdit kApi[] = {HYENA};
 static EquipmentEdit kAphe[] = {ERUPTOR_DIRECT, ERUPTOR_BLAST};
-#define SLUGGER_AMMO(field, label) \
-    {HF_ENTITY_SG8S_SLUGGER, HF_FIELD(WeaponRounds, field), "rounds.capacity_percent", label, 0, SMR_EQUIPMENT_PERCENT}
 #define SLUGGER_AP(index, label, op) \
     {HF_DAMAGE_SG8S_SLUGGER, HF_FIELD_AT(DamageInfo, armor_penetration, index), "damage.ap_direct", label, 0, op}
 #define SLUGGER_DAMAGE \
@@ -41,18 +39,22 @@ static EquipmentEdit kAphe[] = {ERUPTOR_DIRECT, ERUPTOR_BLAST};
     SLUGGER_AP(2, NULL, SMR_EQUIPMENT_CAP), \
     SLUGGER_AP(3, NULL, SMR_EQUIPMENT_CAP)
 static EquipmentEdit kSluggerBolt[] = {
+    /* Both eight-round feeds must use the same projectile to keep the full magazine. */
     {HF_ENTITY_SG8S_SLUGGER, HF_FIELD(WeaponRounds, primary_projectile), NULL, SMR_TEXT_BOLT_PROJECTILE_STAT,
         HF_PROJECTILE_P40K_BOLT_PISTOL},
-    SLUGGER_AMMO(feed_capacity_1, SMR_TEXT_AMMO_CAPACITY_STAT),
-    SLUGGER_AMMO(feed_capacity_2, NULL),
-    SLUGGER_AMMO(starting_rounds, NULL),
-    SLUGGER_AMMO(spare_rounds, NULL),
+    {HF_ENTITY_SG8S_SLUGGER, HF_FIELD(WeaponRounds, alternate_projectile), NULL, NULL,
+        HF_PROJECTILE_P40K_BOLT_PISTOL},
+    {HF_ENTITY_SG8S_SLUGGER, HF_FIELD_AT(ProjectileWeapon, fire_rate, 1), "weapon.fire_rate_percent",
+        SMR_TEXT_FIRE_RATE_STAT, 0, SMR_EQUIPMENT_PERCENT},
+    {HF_ENTITY_SG8S_SLUGGER, HF_FIELD(WeaponRounds, starting_rounds), "rounds.capacity_percent",
+        SMR_TEXT_STARTING_RESERVE_AMMO_STAT, 0, SMR_EQUIPMENT_PERCENT},
+    {HF_ENTITY_SG8S_SLUGGER, HF_FIELD(WeaponRounds, spare_rounds), "rounds.capacity_percent",
+        NULL, 0, SMR_EQUIPMENT_PERCENT},
 };
 static EquipmentEdit kSluggerAp[] = {SLUGGER_DAMAGE};
 static EquipmentEdit kSluggerHp[] = {SLUGGER_DAMAGE};
 #undef SLUGGER_DAMAGE
 #undef SLUGGER_AP
-#undef SLUGGER_AMMO
 #undef ERUPTOR_DIRECT
 #undef ERUPTOR_BLAST
 #undef HYENA

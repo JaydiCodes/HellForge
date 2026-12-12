@@ -8,10 +8,9 @@
 # Usage: scripts/Build-Editor.ps1 [-Install <installation>] [-Test [-SkipOverlayTest]]   (with -Install, the folder is copied into
 # its mods, with the game icons extracted from that installation's game copy; -SkipOverlayTest leaves out overlay_test, which
 # needs a GPU and a desktop to draw on, as on CI's hosted runners)
-# Usage: scripts/Build-Editor.ps1 -SpendMyResources [-GameData <game data folder>] [-Test]
-# For the shop's Wwise patch, -GameData defaults to the game data in Documents\HellForge.
+# Usage: scripts/Build-Editor.ps1 -SpendMyResources [-Test]
 # Usage: scripts/Build-Editor.ps1 -UnbalancePass [-Test]
-param([string]$Install,[switch]$Test,[switch]$SkipOverlayTest,[switch]$SpendMyResources,[switch]$UnbalancePass,[string]$GameData)
+param([string]$Install,[switch]$Test,[switch]$SkipOverlayTest,[switch]$SpendMyResources,[switch]$UnbalancePass)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 if($SpendMyResources -and ($Install -or $SkipOverlayTest)){
@@ -20,7 +19,6 @@ if($SpendMyResources -and ($Install -or $SkipOverlayTest)){
 if($UnbalancePass -and ($SpendMyResources -or $Install -or $SkipOverlayTest)){
     throw '-UnbalancePass builds a standalone mod. Do not combine it with -SpendMyResources, -Install or -SkipOverlayTest.'
 }
-if($GameData -and !$SpendMyResources){throw '-GameData is only used with -SpendMyResources.'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project=Split-Path -Parent $PSScriptRoot
 $buildTools=& (Join-Path $PSScriptRoot 'Get-BuildTools.ps1')
@@ -153,10 +151,6 @@ if($SpendMyResources){
     $mod=Join-Path $project 'examples/mymods/SpendMyResources'
     $src=Join-Path $mod 'src'
     $editor=Join-Path $project 'native/editor'
-    if(!$GameData){$GameData=Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'HellForge\game\data'}
-    if(!(Test-Path -LiteralPath (Join-Path $GameData 'bundles.nxa') -PathType Leaf)){
-        throw "Cannot find local game data at $GameData. Use -GameData to build the kill reward Wwise bank."
-    }
     $blueprintDir=Join-Path $src 'config\blueprints'
     $blueprints=@(Get-ChildItem -LiteralPath $blueprintDir -File -Filter '*.json' | Sort-Object Name)
     if(-not $blueprints.Count){throw 'No Spend My Resources configuration blueprints found.'}
@@ -292,10 +286,13 @@ if($SpendMyResources){
         }
     }
     Copy-Item -LiteralPath (Join-Path $project 'data\forge-credits\currency-icon.png') -Destination (Join-Path $imageOut 'Forge_Credit.png') -Force
-    # Generate the raw patch locally; SDK 16 stages it without needing to read the sounds spec.
-    & dotnet run --project (Join-Path $project 'src\HellForge.Cli\HellForge.Cli.csproj') -- build-data `
-        --mod (Join-Path $mod 'sounds') --game-data $GameData --out (Join-Path $out 'data')
-    if($LASTEXITCODE){throw 'The kill reward Wwise patch could not be built.'}
+    # A stock UI cue needs no audio patches in the standalone package.
+    foreach($archive in @('f6fb08cc02d24255','fc5b6bff0db90aab')){
+        foreach($suffix in @('.patch_0','.patch_0.gpu_resources')){
+            $patch=Join-Path $out ('data\'+$archive+$suffix)
+            if(Test-Path -LiteralPath $patch -PathType Leaf){Remove-Item -LiteralPath $patch}
+        }
+    }
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')

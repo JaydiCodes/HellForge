@@ -109,15 +109,19 @@ static void DrawUpgradeIcon(UpgradeIcon icon, ImVec2 center, float scale)
     }
 }
 
-static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending)
+float DestroyerTileSide(float width)
+{
+    constexpr int count = IM_ARRAYSIZE(kDestroyerUpgrades) + 1;
+    const float preferred = ImGui::GetFrameHeight() * 2.75f;
+    const float fit = (width - (count - 1) * ImGui::GetStyle().ItemSpacing.x) / count;
+    return preferred < fit ? preferred : fit;
+}
+
+static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending, float side)
 {
     size_t preview = destroyerSelection;
     size_t hovered = IM_ARRAYSIZE(kDestroyerUpgrades);
     ImGui::TextUnformatted(SMR_TEXT_DESTROYER_CHOOSE);
-    constexpr int count = IM_ARRAYSIZE(kDestroyerUpgrades) + 1;
-    const float preferred = ImGui::GetFrameHeight() * 2.75f;
-    const float fit = (ImGui::GetContentRegionAvail().x - (count - 1) * ImGui::GetStyle().ItemSpacing.x) / count;
-    const float side = preferred < fit ? preferred : fit;
     for (size_t i = 0; i < IM_ARRAYSIZE(kDestroyerUpgrades); ++i)
     {
         if (i) ImGui::SameLine();
@@ -260,7 +264,7 @@ static bool ExtraPicker(bool enabled)
     return false;
 }
 
-void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
+void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending, float tileSide)
 {
     if (upgrade.purchased)
     {
@@ -272,7 +276,7 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending)
         ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, UpgradeName(upgrade.selected));
     else ImGui::TextDisabled(SMR_TEXT_DESTROYER_NOT_SELECTED);
     ImGui::Separator();
-    const size_t preview = DestroyerPicker(upgrade, pending);
+    const size_t preview = DestroyerPicker(upgrade, pending, tileSide);
     upgrade = SmrDestroyer(mod);
     if (!ImGui::BeginChild("Destroyer description", ImVec2(0, 0), ImGuiChildFlags_Borders))
     {

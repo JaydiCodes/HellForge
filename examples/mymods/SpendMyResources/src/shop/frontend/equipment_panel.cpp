@@ -1,10 +1,9 @@
 #include "frontend_internal.h"
 #include "../../text/upgrades.h"
-#include <algorithm>
 
 namespace editorapp
 {
-void EquipmentPanel(bool pending)
+void EquipmentPanel(bool pending, float tileSide)
 {
     const SmrEquipmentStatus status = SmrEquipment();
     if (!status.configured)
@@ -32,13 +31,11 @@ void EquipmentPanel(bool pending)
         for (unsigned i = 1; i <= group.count; ++i)
         {
             const char* title = group.choices[i - 1].title;
-            const float side = std::max(ImGui::GetFrameHeight() * 2.5f,
-                ImGui::CalcTextSize(title).x + 2 * ImGui::GetStyle().FramePadding.x);
-            if (i > 1 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + side <
+            if (i > 1 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + tileSide <=
                     ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
                 ImGui::SameLine();
             ImGui::BeginDisabled(!enabled);
-            if (UpgradeTile(title, side, row.purchased == i || selected == i) && enabled)
+            if (UpgradeTile(title, tileSide, row.purchased == i || selected == i) && enabled)
             {
                 const unsigned pick = selected == i ? 0 : i;
                 if (SmrSelectEquipment(mod, &group, pick)) preview = selected = pick ? pick : 1;

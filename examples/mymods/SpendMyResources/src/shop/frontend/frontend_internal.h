@@ -141,25 +141,25 @@ struct PerkIcon
 extern const PerkIcon kPerkIcons[SMR_PERK_COUNT];
 
 const char* UpgradeName(SmrUpgrade upgrade);
-void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending);
+float DestroyerTileSide(float width);
+void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending, float tileSide);
 void DestroyerActions(bool pending);
 const char* PerkName(SmrHelldiverPerk perk);
-void HelldiverPanel(const SmrHelldiverStatus& status, bool pending);
+void HelldiverPanel(const SmrHelldiverStatus& status, bool pending, float tileSide);
 void HelldiverActions(bool pending);
-void EquipmentPanel(bool pending);
+void EquipmentPanel(bool pending, float tileSide);
 void EquipmentActions(bool pending);
 const char* StratagemEffectName(SmrStratagemEffect effect);
-void StratagemPanel(SmrStratagemStatus& status, bool pending);
+void StratagemPanel(SmrStratagemStatus& status, bool pending, float tileSide);
 void StratagemActions(const SmrStratagemStatus& status, bool pending);
 ImVec2 CheckoutSize(float width, float height);
 void CheckoutFrame(float width, float height);
 
 extern ULONGLONG (WINAPI* killClock)();
-constexpr size_t kKillBlipCount = 5;
-constexpr ULONGLONG kKillCountMs = 700, kKillBlipIntervalMs = kKillCountMs / kKillBlipCount;
-void QueueKillBlip(size_t pitch);
-bool CanPreviewKillBlips(uint32_t state);
-void RequestKillBlipPreview(uint32_t state);
+constexpr ULONGLONG kKillCountMs = 700, kKillBlipIntervalMs = 100;
+using PostKillAudio = uint32_t (*)(uint32_t, uint64_t, uint32_t, void*, void*, uint32_t, void*, uint32_t);
+bool InitKillAudio(const HfApi* api, HfMod* mod, PostKillAudio post);
+void QueueKillBlip();
 bool KillCardShowing(ULONGLONG now);
 bool KillSummaryShowing(ULONGLONG now);
 float KillCardAlpha(ULONGLONG now);

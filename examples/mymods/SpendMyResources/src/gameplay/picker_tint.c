@@ -104,7 +104,7 @@ static int TintPickerTile(const HfApi* api, uintptr_t tile, PickerTintTile* stat
     if (!priced && !state->applied) return readable;
 
     /* Only the idle border gets a price colour; the native border also signals hover and selection. */
-    static const float idle[3] = {0.4f, 0.4f, 0.4f}, amber[3] = {0.84f, 0.67f, 0.52f};
+    static const float idle[3] = {0.4f, 0.4f, 0.4f}, amber[3] = {0.84f, 0.70f, 0.60f};
     uintptr_t border = tile + PICKER_TILE_BORDER;
     float rgba[4];
     if (api->read(border + PICKER_ELEMENT_RGB, rgba, sizeof rgba)) return 0;

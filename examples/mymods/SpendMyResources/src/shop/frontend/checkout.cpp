@@ -196,10 +196,12 @@ void CheckoutFrame(float width, float height)
                 equipmentTab ? "Equipment panel" : stratagemTab ? "Stratagem panel" : "Purchase panel",
                 ImVec2(0, -footer)))
         {
-            if (destroyer) DestroyerPanel(upgrade, pending != 0);
-            else if (helldiverTab) HelldiverPanel(helldiver, pending != 0);
-            else if (equipmentTab) EquipmentPanel(pending != 0);
-            else if (stratagemTab) StratagemPanel(stratagems, pending != 0);
+            // Reserve the same scrollbar space on every tab, even when it doesn't scroll.
+            const float tileSide = DestroyerTileSide(ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize);
+            if (destroyer) DestroyerPanel(upgrade, pending != 0, tileSide);
+            else if (helldiverTab) HelldiverPanel(helldiver, pending != 0, tileSide);
+            else if (equipmentTab) EquipmentPanel(pending != 0, tileSide);
+            else if (stratagemTab) StratagemPanel(stratagems, pending != 0, tileSide);
             else
             {
                 PurchasePanel(requisition, price);

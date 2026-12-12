@@ -220,16 +220,27 @@ static SmrKillNotice killNotice;
 static SmrKillSummary killSummary;
 static ULONGLONG fixtureNow = 1000;
 static ULONGLONG WINAPI FixtureClock() { return fixtureNow; }
+static void RecordKill(unsigned base, unsigned before, unsigned after)
+{
+    killNotice = {killNotice.sequence + 1, base, before, after, fixtureNow};
+}
 static std::vector<uint32_t> playedKillBlips;
 static HfTickCallback audioTick;
 static bool wwiseAccepts = true;
-static uint64_t CaptureKillBlip(void* world, uint32_t event, void* object, uint64_t flags)
+static constexpr uint64_t kFixtureMenuObject = 0x10000002A;
+static uint64_t FixtureMenuObject(void* world)
 {
-    CHECK(world == reinterpret_cast<void*>(0x30000) && object == reinterpret_cast<void*>(42) && flags == 0);
-    playedKillBlips.push_back(event);
-    return wwiseAccepts ? 1 : 0;
+    CHECK(world == reinterpret_cast<void*>(0x30000));
+    return kFixtureMenuObject;
 }
-
+static uint32_t CaptureKillBlip(uint32_t event, uint64_t object, uint32_t flags, void* callback, void* cookie,
+    uint32_t externalCount, void* external, uint32_t playing)
+{
+    CHECK(object == kFixtureMenuObject && fixtureState == HF_STATE_MISSION && !flags);
+    CHECK(!callback && !cookie && !externalCount && !external && !playing);
+    playedKillBlips.push_back(event);
+    return wwiseAccepts ? static_cast<uint32_t>(playedKillBlips.size()) : 0;
+}
 static void InitAudioFixture()
 {
     fixtureApi.size = sizeof fixtureApi;
@@ -248,14 +259,13 @@ static void InitAudioFixture()
             case 0x13326318: { const uintptr_t p = 0x10000; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
             case 0x13326340: { const uintptr_t p = 0x20000; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
             case 0x210F8: { const uintptr_t p = 0x30000; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
-            case 0x34148: { const uint32_t p = 42; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
-            case 0x10338: { const auto p = CaptureKillBlip; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
+            case 0x10288: { const auto p = FixtureMenuObject; CHECK(size == sizeof p); memcpy(out, &p, size); break; }
             default: CHECK(false);
         }
         return 0;
     };
     fixtureApi.on_game_thread = [](HfMod*, HfTickCallback callback, void*) -> int { audioTick = callback; return 1; };
-    CHECK(sounds::Init(&fixtureApi, &fixtureMod) && audioTick);
+    CHECK(editorapp::InitKillAudio(&fixtureApi, &fixtureMod, CaptureKillBlip) && audioTick);
 }
 extern "C" void SmrLastKill(SmrKillNotice* out) { *out = killNotice; }
 extern "C" void SmrLastKillSummary(SmrKillSummary* out) { *out = killSummary; }
@@ -397,10 +407,18 @@ static std::string DrawKillCard()
 
 static void CheckKillBlips()
 {
+    const auto event = hf_wwise_id("ui_generic_select");
     InitAudioFixture();
     editorapp::killClock = FixtureClock;
     fixtureState = HF_STATE_MISSION;
-    killNotice = {1, 10000, 10000, 11000};
+    RecordKill(10000, 10000, 11000);
+    editorapp::Tick();
+    fixtureNow += 2999;
+    editorapp::Tick();
+    DrawKillCard();
+    audioTick(&fixtureMod, 0, nullptr);
+    CHECK(playedKillBlips.empty());
+    ++fixtureNow;
     editorapp::Tick();
     DrawKillCard();
     CHECK(playedKillBlips.empty());
@@ -410,19 +428,18 @@ static void CheckKillBlips()
         DrawKillCard();
         if (i == 0) CHECK(playedKillBlips.empty());
         audioTick(&fixtureMod, 0, nullptr);
+        CHECK(playedKillBlips == std::vector<uint32_t>(std::min(7, 1 + i / 10), event));
     }
-    const std::vector<uint32_t> pitches{
-        hf_wwise_id("jedsdead_smr_req_m4"), hf_wwise_id("jedsdead_smr_req_m2"), hf_wwise_id("jedsdead_smr_req_0"),
-        hf_wwise_id("jedsdead_smr_req_p2"), hf_wwise_id("jedsdead_smr_req_p4")
-    };
-    CHECK(playedKillBlips == pitches);
 
-    killNotice = {2, 10000, 11000, 11000};
+    RecordKill(10000, 11000, 11000);
     editorapp::Tick();
+    fixtureNow += 7700;
+    editorapp::Tick();
+    CHECK(editorapp::KillCardShowing(fixtureNow));
     fixtureNow += 250;
     DrawKillCard();
     audioTick(&fixtureMod, 0, nullptr);
-    CHECK(playedKillBlips == pitches);
+    CHECK(playedKillBlips.size() == 7);
 
     killSummary = {1, 1, 1, 1000, 1000, 1, 1000, 0, 1000, 0};
     fixtureState = HF_STATE_SHIP;
@@ -432,21 +449,23 @@ static void CheckKillBlips()
     CHECK(editorapp::KillSummaryShowing(fixtureNow));
     DrawKillCard();
     audioTick(&fixtureMod, 0, nullptr);
-    CHECK(playedKillBlips == pitches);
+    CHECK(playedKillBlips.size() == 7);
 
     fixtureState = HF_STATE_MISSION;
-    killNotice = {3, 10000, 10000, 11000};
+    RecordKill(10000, 10000, 11000);
+    editorapp::Tick();
+    fixtureNow += 3000;
     editorapp::Tick();
     fixtureNow += 10;
     wwiseAccepts = false;
     DrawKillCard();
     audioTick(&fixtureMod, 0, nullptr);
-    CHECK(fixtureLog.find("Wwise returned no playing ID") != std::string::npos);
+    CHECK(fixtureLog.find("ui_generic_select: Wwise returned no playing ID") != std::string::npos);
     wwiseAccepts = true;
-    fixtureNow += 140;
+    fixtureNow += 100;
     DrawKillCard();
     audioTick(&fixtureMod, 0, nullptr);
-    CHECK(playedKillBlips.size() == pitches.size() + 2 && playedKillBlips.back() == pitches[1]);
+    CHECK(playedKillBlips == std::vector<uint32_t>(9, event));
 }
 
 static void CheckKillCard()
@@ -455,9 +474,20 @@ static void CheckKillCard()
     fixtureState = HF_STATE_MISSION;
     editorapp::Tick();
     CHECK(!editorapp::NoticeShown());
-    killNotice = {1, 10000, 10000, 10300};
+    RecordKill(10000, 10000, 10300);
     editorapp::Tick();
-    CHECK(editorapp::NoticeShown() && editorapp::KillCardAlpha(fixtureNow) == 0);
+    CHECK(!editorapp::NoticeShown() && DrawKillCard().find("Kill reward") == std::string::npos);
+    fixtureNow += 2000;
+    RecordKill(10000, 10300, 10500);
+    fixtureNow += 700;
+    editorapp::Tick();
+    fixtureNow += 2299;
+    editorapp::Tick();
+    CHECK(!editorapp::NoticeShown());
+    ++fixtureNow;
+    editorapp::Tick();
+    CHECK(editorapp::NoticeShown() && editorapp::KillCardAlpha(fixtureNow) == 0 &&
+        editorapp::KillCardAmount(fixtureNow) == 0);
     std::string text = DrawKillCard();
     CHECK(text.find("Kill reward") != std::string::npos && text.find("0") != std::string::npos &&
         text.find("10000") == std::string::npos && text.find("Req") == std::string::npos);
@@ -466,7 +496,7 @@ static void CheckKillCard()
     CHECK(card && (card->Flags & ImGuiWindowFlags_NoInputs) && card->Pos.x == 1060 && card->Pos.y == 27);
     fixtureNow += 350;
     const double halfway = editorapp::KillCardAmount(fixtureNow);
-    CHECK(halfway > 0 && halfway < 300 && editorapp::KillCardAlpha(fixtureNow) == 1);
+    CHECK(halfway > 0 && halfway < 500 && editorapp::KillCardAlpha(fixtureNow) == 1);
     DrawKillCard();
     float titleLeft = FLT_MAX, titleRight = -FLT_MAX;
     for (const ImDrawVert& vertex : card->DrawList->VtxBuffer)
@@ -478,22 +508,36 @@ static void CheckKillCard()
     CHECK(titleLeft < titleRight &&
         std::abs((titleLeft + titleRight) / 2 - (card->Pos.x + card->Size.x / 2)) <= 2);
 
-    /* A changing wallet must not disturb the displayed reward when another kill arrives. */
-    killNotice = {2, 20000, 20300, 20600};
+    RecordKill(20000, 20500, 20800);
     editorapp::Tick();
     CHECK(editorapp::KillCardAmount(fixtureNow) == halfway && editorapp::KillCardAlpha(fixtureNow) == 1);
-    fixtureNow += 700;
+    fixtureNow += 350;
     text = DrawKillCard();
-    CHECK(text.find("600") != std::string::npos && text.find("20600") == std::string::npos &&
+    CHECK(text.find("500") != std::string::npos && text.find("800") == std::string::npos &&
         text.find("20000") == std::string::npos && text.find("Req") == std::string::npos);
     fixtureNow += 4300;
     CHECK(editorapp::NoticeShown() && editorapp::KillCardAlpha(fixtureNow) == 1);
     fixtureNow += 250;
+    RecordKill(21000, 21800, 21900);
     CHECK(editorapp::KillCardAlpha(fixtureNow) == 0.5f);
     fixtureNow += 250;
     CHECK(!editorapp::NoticeShown() && DrawKillCard().find("Kill reward") == std::string::npos);
+    fixtureNow += 100;
+    editorapp::Tick();
+    fixtureNow += 2899;
+    editorapp::Tick();
+    CHECK(!editorapp::NoticeShown());
+    ++fixtureNow;
+    editorapp::Tick();
+    CHECK(editorapp::NoticeShown() && editorapp::KillCardAmount(fixtureNow) == 500);
+    fixtureNow += 700;
+    CHECK(editorapp::KillCardAmount(fixtureNow) == 900 && DrawKillCard().find("900") != std::string::npos);
+    fixtureNow += 4800;
+    CHECK(!editorapp::NoticeShown());
 
-    killNotice = {3, 49900, 49950, 50000};
+    RecordKill(49900, 49950, 50000);
+    editorapp::Tick();
+    fixtureNow += 3000;
     editorapp::Tick();
     CHECK(editorapp::KillCardAmount(fixtureNow) == 50);
     fixtureNow += 700;
@@ -506,9 +550,13 @@ static void CheckKillCard()
 static void CheckKillSummary()
 {
     fixtureState = HF_STATE_MISSION;
-    killNotice = {4, 10000, 10000, 10327};
+    RecordKill(10000, 10000, 10327);
+    editorapp::Tick();
+    fixtureNow += 3000;
     editorapp::Tick();
     CHECK(editorapp::NoticeShown());
+    RecordKill(10000, 10327, 10500);
+    editorapp::Tick();
     killSummary = {1, 3, 2, 2, 601, 501, 301, 26, 327, 0};
     editorapp::Tick();
     fixtureState = HF_STATE_PREPARE_MISSION;
@@ -558,6 +606,7 @@ static void CheckKillSummary()
 
     fixtureState = HF_STATE_MISSION;
     editorapp::Tick();
+    CHECK(!editorapp::NoticeShown());
     killSummary = {2, 0, 0, 1, 0, 0, 0, 0};
     editorapp::Tick();
     fixtureState = HF_STATE_SHIP;
@@ -636,29 +685,6 @@ static void ActivateLayoutItem(ImGuiWindow* window, const char* label)
 {
     CHECK(window);
     ActivateSettingsId(window, window->GetID(label));
-}
-
-static void CheckKillBlipPreview()
-{
-    const std::vector<uint32_t> onePass(playedKillBlips.begin(), playedKillBlips.begin() + 5);
-    playedKillBlips.clear();
-    fixtureState = HF_STATE_SHIP;
-    editorapp::ToggleSettings();
-    Draw();
-    ActivateLayoutItem(ImGui::FindWindowByName("Spend My Resources - Settings"), "Test reward sound");
-    CHECK(playedKillBlips.empty());
-    for (size_t i = 0; i < onePass.size() * 2; ++i)
-    {
-        audioTick(&fixtureMod, 0, nullptr);
-        CHECK(playedKillBlips.size() == i + 1 && playedKillBlips.back() == onePass[i % onePass.size()]);
-        fixtureNow += 139;
-        audioTick(&fixtureMod, 0, nullptr);
-        CHECK(playedKillBlips.size() == i + 1);
-        ++fixtureNow;
-    }
-    audioTick(&fixtureMod, 0, nullptr);
-    CHECK(playedKillBlips.size() == 10);
-    editorapp::ToggleSettings();
 }
 
 static ImGuiID SettingsTabId(ImGuiWindow* window, const char* tab)
@@ -1082,7 +1108,9 @@ static void CheckAutoStimOverlay()
     ImU32 cooldownColor = 0, killColor = 0;
     const unsigned cooldownVertices = DrawOverlayVertices(&cooldownColor);
     CHECK(hiddenVertices == 0 && cooldownVertices > hiddenVertices);
-    killNotice = {killNotice.sequence + 1, 100, 100, 200};
+    RecordKill(100, 100, 200);
+    editorapp::Tick();
+    fixtureNow += 3000;
     editorapp::Tick();
     CHECK(editorapp::KillCardShowing(fixtureNow) && editorapp::NoticeShown());
     CHECK(DrawOverlayVertices(&killColor) == cooldownVertices && killColor == cooldownColor);
@@ -1989,7 +2017,12 @@ static ImRect PressHelldiverPerk(SmrHelldiverTier tier, SmrHelldiverPerk perk)
 static void CheckModalText(const char* text, const char* second = nullptr, const char* third = nullptr,
     const char* absent = nullptr);
 
-static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
+static void CheckUpgradeTileSize(const ImRect& tile, float destroyerSide)
+{
+    CHECK(std::abs(tile.GetWidth() - destroyerSide) < 0.01f && std::abs(tile.GetHeight() - destroyerSide) < 0.01f);
+}
+
+static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons, float destroyerSide)
 {
     CHECK(strcmp(editorapp::kPerkIcons[SMR_PERK_PRIMARY_TRADEOFF].sprite, "P-2 Peacemaker") == 0 &&
         strcmp(editorapp::kPerkIcons[SMR_PERK_SECONDARY_TRADEOFF].sprite, "AR-23 Liberator") == 0);
@@ -2000,6 +2033,7 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons)
     ToggleUpgradeStats();
     CheckModalText("Primary ammo: -50%", "Secondary ammo: +50%", "Hide Stats");
     const ImRect primary = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_PRIMARY_TRADEOFF);
+    CheckUpgradeTileSize(primary, destroyerSide);
     const ImRect secondary = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_SECONDARY_TRADEOFF);
     const ImRect grenade = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_GRENADE_KIT);
     CHECK(primary.Min.y == secondary.Min.y && secondary.Min.y == grenade.Min.y &&
@@ -2116,7 +2150,7 @@ static void CheckModalText(const char* text, const char* second, const char* thi
     ImGui::Render();
 }
 
-static void CheckEquipmentTab()
+static void CheckEquipmentTab(float destroyerSide)
 {
     PressModalButton("Equipment");
     CheckModalText("No upgrades available for your equipped primary.");
@@ -2135,7 +2169,7 @@ static void CheckEquipmentTab()
     CheckModalText("FDI fixture description.", "Show Stats", "Cost:", "Durable damage: 654");
     ToggleUpgradeStats(SMR_TIER_SUPER);
     CheckModalText("Durable damage: 654", "Hide Stats", "Cost:", "FDI fixture description.");
-    PressModalButton("FDI", true, SMR_TIER_SUPER);
+    CheckUpgradeTileSize(PressModalButton("FDI", true, SMR_TIER_SUPER), destroyerSide);
     PressModalButton("API", true, SMR_TIER_SUPER);
     CheckModalText("Selected for purchase: API", "Direct penetration: 5", "9 / 0", "5 / 0");
     PressModalButton("Review purchase");
@@ -2170,7 +2204,7 @@ static void CheckEquipmentTab()
     Draw(0.20f);
 }
 
-static void CheckStratagemTab()
+static void CheckStratagemTab(float destroyerSide)
 {
     stratagems.configured = stratagems.available = 1;
     PressModalButton("Stratagems");
@@ -2195,6 +2229,7 @@ static void CheckStratagemTab()
     CHECK(list->Pos.x + list->Size.x <= details->Pos.x && panel->ScrollMax.y == 0);
 
     ImRect eagleUse = PressModalButton(list, "USE", SMR_TIER_ELITE, row.type);
+    CheckUpgradeTileSize(eagleUse, destroyerSide);
     ImRect followUp = PressModalButton(list, "2X", SMR_TIER_SUPER, row.type);
     CHECK(eagleUse.Min.x == followUp.Min.x && eagleUse.Max.y < followUp.Min.y);
     CheckModalText("Super: Follow-up Run", "after your beacon activates.");
@@ -2438,10 +2473,14 @@ int main(int argc, char** argv)
     if (killAudioOnly)
     {
         CheckKillBlips();
-        CheckKillBlipPreview();
+        fixtureState = HF_STATE_SHIP;
+        editorapp::ToggleSettings();
+        const auto text = DrawSettingsText();
+        CHECK(text.find("Adjust panel positions") != std::string::npos && text.find("Test reward sound") == std::string::npos);
+        editorapp::ToggleSettings();
         editorapp::SavePanelPositions();
         RemoveSettingsFixture(fixtureData);
-        puts("PASS frontend: game-thread Wwise posts all five pitches; the F3 preview plays twice at 140 ms intervals.");
+        puts("PASS frontend: the counter posts the stock UI click; F3 has no reward sound test button.");
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--host-config"))
@@ -2496,9 +2535,12 @@ int main(int argc, char** argv)
     Draw();
     CheckAnimatedTabs();
     CHECK(CheckoutWindow()->Flags & ImGuiWindowFlags_NoMove);
-    CheckHelldiverTab(argc >= 2 ? argv[1] : nullptr, expectGameIcons);
-    CheckEquipmentTab();
-    CheckStratagemTab();
+    const float destroyerSide = PressModalButton("##Orbital Upgrade", true).GetWidth();
+    CHECK(destroyerSide > 0);
+    PressModalButton(" X ##Clear destroyer", true);
+    CheckHelldiverTab(argc >= 2 ? argv[1] : nullptr, expectGameIcons, destroyerSide);
+    CheckEquipmentTab(destroyerSide);
+    CheckStratagemTab(destroyerSide);
     ImGuiWindow* checkoutWindow = CheckoutWindow();
     const ImVec2 checkoutPos = checkoutWindow->Pos;
     const int opened = modalChanges;

@@ -1,4 +1,7 @@
 TODO:
+- Upgrade buttons same size
+- Use icons for upgrade buttons
+- Release new version
 - Try to use NoesisGUI?
 - Extra mission rewards
   - Samples rewarded for

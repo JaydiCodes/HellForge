@@ -50,7 +50,10 @@ static int ReadEquipmentValue(HfMod* mod, const EquipmentEdit* edit, HfValue* ou
     double value = edit->value;
     if (edit->op != SMR_EQUIPMENT_SET && !(current.now.number >= 0)) return 0;
     if (edit->op == SMR_EQUIPMENT_PERCENT)
-        value = round(current.now.number * (1 + value / 100));
+    {
+        value = current.now.number * (1 + value / 100);
+        if (edit->field.type != HF_TYPE_F32) value = round(value);
+    }
     else if (edit->op == SMR_EQUIPMENT_CAP && current.now.number < value)
         value = current.now.number;
     const double max = edit->field.type == HF_TYPE_F32 ? (double)FLT_MAX :
@@ -93,7 +96,7 @@ static int EquipmentAssets(HfMod* mod, const unsigned picks[EQUIPMENT_GROUP_COUN
 
 static const HfValue* EquipmentUnderlyingEdit(const EquipmentEdit* edit)
 {
-    /* Both upgrades use the same live-edit owner, so releasing Bolt rounds must put back any active ammo perk. */
+    /* Equipment and Helldiver edits share a live-edit owner; preserve any active ammo perk on rollback. */
     for (size_t i = 0; i < helldiver_edit_count; ++i)
     {
         const HelldiverEdit* prior = &helldiver_edits[i];

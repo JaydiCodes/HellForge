@@ -272,17 +272,23 @@ static void CheckOptionPrices(HfMod* mod, const std::wstring& userData)
     CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("API.sample_cost") != std::string::npos);
 
     CHECK(ReadEditableConfig(equipment, draft, error));
-    draft.Erase("SG-8S Slugger");
+    auto& bolt = draft.At("SG-8S Slugger").At("super").At("Bolt rounds");
+    CHECK(bolt.GetNumber("rounds.capacity_percent") == -33);
+    bolt.Erase("weapon.fire_rate_percent");
+    bolt.At("rounds.capacity_percent") = Value::MakeNumber(-40, true);
     CHECK(WriteAtomically(userData + L"\\equipment-upgrades.json", Write(draft)));
     SmrEnsureConfigFiles(mod);
     CHECK(!SmrConfigAttention()[0] && SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
     CHECK(kHyenaSuper[0].price[SUPER_SAMPLES] == 0 && kHyenaSuper[1].price[SUPER_SAMPLES] == 6 &&
         kSluggerSuper[0].price[SUPER_SAMPLES] == 5);
-    CHECK(kSluggerBolt[1].value == -50 && kSluggerAp[0].value == -25 && kSluggerAp[1].value == 4 &&
+    CHECK(kSluggerBolt[2].value == -15 && kSluggerBolt[3].value == -40 && kSluggerBolt[4].value == -40);
+    CHECK(kSluggerAp[0].value == -25 && kSluggerAp[1].value == 4 &&
         kSluggerHp[0].value == 50 && kSluggerHp[1].value == 2);
     CHECK(ReadEditableConfig(equipment, draft, error));
-    draft.At("SG-8S Slugger").At("super").At("Bolt rounds").At("rounds.capacity_percent") = Value::MakeNumber(-101, true);
-    CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("Bolt rounds.rounds.capacity_percent") != std::string::npos);
+    draft.At("SG-8S Slugger").At("super").At("Bolt rounds").At("weapon.fire_rate_percent") =
+        Value::MakeNumber(-101, true);
+    CHECK(!SaveEditableConfig(equipment, draft, error) &&
+        error.find("Bolt rounds.weapon.fire_rate_percent") != std::string::npos);
 }
 
 static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)

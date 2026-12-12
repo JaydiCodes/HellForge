@@ -193,6 +193,7 @@ static void PublishKill(HfMod* mod, uint64_t creditor, unsigned amount)
     kill_notice.base = Capped(base, cap);
     kill_notice.before = Capped(base + before, cap);
     kill_notice.after = Capped(base + after, cap);
+    kill_notice.recorded_at = GetTickCount64();
     if (!++kill_notice.sequence) kill_notice.sequence = 1;
     ReleaseSRWLockExclusive(&shop_lock);
 }

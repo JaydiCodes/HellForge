@@ -6,21 +6,24 @@
 
 namespace editorapp
 {
-/* The kill reward card: fades in, counts to the new amount, and fades out once no kill has come for 5 s. */
-static constexpr ULONGLONG kKillFadeInMs = 250, kKillHoldMs = 5000, kKillFadeOutMs = 500;
+static constexpr ULONGLONG kKillDelayMs = 3000, kKillFadeInMs = 250, kKillHoldMs = 5000, kKillFadeOutMs = 500;
 static constexpr ULONGLONG kSummaryDelayMs = 3000, kSummaryHoldMs = 10000;
 ULONGLONG (WINAPI* killClock)() = GetTickCount64;
-// A new kill can restart the animation before the current clip is done.
 static ULONGLONG lastBlipAt;
 struct KillCard
 {
-    uint32_t sequence;
-    ULONGLONG shownAt, killAt;
+    ULONGLONG shownAt;
     double from;
     uint64_t reward, drawnAmount;
     bool visible, summary;
 };
 static KillCard killCard;
+static uint32_t lastKillSequence;
+static struct
+{
+    ULONGLONG showAt;
+    uint64_t from, reward;
+} pendingKills;
 static SmrKillSummary missionSummary;
 static bool summaryPending, wasOnShip;
 static ULONGLONG shipAt;
@@ -30,7 +33,7 @@ bool KillCardShowing(ULONGLONG now)
     const uint32_t state = api->game_state(mod);
     const ULONGLONG hold = killCard.summary ? kSummaryHoldMs : kKillHoldMs;
     const bool inPlace = state == (killCard.summary ? HF_STATE_SHIP : HF_STATE_MISSION);
-    if (killCard.visible && (!inPlace || now - killCard.killAt >= hold + kKillFadeOutMs))
+    if (killCard.visible && (!inPlace || now - killCard.shownAt >= hold + kKillFadeOutMs))
         killCard.visible = false;
     return killCard.visible;
 }
@@ -43,17 +46,17 @@ bool KillSummaryShowing(ULONGLONG now)
 float KillCardAlpha(ULONGLONG now)
 {
     if (!KillCardShowing(now)) return 0.0f;
-    const ULONGLONG quiet = now - killCard.killAt;
+    const ULONGLONG elapsed = now - killCard.shownAt;
     const ULONGLONG hold = killCard.summary ? kSummaryHoldMs : kKillHoldMs;
-    const float in = std::min(1.0f, static_cast<float>(now - killCard.shownAt) / kKillFadeInMs);
-    const float out = quiet <= hold ? 1.0f :
-        1.0f - static_cast<float>(quiet - hold) / kKillFadeOutMs;
+    const float in = std::min(1.0f, static_cast<float>(elapsed) / kKillFadeInMs);
+    const float out = elapsed <= hold ? 1.0f :
+        1.0f - static_cast<float>(elapsed - hold) / kKillFadeOutMs;
     return in * out;
 }
 
 double KillCardAmount(ULONGLONG now)
 {
-    const double t = std::min(1.0, static_cast<double>(now - killCard.killAt) / kKillCountMs);
+    const double t = std::min(1.0, static_cast<double>(now - killCard.shownAt) / kKillCountMs);
     const double eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
     return killCard.from + (killCard.reward - killCard.from) * eased;
 }
@@ -62,34 +65,38 @@ static void FollowKillBlips(ULONGLONG now, uint64_t amount)
 {
     const bool rising = amount > killCard.drawnAmount;
     killCard.drawnAmount = amount;
-    const ULONGLONG elapsed = now - killCard.killAt;
+    const ULONGLONG elapsed = now - killCard.shownAt;
     if (killCard.summary || !rising || elapsed > kKillCountMs || now - lastBlipAt < kKillBlipIntervalMs) return;
-    const size_t pitch = std::min<ULONGLONG>(elapsed / kKillBlipIntervalMs, kKillBlipCount - 1);
     lastBlipAt = now;
-    QueueKillBlip(pitch);
+    QueueKillBlip();
 }
 
-// A kill while the card shows counts on from the amount on screen, and fades back in from the current alpha.
 void FollowKills()
 {
     SmrKillNotice notice;
     SmrLastKill(&notice);
-    if (notice.sequence == killCard.sequence) return;
+    const bool newKill = notice.sequence != lastKillSequence;
+    lastKillSequence = notice.sequence;
     if (api->game_state(mod) != HF_STATE_MISSION)
     {
-        killCard.sequence = notice.sequence;
+        pendingKills = {};
+        if (!killCard.summary) killCard = {};
         return;
     }
     const ULONGLONG now = killClock();
     const bool showing = KillCardShowing(now);
-    killCard.from = showing ? KillCardAmount(now) : notice.before - notice.base;
-    killCard.drawnAmount = static_cast<uint64_t>(std::llround(killCard.from));
-    killCard.shownAt = now - static_cast<ULONGLONG>(KillCardAlpha(now) * kKillFadeInMs);
-    killCard.sequence = notice.sequence;
-    killCard.reward = notice.after - notice.base;
-    killCard.killAt = now;
-    killCard.visible = true;
-    killCard.summary = false;
+    if (newKill)
+    {
+        if (!pendingKills.showAt) pendingKills.from = notice.before - notice.base;
+        pendingKills.reward = notice.after - notice.base;
+        // Kills during a card share one countdown starting after its fade-out.
+        const ULONGLONG cardEnd = !killCard.summary && killCard.shownAt ?
+            killCard.shownAt + kKillHoldMs + kKillFadeOutMs : 0;
+        pendingKills.showAt = std::max<ULONGLONG>(notice.recorded_at, cardEnd) + kKillDelayMs;
+    }
+    if (showing || !pendingKills.showAt || now < pendingKills.showAt) return;
+    killCard = {now, static_cast<double>(pendingKills.from), pendingKills.reward, pendingKills.from, true, false};
+    pendingKills = {};
 }
 
 void FollowKillSummary()
@@ -115,7 +122,7 @@ void FollowKillSummary()
     summaryPending = false;
     killCard.from = static_cast<double>(missionSummary.earned);
     killCard.reward = missionSummary.earned;
-    killCard.shownAt = killCard.killAt = now;
+    killCard.shownAt = now;
     killCard.visible = killCard.summary = true;
 }
 

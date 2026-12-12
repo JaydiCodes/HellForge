@@ -99,10 +99,12 @@ static double HelldiverBase(const HelldiverValue* key)
     if (key->target == HF_ENTITY_SG8S_SLUGGER)
         switch (key->offset)
         {
-        case offsetof(HfWeaponRounds, primary_projectile): return 216;
-        case offsetof(HfWeaponRounds, feed_capacity_1): return 16;
-        case offsetof(HfWeaponRounds, feed_capacity_2): return 0;
-        case offsetof(HfWeaponRounds, starting_rounds): return 14;
+        case offsetof(HfProjectileWeapon, fire_rate[1]): return 80;
+        case offsetof(HfWeaponRounds, primary_projectile):
+        case offsetof(HfWeaponRounds, alternate_projectile): return 240;
+        case offsetof(HfWeaponRounds, feed_capacity_1):
+        case offsetof(HfWeaponRounds, feed_capacity_2): return 8;
+        case offsetof(HfWeaponRounds, starting_rounds): return 32;
         case offsetof(HfWeaponRounds, spare_rounds): return 60;
         }
     if (key->stat == 2 && key->target == HF_DAMAGE_SG8S_SLUGGER)
@@ -167,7 +169,8 @@ static int EquipmentFixtureField(HfRef target, const HfField* field)
 {
     return !strcmp(field->component, "DamageInfo") || !strcmp(field->component, "ExplosionSettings") ||
         !strcmp(field->component, "ProjectileSettings") ||
-        (target == HF_ENTITY_SG8S_SLUGGER && !strcmp(field->component, "WeaponRoundsComponentData"));
+        (target == HF_ENTITY_SG8S_SLUGGER && (!strcmp(field->component, "WeaponRoundsComponentData") ||
+            !strcmp(field->component, "ProjectileWeaponComponentData")));
 }
 static HelldiverValue* EquipmentValue(HfRef target, uint32_t offset)
 {
@@ -451,7 +454,7 @@ int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result
     const double values[][16] = {
         {225, 1000, 5, 4, 3, 100, 100, 0, 0, 0, 40, 20, 1, 2, 2, 0},
         {225, 450, 2, 2}, {450, 225, 4, 4},
-        {0, -50, -50, -50, -50}, {-25, 4, 4, 4, 4}, {50, 2, 2, 2, 2}
+        {0, 0, -15, -33, -33}, {-25, 4, 4, 4, 4}, {50, 2, 2, 2, 2}
     };
     size_t next = 0;
     for (size_t i = 0; i < count; ++i)
@@ -1634,28 +1637,38 @@ static void TestSluggerUpgrades(void)
     const HfStateEvent prepare = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
     const HfStateEvent abort = {.from = HF_STATE_PREPARE_MISSION, .to = HF_STATE_SHIP};
     HelldiverValue* projectile = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, primary_projectile));
+    HelldiverValue* alternate = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, alternate_projectile));
+    HelldiverValue* fire_rate = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfProjectileWeapon, fire_rate[1]));
     HelldiverValue* feed = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, feed_capacity_1));
+    HelldiverValue* second_feed = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, feed_capacity_2));
     HelldiverValue* start = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, starting_rounds));
     HelldiverValue* spare = EquipmentValue(HF_ENTITY_SG8S_SLUGGER, offsetof(HfWeaponRounds, spare_rounds));
     game_state = HF_STATE_PREPARE_MISSION;
+    refused_field = &kSluggerBolt[1].field;
     UpgradeStateChanged(&mod, &prepare, NULL);
-    CHECK(projectile->now == HF_PROJECTILE_P40K_BOLT_PISTOL && feed->now == 8 && start->now == 7 && spare->now == 30);
+    CHECK(projectile->now == 240 && alternate->now == 240);
+    refused_field = NULL;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CHECK(projectile->now == HF_PROJECTILE_P40K_BOLT_PISTOL && alternate->now == projectile->now &&
+        Near(fire_rate->now, 68) && feed->now == 8 && second_feed->now == 8 && start->now == 21 && spare->now == 40);
     UpgradeStateChanged(&mod, &abort, NULL);
-    CHECK(projectile->now == 216 && feed->now == 16 && start->now == 14 && spare->now == 60);
+    CHECK(projectile->now == 240 && alternate->now == 240 && fire_rate->now == 80 && start->now == 32 && spare->now == 60);
     CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 1);
 
     helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_SECONDARY_TRADEOFF;
     refused_field = &kSluggerBolt[4].field;
     UpgradeStateChanged(&mod, &prepare, NULL);
-    CHECK(projectile->now == 216 && feed->now == 16 && start->now == 21 && spare->now == 90);
+    CHECK(projectile->now == 240 && alternate->now == 240 && fire_rate->now == 80 && start->now == 48 && spare->now == 90);
     refused_field = NULL;
     UpgradeStateChanged(&mod, &prepare, NULL);
     game_state = HF_STATE_MISSION;
     MissionStart(&mod, NULL, NULL);
-    CHECK(projectile->now == HF_PROJECTILE_P40K_BOLT_PISTOL && feed->now == 8 && start->now == 11 && spare->now == 45);
+    CHECK(projectile->now == HF_PROJECTILE_P40K_BOLT_PISTOL && alternate->now == projectile->now &&
+        Near(fire_rate->now, 68) && feed->now == 8 && second_feed->now == 8 && start->now == 32 && spare->now == 60);
     MissionEnd(&mod, NULL, NULL);
     CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased &&
-        projectile->now == 216 && feed->now == 16 && start->now == 14 && spare->now == 60);
+        projectile->now == 240 && alternate->now == 240 && fire_rate->now == 80 &&
+        feed->now == 8 && second_feed->now == 8 && start->now == 32 && spare->now == 60);
 
     const uint32_t ap = offsetof(HfDamageInfo, armor_penetration);
     HelldiverValue* durable = EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, offsetof(HfDamageInfo, durable_damage));
@@ -1670,7 +1683,8 @@ static void TestSluggerUpgrades(void)
         Tick();
         CHECK(SmrCheckoutComplete() && Amount(samples) == balance - 5);
         MissionStart(&mod, NULL, NULL);
-        CHECK(durable->now == (choice == 2 ? 68 : 135) && projectile->now == 216 && feed->now == 16);
+        CHECK(durable->now == (choice == 2 ? 68 : 135) && projectile->now == 240 && alternate->now == 240 &&
+            feed->now == 8 && second_feed->now == 8);
         CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, offsetof(HfDamageInfo, standard_damage))->now == 330);
         CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap)->now == (choice == 2 ? 4 : 2));
         CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 4)->now == (choice == 2 ? 3 : 2));
@@ -1682,7 +1696,7 @@ static void TestSluggerUpgrades(void)
             EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 4)->now == 3);
     }
     ResetExchange();
-    puts("PASS Slugger: asset-gated Bolt checkout, ammo stacking and rollback, and one-mission AP and HP");
+    puts("PASS Slugger: asset-gated Bolt checkout, matching projectiles in both eight-round feeds, and rollback");
 }
 
 static void TestEquipment(void)
@@ -3384,7 +3398,7 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     float amber[3];
     memcpy(amber, rgb, sizeof amber);
     CHECK(amber[0] > 0.7f && amber[0] > amber[1] && amber[1] > amber[2]);
-    CHECK(amber[0] - amber[2] <= 0.4f * amber[0]);
+    CHECK(amber[0] - amber[2] <= 0.3f * amber[0]);
     CHECK(!memcmp(free_rgb, vanilla, sizeof vanilla) &&
         !memcmp(rgb + sizeof vanilla, &opaque, sizeof opaque) && !memcmp(icon, hidden_icon, sizeof hidden_icon));
     CHECK(PickerShowsImage(corner, requisition, requisition_opacity) && PickerShowsImage(free_corner, native_corner, 0.0f));

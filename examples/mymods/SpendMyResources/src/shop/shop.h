@@ -318,7 +318,7 @@ enum {
 int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size, SMR_CONFIG_INPUT);
 /* The last counted kill: Requisition with this mission's projected reward before and after it, capped. base is the
  * amount without this mission's kills. sequence changes with each kill and is 0 before the first. */
-typedef struct SmrKillNotice { uint32_t sequence; unsigned base, before, after; } SmrKillNotice;
+typedef struct SmrKillNotice { uint32_t sequence; unsigned base, before, after; uint64_t recorded_at; } SmrKillNotice;
 void SmrLastKill(SmrKillNotice* out);
 /* Completed mission rewards, before the wallet cap, retained after the live tally resets. earned is share + bonus,
  * or SMR_KILL_ABANDON_PERCENT of it when the mission was abandoned. */

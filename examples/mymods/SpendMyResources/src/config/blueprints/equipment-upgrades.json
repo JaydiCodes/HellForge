@@ -47,7 +47,8 @@
       "super_samples": 5,
       "Bolt rounds": {
         "sample_cost": -1,
-        "rounds.capacity_percent": -33
+        "weapon.fire_rate_percent": -15,
+        "rounds.capacity_percent": -20
       },
       "AP rounds": {
         "sample_cost": -1,

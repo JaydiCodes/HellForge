@@ -89,18 +89,17 @@ static const char* StratagemUnavailable(const SmrStratagemStatus& status, const 
     return nullptr;
 }
 
-static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row, SmrHelldiverTier tier, bool pending,
+static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row, SmrHelldiverTier tier, bool pending, float side,
     StratagemPreview& preview, StratagemPreview& hovered)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float tileOffset = ImGui::CalcTextSize(SMR_TEXT_TIER_SUPER).x + 2 * style.ItemSpacing.x;
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    const float side = std::max(ImGui::GetFrameHeight() * 1.6f,
-        ImGui::CalcTextSize(SMR_TEXT_LASER_DAMAGE_TILE).x + 2 * style.FramePadding.x);
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float right = ImGui::GetCursorScreenPos().x + available;
     ImGui::PushID(tier);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", kHelldiverTiers[tier]);
-    ImGui::SameLine(tileOffset);
+    if (tileOffset + side <= available) ImGui::SameLine(tileOffset);
     const float tileX = ImGui::GetCursorPosX();
     const auto purchased = row.purchased[tier];
     auto& selected = row.selected[tier];
@@ -175,7 +174,7 @@ static void StratagemDetails(const SmrStratagemStatus& status, const SmrStratage
     }
 }
 
-void StratagemPanel(SmrStratagemStatus& status, bool pending)
+void StratagemPanel(SmrStratagemStatus& status, bool pending, float tileSide)
 {
     if (!status.configured)
     {
@@ -202,7 +201,7 @@ void StratagemPanel(SmrStratagemStatus& status, bool pending)
             ImGui::TextWrapped("%s", SmrExtraName(row.type));
             for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
                 if (row.first[tier])
-                    StratagemTier(status, row, static_cast<SmrHelldiverTier>(tier), pending, preview, hovered);
+                    StratagemTier(status, row, static_cast<SmrHelldiverTier>(tier), pending, tileSide, preview, hovered);
             ImGui::PopID();
         }
     }

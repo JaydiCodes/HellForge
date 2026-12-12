@@ -294,10 +294,6 @@ void ConfigFrame(float width, float height)
         HostConfigSharing();
         if (ShopButton(SMR_TEXT_SETTINGS_LAYOUT_BUTTON, true)) OpenLayout();
         ImGui::SameLine();
-        const uint32_t state = api->game_state(mod);
-        if (ShopButton(SMR_TEXT_SETTINGS_TEST_BLIPS, CanPreviewKillBlips(state))) RequestKillBlipPreview(state);
-        ImGui::SetItemTooltip(SMR_TEXT_SETTINGS_TEST_BLIPS_HELP);
-        ImGui::SameLine();
         ImGui::TextWrapped(SMR_TEXT_SETTINGS_CLOSE_HELP, LayoutKeyLabel());
         LayoutSaveStatus();
         ImGui::Separator();

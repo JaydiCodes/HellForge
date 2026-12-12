@@ -1,6 +1,5 @@
 #include "frontend_internal.h"
 #include "../../text/upgrades.h"
-#include <algorithm>
 
 namespace editorapp
 {
@@ -77,15 +76,12 @@ static void DrawPerkIcon(SmrHelldiverPerk perk, float side)
         ImGui::GetColorU32(ImGuiCol_Text), choice.abbreviation);
 }
 
-static SmrHelldiverPerk HelldiverPicker(const SmrHelldiverStatus& status, bool pending)
+static SmrHelldiverPerk HelldiverPicker(const SmrHelldiverStatus& status, bool pending, float side)
 {
     SmrHelldiverPerk preview = helldiverSelection;
     SmrHelldiverPerk hovered = SMR_PERK_NONE;
     const ImGuiStyle& style = ImGui::GetStyle();
     const float labelWidth = ImGui::CalcTextSize(SMR_TEXT_TIER_SUPER).x + style.ItemSpacing.x * 2;
-    const float fit = (ImGui::GetContentRegionAvail().x - labelWidth - 3 * style.ItemSpacing.x -
-        4 * style.CellPadding.x) / 4;
-    const float side = std::min(ImGui::GetFrameHeight() * 2.75f, fit);
     if (!ImGui::BeginTable("Helldiver tiers", 2, ImGuiTableFlags_SizingFixedFit)) return preview;
     ImGui::TableSetupColumn(SMR_TEXT_TIER_COLUMN, ImGuiTableColumnFlags_WidthFixed, labelWidth);
     ImGui::TableSetupColumn(SMR_TEXT_UPGRADES_COLUMN, ImGuiTableColumnFlags_WidthStretch);
@@ -139,10 +135,10 @@ static SmrHelldiverPerk HelldiverPicker(const SmrHelldiverStatus& status, bool p
     return hovered != SMR_PERK_NONE ? hovered : preview;
 }
 
-void HelldiverPanel(const SmrHelldiverStatus& status, bool pending)
+void HelldiverPanel(const SmrHelldiverStatus& status, bool pending, float tileSide)
 {
     ImGui::TextWrapped(SMR_TEXT_HELLDIVER_TIER_HELP);
-    const SmrHelldiverPerk preview = HelldiverPicker(status, pending);
+    const SmrHelldiverPerk preview = HelldiverPicker(status, pending, tileSide);
     const SmrHelldiverStatus current = SmrHelldiver(mod);
     const SmrHelldiverTier tier = SmrPerkTier(preview);
     const SmrHelldiverTuning* tuning = SmrGetHelldiverTuning(preview);
