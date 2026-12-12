@@ -1,6 +1,8 @@
-# JedsDead's UnBalance Pass v1.0.1: complete change list
+# JedsDead's UnBalance Pass v1.0.3: complete change list
 
 **From** shows the value before UnBalance Pass on game build 25480438. **Set to** shows the mod's setting, not the amount of change.
+
+For changes since the previous mod release, see the [1.0.3 changelog](CHANGELOG-1.0.3.md).
 
 Baseline values come from a session with UnBalance Pass disabled, supplemented by the mod's recorded pre-edit values and documented stock references.
 
@@ -9,7 +11,7 @@ Projectile, explosion, backpack, and mounted-gun changes are grouped with their 
 ## Content
 
 <!-- no toc -->
-- [JedsDead's UnBalance Pass v1.0.1: complete change list](#jedsdeads-unbalance-pass-v101-complete-change-list)
+- [JedsDead's UnBalance Pass v1.0.3: complete change list](#jedsdeads-unbalance-pass-v103-complete-change-list)
   - [Weapons](#weapons)
     - [AC-8 Autocannon](#ac-8-autocannon)
     - [APW-1 Anti-Materiel Rifle](#apw-1-anti-materiel-rifle)
@@ -645,9 +647,9 @@ Armory traits are displayed labels. Actual armor penetration is listed separatel
 | Heatsinks from supply | **6** | **1** |
 | Spare heatsinks | **2** | **1** |
 | Starting heatsinks | **2** | **1** |
-| Heavy burning on hit | No effect | Strength **0.1** |
+| Heavy Burning on hit | No effect | Strength **0.1** |
 | Acid Storm on hit | No effect | Strength **0.1** |
-| Fire panic on hit | No effect | Strength **0.1** |
+| Fire Panic on hit | No effect | Strength **0.1** |
 
 ### LAS-99 Quasar Cannon
 
@@ -876,8 +878,8 @@ Armory traits are displayed labels. Actual armor penetration is listed separatel
 |---|---|---|
 | Fire rate | **350** RPM | **650** RPM |
 | Capacity | **20** rounds | **40** rounds |
-| Explosion durable damage | **100** | **50** |
-| Explosion standard damage | **100** | **50** |
+| Impact explosion: durable damage | **100** | **50** |
+| Impact explosion: standard damage | **100** | **50** |
 
 ### PLAS-101 Purifier
 
@@ -1352,6 +1354,8 @@ See [B-100 Portable Hellbomb](#b-100-portable-hellbomb) for the shared detonatio
 | Time between bomb releases | **0.05** s | **0.1** s |
 
 ### Eagle Airstrike
+
+Uses the base game's bomb landing pattern.
 
 | Change | From | Set to |
 |---|---|---|
