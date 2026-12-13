@@ -1,8 +1,8 @@
-# JedsDead's UnBalance Pass v1.0.3: complete change list
+# JedsDead's UnBalance Pass v1.0.4: complete change list
 
 **From** shows the value before UnBalance Pass on game build 25480438. **Set to** shows the mod's setting, not the amount of change.
 
-For changes since the previous mod release, see the [1.0.3 changelog](CHANGELOG-1.0.3.md).
+For changes since the previous mod release, see the [1.0.4 changelog](CHANGELOG-1.0.4.md).
 
 Baseline values come from a session with UnBalance Pass disabled, supplemented by the mod's recorded pre-edit values and documented stock references.
 
@@ -11,7 +11,7 @@ Projectile, explosion, backpack, and mounted-gun changes are grouped with their 
 ## Content
 
 <!-- no toc -->
-- [JedsDead's UnBalance Pass v1.0.3: complete change list](#jedsdeads-unbalance-pass-v103-complete-change-list)
+- [JedsDead's UnBalance Pass v1.0.4: complete change list](#jedsdeads-unbalance-pass-v104-complete-change-list)
   - [Weapons](#weapons)
     - [AC-8 Autocannon](#ac-8-autocannon)
     - [APW-1 Anti-Materiel Rifle](#apw-1-anti-materiel-rifle)
@@ -185,6 +185,7 @@ Projectile, explosion, backpack, and mounted-gun changes are grouped with their 
     - [Blunt-Force Mitigation](#blunt-force-mitigation)
   - [Boosters](#boosters)
     - [Localization Confusion](#localization-confusion)
+    - [Sample Extricator](#sample-extricator)
     - [Surplus EAT Allocation](#surplus-eat-allocation)
   - [Status effects](#status-effects)
     - [Acid Storm](#acid-storm)
@@ -309,8 +310,8 @@ Armory traits are displayed labels. Actual armor penetration is listed separatel
 |---|---|---|
 | Armor penetration (direct hit) | **2** | **3** |
 | Armor penetration (large angle) | **2** | **1** |
-| Durable damage | **20** | **35** |
-| Standard damage | **80** | **100** |
+| Durable damage | **20** | **90** |
+| Standard damage | **80** | **90** |
 | First armory trait | Light armor penetration | Medium armor penetration |
 | Second armory trait | Suppressed | Removed |
 
@@ -2023,6 +2024,12 @@ The [Autocannon](#ac-8-autocannon) and [Belt-Fed Grenade Launcher](#gl-28-belt-f
 | Change | From | Set to |
 |---|---|---|
 | Encounter rate | **0.9**× | **0.75**× |
+
+### Sample Extricator
+
+| Change | From | Set to |
+|---|---|---|
+| Sample drop cap | **10** | **100** |
 
 ### Surplus EAT Allocation
 
