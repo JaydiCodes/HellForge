@@ -1,5 +1,6 @@
 TODO:
 - Use icons for upgrade buttons
+- Allow dynamic upgrades
 - Try to use NoesisGUI?
 - Extra mission rewards
   - Samples rewarded for
