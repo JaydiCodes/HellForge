@@ -38,8 +38,9 @@ static int ResumeReady(HfMod* mod, uintptr_t card)
     AcquireSRWLockShared(&shop_lock);
     unsigned total;
     SmrItemSet unpaid = UnpaidItems(&selected, &total);
+    const SmrItemSet stratagems = WithExtraStratagem(checkout_stratagems);
     int ready = SmrItemSetEqual(&selected, &ready_selection) && checkout_primary == ready_primary &&
-        ItemSetContains(&checkout_stratagems, &ready_stratagems) && !StratagemPicksAny(&stratagem_selected) &&
+        ItemSetContains(&stratagems, &ready_stratagems) && !StratagemPicksAny(&stratagem_selected) &&
         SmrItemSetEqual(&unpaid, &(SmrItemSet){0}) && !upgrade_selected &&
         !helldiver_selected[SMR_TIER_PLUS] && !helldiver_selected[SMR_TIER_ELITE] && !helldiver_selected[SMR_TIER_SUPER];
     ReleaseSRWLockShared(&shop_lock);

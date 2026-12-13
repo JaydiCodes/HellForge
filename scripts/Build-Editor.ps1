@@ -10,6 +10,7 @@
 # needs a GPU and a desktop to draw on, as on CI's hosted runners)
 # Usage: scripts/Build-Editor.ps1 -SpendMyResources [-Test]
 # Usage: scripts/Build-Editor.ps1 -UnbalancePass [-Test]
+# Standalone packages include all versioned changelogs beside the manifest.
 param([string]$Install,[switch]$Test,[switch]$SkipOverlayTest,[switch]$SpendMyResources,[switch]$UnbalancePass)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -30,6 +31,11 @@ function Copy-StandaloneModSources([string]$destination,[string[]]$folders) {
     if(Test-Path -LiteralPath $sourceOut){Remove-Item -LiteralPath $sourceOut -Recurse -Force}
     New-Item -ItemType Directory $sourceOut|Out-Null
     Copy-Item -LiteralPath $folders -Destination $sourceOut -Recurse
+}
+function Copy-StandaloneModChangelogs([string]$mod,[string]$destination) {
+    foreach($file in (Get-ChildItem -LiteralPath $mod -Filter 'CHANGELOG-*.md' -File)){
+        Copy-Item -LiteralPath $file.FullName -Destination $destination
+    }
 }
 function Build-OverlayTest {
     $minHook=$buildTools.MinHook
@@ -115,6 +121,7 @@ if($UnbalancePass){
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'hellforge-stats.json'),
         (Join-Path $mod 'README.md'),(Join-Path $mod 'change-list.md'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
     Copy-StandaloneModSources $out @($src,$frontend)
     Write-Output "Built standalone mod: $dll"
@@ -295,6 +302,7 @@ if($SpendMyResources){
     }
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
     Copy-StandaloneModSources $out @($src)
     Write-Output "Built standalone mod: $dll"
@@ -311,6 +319,9 @@ if($SpendMyResources){
             (Join-Path $mod 'test/checkout_frontend_test.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage @built `
             -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -o $checkoutTest
         if($LASTEXITCODE){throw 'The checkout frontend fixture did not compile.'}
+        # Keep screenshots available even if a later gameplay fixture fails.
+        & $checkoutTest (Join-Path $testOut 'destroyer-upgrades.bmp') '-' $out
+        if($LASTEXITCODE){throw 'The checkout frontend fixture failed.'}
         & $checkoutTest '--kill-audio' $out
         if($LASTEXITCODE){throw 'The kill reward audio fixture failed.'}
         $shopTest=Join-Path $testOut 'shop_test.exe'
@@ -375,8 +386,6 @@ if($SpendMyResources){
         } finally {
             Remove-Item -LiteralPath $fixture -Recurse -Force
         }
-        & $checkoutTest (Join-Path $testOut 'destroyer-upgrades.bmp') '-' $out
-        if($LASTEXITCODE){throw 'The checkout frontend fixture failed.'}
         Build-OverlayTest
         $oldD3D11=$env:HELLFORGE_EDITOR_TEST_D3D11
         $oldShop=$env:HELLFORGE_OVERLAY_TEST_SHOP

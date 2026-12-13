@@ -18,7 +18,7 @@
     "Non essential personnel from the Destroyer sectors are reassigned to manage an additional stratagem assignment. All sectors suffer a slight delay in efficiency."
 #define SMR_TEXT_ORBITAL_STATS "Equipped orbital cooldowns: %+.6g%%."
 #define SMR_TEXT_EAGLE_STATS "Eagle rearm: %.6g s. Call-in time: %+.6g s. Cooldown: %.6g s."
-#define SMR_TEXT_EXTRA_SLOT_STAT "One additional owned Stratagem."
+#define SMR_TEXT_EXTRA_SLOT_STAT "One additional owned Stratagem. If it has upgrades, pick them in the Stratagems tab."
 #define SMR_TEXT_EXTRA_SLOT_COOLDOWNS "All other stratagem equipped cooldowns: %+.6g%%."
 #define SMR_TEXT_DESTROYER_UNLIMITED_STATS "Equipped %s stratagems: %+.6g%% to cooldowns and unlimited uses."
 #define SMR_TEXT_DEFENSIVE_LOWER "defensive"

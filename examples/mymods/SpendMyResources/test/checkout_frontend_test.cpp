@@ -303,10 +303,15 @@ extern "C" void SmrMessage(char* text, size_t size)
 {
     snprintf(text, size, "Checkout fixture");
 }
+static size_t invoiceAccessRows;
 extern "C" int SmrShopItem(size_t i, SmrItem* item)
 {
-    if (i > 1 || !due) return 0;
-    *item = {i ? "MS-11 Solo Silo" : "R-36 Eruptor", i ? 2000u : 750u, 0, 0, 1};
+    if (!due || i >= 2 + invoiceAccessRows) return 0;
+    if (i >= 2)
+        *item = {"A restricted item with a long custom name that wraps within the invoice description column",
+            1250, 1, 0, 1};
+    else
+        *item = {i ? "MS-11 Solo Silo" : "R-36 Eruptor", i ? 2000u : 750u, 0, 0, 1};
     return 1;
 }
 extern "C" int SmrCurrencyItem(size_t i, SmrCurrency* item)
@@ -1408,6 +1413,8 @@ static int CurrencyIndexForUv(const ImVec2& uv)
     return -1;
 }
 
+static ImGuiWindow* PanelWindow();
+
 static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool exchange = false)
 {
     const UINT width = static_cast<UINT>(ImGui::GetIO().DisplaySize.x);
@@ -1450,6 +1457,12 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     }
     else Draw();
     CHECK(ImGui::GetDrawData()->TotalVtxCount > 0);
+    const bool purchase = !exchange && editorapp::checkoutPanel == editorapp::CheckoutPanel::Purchase;
+    const ImGuiTable* invoice = purchase ? ImGui::TableFindByID(PanelWindow()->GetID("Invoice")) : nullptr;
+    CHECK(!purchase || invoice);
+    const icons::Icon* requisitionIcon = icons::Find(icons::MOD, editorapp::kCurrencyIcons[REQUISITION_SLIPS]);
+    unsigned invoiceRequisitionIndices = 0;
+    float invoiceIconMinX = FLT_MAX, invoiceIconMaxX = -FLT_MAX;
     unsigned atlasIndices = 0, currencyIndices = 0, currencyByType[CURRENCY_COUNT] = {};
     const icons::Icon* stratagemLayers[] = {
         icons::Find(icons::STRATAGEM, kCustomIcon), icons::Find(icons::STRATAGEM_WHITE, kCustomIcon),
@@ -1466,15 +1479,28 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
                 {
                     unsigned vertex = list->IdxBuffer[command.IdxOffset + i] + command.VtxOffset;
                     CHECK(vertex < static_cast<unsigned>(list->VtxBuffer.Size));
-                    const ImVec2 uv = list->VtxBuffer[vertex].uv;
+                    const ImDrawVert& point = list->VtxBuffer[vertex];
+                    const ImVec2 uv = point.uv;
                     const int currency = CurrencyIndexForUv(uv);
                     if (currency >= 0) { ++currencyIndices; ++currencyByType[currency]; }
+                    if (invoice && requisitionIcon && currency == REQUISITION_SLIPS &&
+                        invoice->OuterRect.Contains(point.pos))
+                    {
+                        ++invoiceRequisitionIndices;
+                        if (uv.x == requisitionIcon->uv0.x)
+                        {
+                            invoiceIconMinX = std::min(invoiceIconMinX, point.pos.x);
+                            invoiceIconMaxX = std::max(invoiceIconMaxX, point.pos.x);
+                        }
+                    }
                     for (size_t layer = 0; layer < IM_ARRAYSIZE(stratagemLayers); ++layer)
                         if (const auto* icon = stratagemLayers[layer]; icon &&
                             uv.x >= icon->uv0.x && uv.x <= icon->uv1.x && uv.y >= icon->uv0.y && uv.y <= icon->uv1.y)
                             ++stratagemIndices[layer];
                 }
             }
+    if (purchase && requisitionIcon)
+        CHECK(invoiceRequisitionIndices == 18 && std::abs(invoiceIconMaxX - invoiceIconMinX) < 0.5f);
     if (exchange)
     {
         /* Each currency draws in the wallet row and the give and receive tiles: 3 quads of 6 indices. */
@@ -1484,7 +1510,8 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     else
     {
         const bool destroyer = editorapp::checkoutPanel == editorapp::CheckoutPanel::Destroyer;
-        const unsigned expectedIcons = destroyer ? (4 + 4 + 1) * 2 : 7;
+        const unsigned expectedIcons = destroyer ? (4 + 4 + 1) * 2 :
+            editorapp::checkoutPanel == editorapp::CheckoutPanel::Helldiver ? 7 : 0;
         const unsigned expectedGameIndices = (expectGameIcons ? expectedIcons * 6u : 0) + (destroyer ? 24u : 0);
         CHECK(stratagemIndices[0] == (destroyer ? 6u : 0) && stratagemIndices[1] == stratagemIndices[0]);
         CHECK(stratagemIndices[2] == (destroyer ? 6u : 0) && stratagemIndices[3] == stratagemIndices[2]);
@@ -1532,6 +1559,13 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     view->Release();
     target->Release();
     ImGui_ImplDX11_Shutdown();
+}
+
+static void SaveCheckoutTabScreenshot(const char* base, const char* suffix, bool expectGameIcons)
+{
+    if (!base) return;
+    const std::string path = std::string(base) + suffix;
+    SaveFrontendScreenshot(path.c_str(), expectGameIcons);
 }
 
 static ImGuiWindow* CheckoutWindow()
@@ -2071,8 +2105,7 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons, floa
     if (screenshot)
     {
         GImGui->NavId = 0;
-        const std::string path = std::string(screenshot) + ".helldiver.bmp";
-        SaveFrontendScreenshot(path.c_str(), expectGameIcons);
+        SaveCheckoutTabScreenshot(screenshot, ".helldiver.bmp", expectGameIcons);
     }
     PressModalButton("Review purchase");
     CHECK(editorapp::checkoutPanel == editorapp::CheckoutPanel::Purchase && !purchaseCalls);
@@ -2150,7 +2183,41 @@ static void CheckModalText(const char* text, const char* second, const char* thi
     ImGui::Render();
 }
 
-static void CheckEquipmentTab(float destroyerSide)
+static void CheckPurchaseInvoice(const char* screenshot, bool expectGameIcons)
+{
+    CheckModalText("Purchase invoice", "| R-36 Eruptor | 750 |", "| MS-11 Solo Silo | 2000 |");
+    CheckModalText("Restricted item access", "Mission upgrades", "Extra stratagem: Eagle Airstrike | 2000");
+    SaveCheckoutTabScreenshot(screenshot, ".invoice.bmp", expectGameIcons);
+
+    invoiceAccessRows = 12;
+    Draw();
+    CheckModalText("wraps within the invoice description column | Access ready |", nullptr, nullptr, "1250");
+    ImGuiWindow* panel = PanelWindow();
+    ImGuiWindow* window = CheckoutWindow();
+    CHECK(panel->ScrollMax.y > 0 && panel->Scroll.y == 0);
+    const auto purchaseRect = [window]()
+    {
+        BeginFrontendFrame();
+        GImGui->NavWindow = window;
+        GImGui->NavId = window->GetID("Purchase");
+        editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
+        CHECK(GImGui->NavIdIsAlive);
+        ImGui::Render();
+        return window->NavRectRel[ImGuiNavLayer_Main];
+    };
+    const ImRect before = purchaseRect();
+    CHECK(before.Min.y + window->Pos.y >= panel->Pos.y + panel->Size.y);
+    CHECK(before.Max.y + window->Pos.y <= window->InnerClipRect.Max.y && before.GetHeight() > 0);
+    ImGui::SetScrollY(panel, panel->ScrollMax.y);
+    const ImRect after = purchaseRect();
+    CHECK(panel->Scroll.y == panel->ScrollMax.y);
+    CHECK(after.Min.x == before.Min.x && after.Min.y == before.Min.y && !purchaseCalls);
+    ImGui::SetScrollY(panel, 0);
+    invoiceAccessRows = 0;
+    Draw();
+}
+
+static void CheckEquipmentTab(const char* screenshot, bool expectGameIcons, float destroyerSide)
 {
     PressModalButton("Equipment");
     CheckModalText("No upgrades available for your equipped primary.");
@@ -2172,6 +2239,7 @@ static void CheckEquipmentTab(float destroyerSide)
     CheckUpgradeTileSize(PressModalButton("FDI", true, SMR_TIER_SUPER), destroyerSide);
     PressModalButton("API", true, SMR_TIER_SUPER);
     CheckModalText("Selected for purchase: API", "Direct penetration: 5", "9 / 0", "5 / 0");
+    SaveCheckoutTabScreenshot(screenshot, ".equipment.bmp", expectGameIcons);
     PressModalButton("Review purchase");
     CheckModalText("R-4 Hyena - Super: API");
     PressModalButton("Equipment");
@@ -2204,7 +2272,7 @@ static void CheckEquipmentTab(float destroyerSide)
     Draw(0.20f);
 }
 
-static void CheckStratagemTab(float destroyerSide)
+static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, float destroyerSide)
 {
     stratagems.configured = stratagems.available = 1;
     PressModalButton("Stratagems");
@@ -2256,6 +2324,7 @@ static void CheckStratagemTab(float destroyerSide)
     sentry.type = HF_STRATAGEM_AG16_GATLING_SENTRY;
     sentry.first[SMR_TIER_PLUS] = sentry.last[SMR_TIER_PLUS] = SMR_STRAT_AMMO;
     sentry.first[SMR_TIER_ELITE] = sentry.last[SMR_TIER_ELITE] = SMR_STRAT_HEALTH;
+    SaveCheckoutTabScreenshot(screenshot, ".stratagems.bmp", expectGameIcons);
     const ImVec2 display = io.DisplaySize;
     io.DisplaySize.y = 320;
     const auto drawShortCheckout = [&] {
@@ -2538,9 +2607,10 @@ int main(int argc, char** argv)
     const float destroyerSide = PressModalButton("##Orbital Upgrade", true).GetWidth();
     CHECK(destroyerSide > 0);
     PressModalButton(" X ##Clear destroyer", true);
-    CheckHelldiverTab(argc >= 2 ? argv[1] : nullptr, expectGameIcons, destroyerSide);
-    CheckEquipmentTab(destroyerSide);
-    CheckStratagemTab(destroyerSide);
+    const char* screenshot = argc >= 2 ? argv[1] : nullptr;
+    CheckHelldiverTab(screenshot, expectGameIcons, destroyerSide);
+    CheckEquipmentTab(screenshot, expectGameIcons, destroyerSide);
+    CheckStratagemTab(screenshot, expectGameIcons, destroyerSide);
     ImGuiWindow* checkoutWindow = CheckoutWindow();
     const ImVec2 checkoutPos = checkoutWindow->Pos;
     const int opened = modalChanges;
@@ -2575,12 +2645,13 @@ int main(int argc, char** argv)
     PressModalButton("##Extra Stratagem Slot", true);
     CHECK(!upgrade.selected && !editorapp::destroyerExtra);
     PressExtraTile(HF_STRATAGEM_EAGLE_AIRSTRIKE);
-    if (argc >= 2) SaveFrontendScreenshot(argv[1], expectGameIcons);
+    if (screenshot) SaveFrontendScreenshot(screenshot, expectGameIcons);
     const ImRect select = PressModalButton("Review purchase");
     CHECK(select.Max.y > select.Min.y && select.Max.y + checkoutPos.y <= checkoutWindow->InnerClipRect.Max.y);
     CHECK(upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra == HF_STRATAGEM_EAGLE_AIRSTRIKE && !purchaseCalls);
     CheckModalText("Extra stratagem: Eagle Airstrike", "Extra Stratagem Slot", "Total due:");
     CheckModalText("4750", "50", "10");
+    CheckPurchaseInvoice(screenshot, expectGameIcons);
     PressModalButton("Destroyer");
     CheckModalText("Selected for purchase: Extra Stratagem Slot", "Selected: Eagle Airstrike");
     PressExtraTile(HF_STRATAGEM_EAGLE_500KG_BOMB);
@@ -2708,7 +2779,7 @@ int main(int argc, char** argv)
     }
     CHECK(ImGui::FindWindowByName("Spend My Resources - Currency Exchange"));
     CHECK(!automaticReady && !editorapp::shopOpen);
-    CheckExchangeControls(argc >= 2 ? argv[1] : nullptr);
+    CheckExchangeControls(screenshot);
     CHECK(ImGui::FindWindowByName("Spend My Resources - Currency Exchange")->Flags & ImGuiWindowFlags_NoMove);
     CHECK(!automaticReady && !editorapp::shopOpen);
     requested = true;

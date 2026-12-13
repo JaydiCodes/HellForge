@@ -198,14 +198,26 @@ static void UpdateCheckoutLoadout(SmrItemSet equipped, uint32_t primary, SmrItem
     checkout_primary = valid ? primary : 0;
 }
 
-/* Merge the extra under shop_lock so a new or removed upgrade changes the quote immediately. */
+/* Merge the extra under shop_lock so changing the Destroyer pick updates checkout immediately. */
+static uint32_t CheckoutExtraPick(void)
+{
+    return upgrade_selected == SMR_UPGRADE_EXTRA_SLOT || upgrade_purchased == SMR_UPGRADE_EXTRA_SLOT ? extra_pick : 0;
+}
+
+static SmrItemSet WithExtraStratagem(SmrItemSet equipped)
+{
+    const uint32_t extra = CheckoutExtraPick();
+    if (extra && extra <= SMR_VANILLA_STRATAGEM_MAX) SmrItemSetAdd(&equipped, extra);
+    return equipped;
+}
+
 static SmrItemSet WithExtraAccess(SmrItemSet equipped)
 {
-    if (extra_pick &&
-        (upgrade_selected == SMR_UPGRADE_EXTRA_SLOT || upgrade_purchased == SMR_UPGRADE_EXTRA_SLOT))
+    const uint32_t extra = CheckoutExtraPick();
+    if (extra)
         for (size_t i = 0; i < loadout_price_count; ++i)
             if (kLoadoutPrices[i].requisition && kLoadoutPrices[i].kind == PRICE_STRATAGEM &&
-                kLoadoutPrices[i].id == extra_pick)
+                kLoadoutPrices[i].id == extra)
             {
                 SmrItemSetAdd(&equipped, i);
                 return equipped;

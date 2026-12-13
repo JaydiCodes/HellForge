@@ -53,11 +53,13 @@ int main(int argc, char** argv)
         }
         const auto* routed = std::find_if(begin, end,
             [type](const AccessItem& price) { return price.kind == PRICE_STRATAGEM && price.id == type; });
+        // The catalogue's B-100 name labels the mission grant, not the selectable backpack.
+        const uint32_t shopType = type == HF_STRATAGEM_B100_PORTABLE_HELLBOMB ? HF_STRATAGEM_HELLBOMB_BACKPACK : type;
         for (const auto* price = begin; price != end; ++price)
         {
-            if (price->kind == PRICE_STRATAGEM && name == price->name && price->id != type)
+            if (price->kind == PRICE_STRATAGEM && name == price->name && price->id != shopType)
             {
-                printf("FAIL \"%s\": stratagem ID %u, expected %u.\n", price->name, price->id, type);
+                printf("FAIL \"%s\": stratagem ID %u, expected %u.\n", price->name, price->id, shopType);
                 ++mismatches;
             }
             if (price->kind != PRICE_WEAPON || (name != price->name && (!stable || price->id != stable))) continue;

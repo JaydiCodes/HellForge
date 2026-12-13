@@ -1,12 +1,124 @@
 #include "frontend_internal.h"
 #include "../../text/checkout.h"
 #include <algorithm>
+#include <vector>
 
 namespace editorapp
 {
 CheckoutPanel checkoutPanel;
 float tabIndicator;
 UpgradeDetailViews upgradeDetailViews;
+
+static void AlignInvoiceAmount(float width)
+{
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - width));
+}
+
+static void InvoiceSection(const char* title)
+{
+    ImGui::TableNextRow();
+    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(kSurface));
+    ImGui::TableSetColumnIndex(0);
+    ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+    ImGui::TextWrapped("%s", title);
+    ImGui::PopStyleColor();
+}
+
+static void InvoiceLine(const std::string& description, const unsigned price[CURRENCY_COUNT],
+    const char* status = SMR_TEXT_NO_CHARGE, const char* extra = nullptr)
+{
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::TextWrapped("%s", description.c_str());
+    if (extra)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped(SMR_TEXT_EXTRA_STRATAGEM_FORMAT, extra);
+        ImGui::PopStyleColor();
+    }
+    ImGui::TableSetColumnIndex(1);
+    bool charged = false;
+    for (size_t currency : kUpgradeCurrencies)
+        if (price[currency])
+        {
+            const std::string amount = std::to_string(price[currency]);
+            DrawCurrencyIcon(currency);
+            AlignInvoiceAmount(ImGui::CalcTextSize(amount.c_str()).x);
+            ImGui::TextUnformatted(amount.c_str());
+            charged = true;
+        }
+    if (!charged)
+    {
+        AlignInvoiceAmount(ImGui::CalcTextSize(status).x);
+        ImGui::TextDisabled("%s", status);
+    }
+}
+
+static void PurchaseInvoice(const SmrDestroyerStatus& upgrade, const SmrHelldiverStatus& helldiver,
+    const SmrEquipmentStatus& equipment, const SmrStratagemStatus& stratagems, bool upgrades)
+{
+    std::vector<SmrItem> items;
+    SmrItem item;
+    for (size_t i = 0; SmrShopItem(i, &item); ++i)
+        if (item.selected) items.push_back(item);
+    if (items.empty() && !upgrades) return;
+
+    ImGui::TextUnformatted(SMR_TEXT_INVOICE);
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(UiPixels(8), UiPixels(5)));
+    if (ImGui::BeginTable("Invoice", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX))
+    {
+        const float currencyWidth = UiPixels(kCurrencyIconSize) + ImGui::GetStyle().ItemInnerSpacing.x +
+            ImGui::CalcTextSize("0000000000").x;
+        const float amountWidth = std::max({currencyWidth,
+            ImGui::CalcTextSize(SMR_TEXT_ACCESS_READY).x, ImGui::CalcTextSize(SMR_TEXT_NO_CHARGE).x,
+            ImGui::CalcTextSize(SMR_TEXT_INVOICE_AMOUNT).x});
+        ImGui::TableSetupColumn(SMR_TEXT_INVOICE_ITEM, ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn(SMR_TEXT_INVOICE_AMOUNT, ImGuiTableColumnFlags_WidthFixed, amountWidth);
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextUnformatted(SMR_TEXT_INVOICE_ITEM);
+        ImGui::TableSetColumnIndex(1);
+        AlignInvoiceAmount(ImGui::CalcTextSize(SMR_TEXT_INVOICE_AMOUNT).x);
+        ImGui::TextUnformatted(SMR_TEXT_INVOICE_AMOUNT);
+
+        if (!items.empty()) InvoiceSection(SMR_TEXT_PURCHASE_RESTRICTED_ACCESS);
+        for (const auto& selected : items)
+        {
+            unsigned itemPrice[CURRENCY_COUNT] = {};
+            if (!selected.access) itemPrice[REQUISITION_SLIPS] = selected.price;
+            InvoiceLine(selected.name, itemPrice, selected.access ? SMR_TEXT_ACCESS_READY : SMR_TEXT_NO_CHARGE);
+        }
+        if (upgrades) InvoiceSection(SMR_TEXT_INVOICE_UPGRADES);
+        if (const auto* tuning = SmrGetUpgradeTuning(upgrade.selected))
+            InvoiceLine(UpgradeName(upgrade.selected), tuning->price, SMR_TEXT_NO_CHARGE,
+                upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra_name[0] ? upgrade.extra_name : nullptr);
+        for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
+            if (const auto* tuning = SmrGetHelldiverTuning(helldiver.selected[tier]))
+                InvoiceLine(std::string(kHelldiverTiers[tier]) + ": " + PerkName(helldiver.selected[tier]), tuning->price);
+        for (const auto& row : equipment.tiers)
+            if (row.selected)
+            {
+                const auto& choice = row.group->choices[row.selected - 1];
+                InvoiceLine(std::string(row.group->weapon) + " - " + kHelldiverTiers[row.group->tier] + ": " +
+                    choice.title, choice.price);
+            }
+        for (size_t i = 0; i < stratagems.count; ++i)
+        {
+            const auto& row = stratagems.rows[i];
+            for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+                if (const SmrStratagemEffect effect = row.selected[tier])
+                {
+                    unsigned itemPrice[CURRENCY_COUNT];
+                    for (size_t currency : kUpgradeCurrencies)
+                        itemPrice[currency] = SmrStratagemPrice(&stratagems.tuning, row.config_index, tier, effect, currency);
+                    InvoiceLine(std::string(SmrExtraName(row.type)) + " - " + kHelldiverTiers[tier] + ": " +
+                        StratagemEffectName(effect), itemPrice);
+                }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+}
 
 static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_COUNT])
 {
@@ -29,46 +141,14 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_PURCHASE_NOT_ENOUGH_REQ);
     }
     else ImGui::TextDisabled(SMR_TEXT_PURCHASE_REQ_UNAVAILABLE);
-    ImGui::Separator();
-    SmrItem item;
-    bool listed = false;
-    for (size_t i = 0; SmrShopItem(i, &item); ++i)
+    ImGui::Spacing();
+    const bool upgrades = upgrade.selected || perks;
+    PurchaseInvoice(upgrade, helldiver, equipment, stratagems, upgrades);
+    if (upgrades)
     {
-        if (!item.selected) continue;
-        if (!listed) ImGui::TextUnformatted(SMR_TEXT_PURCHASE_RESTRICTED_ACCESS);
-        listed = true;
-        if (item.access) ImGui::TextWrapped(SMR_TEXT_ACCESS_READY_FORMAT, item.name);
-        else
-        {
-            ImGui::TextWrapped("%s -", item.name);
-            ImGui::SameLine();
-            DrawCurrencyAmount(REQUISITION_SLIPS, item.price);
-        }
-    }
-    if (upgrade.selected || perks)
-    {
-        ImGui::Separator();
-        if (upgrade.selected) ImGui::TextUnformatted(UpgradeName(upgrade.selected));
-        if (upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra_name[0])
-            ImGui::TextWrapped(SMR_TEXT_EXTRA_STRATAGEM_FORMAT, upgrade.extra_name);
-        for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
-            if (helldiver.selected[tier])
-                ImGui::TextWrapped("%s: %s", kHelldiverTiers[tier], PerkName(helldiver.selected[tier]));
-        for (const auto& row : equipment.tiers)
-            if (row.selected)
-                ImGui::TextWrapped("%s - %s: %s", row.group->weapon, kHelldiverTiers[row.group->tier],
-                    row.group->choices[row.selected - 1].title);
-        for (size_t i = 0; i < stratagems.count; ++i)
-        {
-            const auto& row = stratagems.rows[i];
-            for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
-                if (row.selected[tier])
-                    ImGui::TextWrapped("%s - %s: %s", SmrExtraName(row.type), kHelldiverTiers[tier],
-                        StratagemEffectName(row.selected[tier]));
-        }
-        ImGui::TextUnformatted(SMR_TEXT_COST);
-        ImGui::SameLine();
-        UpgradeCostValues(price, upgrade.balance);
+        ImGui::Spacing();
+        ImGui::TextDisabled(SMR_TEXT_INVOICE_UPGRADE_BALANCE);
+        UpgradeCostValues(price, upgrade.balance, true);
     }
 }
 

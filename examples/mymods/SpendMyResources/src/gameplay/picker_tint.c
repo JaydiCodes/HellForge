@@ -2,7 +2,8 @@ enum {
     PICKER_FRAME = 0x18D5650, BRIEFING_PICKER_FRAME_RETURN = 0x1468707, PICKER_SET_COLOUR = 0x1448690,
     PICKER_SET_OPACITY = 0x1448AD0, PICKER_SET_IMAGE = 0x1450160, PICKER_REQ_SPRITE = 0x32E51B0,
     PICKER_WRAPPER_LIST = 0x6D0,
-    PICKER_VISIBLE_ROWS = 0x91F0C, PICKER_LIST_KIND = 0x92FC4, PICKER_STRATAGEM_KIND = 3,
+    PICKER_VISIBLE_ROWS = 0x91F0C, PICKER_LIST_KIND = 0x92FC4,
+    PICKER_WEAPON_KIND = 0, PICKER_THROWABLE_KIND = 1, PICKER_STRATAGEM_KIND = 3,
     PICKER_ROW_START = 0xB00, PICKER_ROW_STRIDE = 0xAED0, PICKER_ROW_TILES = 0xAEB4,
     PICKER_TILE_START = 0x110, PICKER_TILE_STRIDE = 0x2B68, PICKER_TILE_KEY = 0x2B5C,
     PICKER_TILE_BORDER = 0xE68, PICKER_ELEMENT_RGB = 0x48,
@@ -16,6 +17,7 @@ static const uint64_t picker_native_corner_image = UINT64_C(0x75D1636987E353DF);
 
 typedef struct PickerTintTile {
     uint32_t key;
+    PriceKind kind;
     SmrItemSet matches;
     int applied, badge_applied;
 } PickerTintTile;
@@ -29,7 +31,7 @@ static uint64_t picker_req_sprite;
 static uintptr_t picker_tint_list, picker_tint_inventory;
 static PickerTintTile picker_tints[PICKER_MAX_ROWS][PICKER_MAX_TILES];
 static int picker_tint_warned, picker_tint_open_logged, picker_tint_applied_logged;
-static int picker_badge_applied_logged;
+static int picker_badge_applied_logged, picker_tint_equipment;
 
 static int UpdatePickerBadge(const HfApi* api, uintptr_t tile, PickerTintTile* state, int priced)
 {
@@ -71,27 +73,28 @@ static int UpdatePickerBadge(const HfApi* api, uintptr_t tile, PickerTintTile* s
         if (api->read(corner + PICKER_IMAGE_RESOURCE, &resource, sizeof resource) || resource != picker_req_sprite ||
             api->read(corner + PICKER_ELEMENT_OPACITY, &opacity, sizeof opacity) || opacity != badge_opacity) return 0;
         picker_badge_applied_logged = 1;
-        api->log(picker_tint_mod, "Priced stratagem highlight: set the native corner image to Requisition.");
+        api->log(picker_tint_mod, "Priced gear highlight: set the native corner image to Requisition.");
     }
     return 1;
 }
 
 static int TintPickerTile(const HfApi* api, uintptr_t tile, PickerTintTile* state, uintptr_t inventory,
-    const SmrItemSet* prices)
+    PriceKind kind, const SmrItemSet* prices)
 {
     uint32_t key = 0;
     int readable = !inventory || !api->read(tile + PICKER_TILE_KEY, &key, sizeof key);
     if (!readable) key = 0;
-    if (key != state->key)
+    if (key != state->key || (key && kind != state->kind))
     {
         uint32_t item;
         state->key = 0;
-        if (key && PickerItemId(api, inventory, key, PRICE_STRATAGEM, &item))
+        if (key && PickerItemId(api, inventory, key, kind, &item))
         {
             state->matches = (SmrItemSet){0};
             for (size_t i = 0; i < loadout_price_count; ++i)
-                if (PickerPriceMatches(api, &kLoadoutPrices[i], PRICE_STRATAGEM, item))
+                if (PickerPriceMatches(api, &kLoadoutPrices[i], kind, item))
                     SmrItemSetAdd(&state->matches, i);
+            state->kind = kind;
             state->key = key;
         }
         else if (key) readable = 0;
@@ -127,7 +130,7 @@ static int TintPickerTile(const HfApi* api, uintptr_t tile, PickerTintTile* stat
         if (!still_tinted && (api->read(border + PICKER_ELEMENT_RGB, rgba, sizeof rgba) ||
             memcmp(rgba, amber, sizeof amber) != 0 || !(rgba[3] > 0.0f))) return 0;
         picker_tint_applied_logged = 1;
-        api->log(picker_tint_mod, "Priced stratagem highlight: applied amber to the first visible idle tile border.");
+        api->log(picker_tint_mod, "Priced gear highlight: applied amber to the first visible idle tile border.");
     }
     return readable;
 }
@@ -141,22 +144,25 @@ static void TintBriefingPicker(uintptr_t list)
         picker_tint_list = list;
     }
     uint32_t kind, rows = 0;
+    int readable = !api->read(list + PICKER_LIST_KIND, &kind, sizeof kind);
+    int equipment = readable && picker_tint_equipment && (kind == PICKER_WEAPON_KIND || kind == PICKER_THROWABLE_KIND);
+    int supported = readable && (equipment || kind == PICKER_STRATAGEM_KIND);
+    PriceKind price_kind = equipment ? PRICE_WEAPON : PRICE_STRATAGEM;
     SmrItemSet prices = {0};
     AcquireSRWLockShared(&shop_lock);
-    int enabled = !shop_failed && ContentCatalogueReady();
+    int enabled = supported && !shop_failed && ContentCatalogueReady();
     if (enabled)
         for (size_t i = 0; i < loadout_price_count; ++i)
-            if (kLoadoutPrices[i].kind == PRICE_STRATAGEM && kLoadoutPrices[i].requisition)
+            if (kLoadoutPrices[i].kind == price_kind && kLoadoutPrices[i].requisition)
                 SmrItemSetAdd(&prices, i);
     ReleaseSRWLockShared(&shop_lock);
-    int readable = !api->read(list + PICKER_LIST_KIND, &kind, sizeof kind);
-    if (readable && kind == PICKER_STRATAGEM_KIND && enabled)
+    if (enabled)
         readable = !api->read(list + PICKER_VISIBLE_ROWS, &rows, sizeof rows) && rows <= PICKER_MAX_ROWS;
     if (!readable) rows = 0;
     if (rows && !picker_tint_open_logged)
     {
         picker_tint_open_logged = 1;
-        api->log(picker_tint_mod, "Priced stratagem highlight: found the active briefing picker.");
+        api->log(picker_tint_mod, "Priced gear highlight: found the active briefing picker.");
     }
     uintptr_t inventory = rows ? Inventory(api) : 0;
     if (rows && !inventory) readable = 0;
@@ -175,14 +181,14 @@ static void TintBriefingPicker(uintptr_t list)
             if (inventory != picker_tint_inventory) state->key = 0;
             if (i < count || state->key || state->applied || state->badge_applied)
                 readable &= TintPickerTile(api, at + PICKER_TILE_START + i * PICKER_TILE_STRIDE, state,
-                    i < count ? inventory : 0, &prices);
+                    i < count ? inventory : 0, price_kind, &prices);
         }
     }
     picker_tint_inventory = inventory;
     if (!readable && !picker_tint_warned)
     {
         picker_tint_warned = 1;
-        api->log(picker_tint_mod, "Priced stratagem highlight: could not verify a briefing tile or its colour.");
+        api->log(picker_tint_mod, "Priced gear highlight: could not verify a briefing tile or its colour.");
     }
 }
 
@@ -237,14 +243,19 @@ static void InitPickerTint(HfMod* mod)
         !api->code_matches(game_base + PICKER_SET_COLOUR, "48 89 5C 24 10 48 89 6C 24 18 56 57 41 57 48 83 EC 20 F3 0F 10 41 48 48 8B F2") ||
         !api->code_matches(game_base + EXTRA_TABLE_LEA, "4C 8D 05"))
     {
-        api->log(mod, "Priced stratagem highlight unavailable: native briefing code does not match the reviewed build.");
+        api->log(mod, "Priced gear highlight unavailable: native briefing code does not match the reviewed build.");
         return;
     }
     picker_tint_mod = mod;
     picker_set_colour = (HfFn_SetElementColour)(game_base + PICKER_SET_COLOUR);
+    picker_tint_equipment = api->code_matches(game_base + 0x146F169, "48 8D B7 50 28 0D 00") &&
+        api->code_matches(game_base + 0x146F1B5, "8B 97 1C 28 00 00 48 8B CE E8 9D 81 46 00") &&
+        api->code_matches(game_base + 0x18D772B, "45 33 ED 41 B8 FF FF FF FF 41 8B D5 41 83 FF 04 48 8B CB 0F 94 C2 E8 8A 92 FF FF");
+    if (!picker_tint_equipment)
+        api->log(mod, "Priced weapon and throwable highlights unavailable: native equipment picker does not match the reviewed build.");
     InitPickerBadge(mod);
     if (api->hook(mod, game_base + PICKER_FRAME, (void*)UpdatePickerTint, (void**)&picker_frame))
-        api->log(mod, "Priced stratagem highlight unavailable: could not hook the briefing picker update.");
+        api->log(mod, "Priced gear highlight unavailable: could not hook the briefing picker update.");
     else
-        api->log(mod, "Priced stratagem highlight installed for the local briefing picker.");
+        api->log(mod, "Priced gear highlight installed for the local briefing picker.");
 }

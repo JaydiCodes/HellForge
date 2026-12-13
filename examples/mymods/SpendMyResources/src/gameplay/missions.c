@@ -47,7 +47,7 @@ static int LogLoadout(HfMod* mod, uintptr_t loadout, const char* when)
     FinishEquipment(mod, weapons[0], 0);
     ApplyEquipment(mod, weapons[0], 0);
     deployed_primary_verified = 1;
-    ApplyStratagems(mod, loadout, stratagems, count, 0);
+    ApplyStratagems(mod, loadout, stratagems, count, 0, 0);
     return 1;
 }
 
@@ -114,6 +114,8 @@ static void ExtraSlotTick(HfMod* mod, float dt)
         return;
     }
     extra_deployment.finished = 1;
+    const uintptr_t granted_slot = context.loadout + STRATAGEM_SLOTS + (context.count + added - 1) * STRATAGEM_STRIDE;
+    ApplyStratagems(mod, context.loadout, &type, 1, 0, granted_slot);
     const uint32_t nothing[3] = {0};
     TrackSelectedAccess(mod, nothing, &type, 1);
     api->log(mod, "Extra Stratagem Slot active: %s%s (mission entries %u -> %u).",
@@ -131,7 +133,7 @@ static void UpgradeStateChanged(HfMod* mod, const HfStateEvent* event, void* use
         uint32_t weapons[3];
         if (ReadWeapons(HF_API(mod), loadout, weapons)) ApplyEquipment(mod, weapons[0], 1);
         uint32_t picks[MAX_STRATAGEMS], slots;
-        if (ReadStratagems(HF_API(mod), loadout, picks, &slots)) ApplyStratagems(mod, loadout, picks, slots, 1);
+        if (ReadStratagems(HF_API(mod), loadout, picks, &slots)) ApplyStratagems(mod, loadout, picks, slots, 1, 0);
     }
     else if (event->from == HF_STATE_PREPARE_MISSION && event->to != HF_STATE_MISSION)
     {

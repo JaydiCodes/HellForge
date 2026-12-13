@@ -124,9 +124,8 @@ static void UpdateShop(HfMod* mod, float dt)
     uint32_t primary = 0;
     int selection_read = ReadEquippedItems(mod, &equipped, &primary, &stratagems);
     int checking_upgrades = selection_read && api->game_state(mod) == HF_STATE_SHIP;
-    int railcannon_ready = checking_upgrades && SmrItemSetHas(&stratagems, HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) &&
-        RailcannonAvailable(mod);
-    const SmrItemSet eagle_ready = checking_upgrades ? EagleCheckoutTypes(mod, &stratagems) : (SmrItemSet){0};
+    int railcannon_ready = checking_upgrades && RailcannonAvailable(mod);
+    const SmrItemSet eagle_ready = checking_upgrades ? EagleCheckoutTypes(mod) : (SmrItemSet){0};
     unsigned balance = 0;
     int ready = manager && ItemRecord(api, manager, REQUISITION, &balance);
     AcquireSRWLockExclusive(&shop_lock);

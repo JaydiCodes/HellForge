@@ -47,6 +47,8 @@ SmrDestroyerStatus SmrDestroyer(HfMod* mod)
     return status;
 }
 
+static void PruneStratagemSelection(void);
+
 int SmrSelectUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra)
 {
     int on_ship = HF_API(mod)->game_state(mod) == HF_STATE_SHIP;
@@ -60,6 +62,7 @@ int SmrSelectUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra)
     {
         upgrade_selected = upgrade;
         SetExtraSelection(choice);
+        PruneStratagemSelection();
     }
     ReleaseSRWLockExclusive(&shop_lock);
     if (!allowed) ShopMessage(mod, SMR_TEXT_DESTROYER_SELECTION_UNAVAILABLE);

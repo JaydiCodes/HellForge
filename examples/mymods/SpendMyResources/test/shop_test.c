@@ -1863,16 +1863,40 @@ static void TestExtraEagle(void)
 {
     const uint32_t eagle = HF_STRATAGEM_EAGLE_500KG_BOMB, credit_id = kCurrencies[FORGE_CREDITS].id;
     const size_t bomb = PriceIndex("Eagle 500kg Bomb");
+    const int was_listening = eagle_listening;
+    eagle_listening = 1;
     ResetExchange();
     Pick(HF_ITEM_AR23_LIBERATOR, HF_STRATAGEM_ORBITAL_PRECISION_STRIKE);
     RefreshExtraOptions(&mod);
-    OpenCheckout();
-    CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, eagle));
     Tick();
+    OpenCheckout();
+    CHECK(!SmrStratagems().count);
+    CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, eagle));
+    SmrStratagemStatus status = SmrStratagems();
+    CHECK(status.count == 1 && status.rows[0].type == eagle && status.rows[0].eagle_repeat_available);
+    CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE));
+    CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, HF_STRATAGEM_MS11_SOLO_SILO));
+    CHECK(!SmrStratagems().count);
+    CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, eagle));
+    status = SmrStratagems();
+    CHECK(status.count == 1 && status.rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_NONE);
+    CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE));
     CHECK(BuyCheckout());
     Tick();
     CHECK(SmrCheckoutComplete() && upgrade_purchased == SMR_UPGRADE_EXTRA_SLOT && access[bomb] &&
-        Amount(REQUISITION) == 7500 && Amount(credit_id) == 50);
+        Amount(REQUISITION) == 7500 && Amount(credit_id) == 50 && Amount(kCurrencies[RARE_SAMPLES].id) == 90);
+    CHECK(ResumeReady(&mod, (uintptr_t)PickerCard()));
+    CHECK(SmrStratagems().rows[0].purchased[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    OpenCheckout();
+    CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT) && BuyCheckout());
+    package_state = 0;
+    Tick();
+    CHECK(!SmrCheckoutComplete() && Amount(kCurrencies[SUPER_SAMPLES].id) == 50);
+    package_state = HF_PACKAGE_RESIDENT;
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(SmrCheckoutComplete() && ResumeReady(&mod, (uintptr_t)PickerCard()) &&
+        Amount(credit_id) == 50 && Amount(kCurrencies[SUPER_SAMPLES].id) == 45);
     SmrFinishCheckout(0);
 
     game_state = HF_STATE_MISSION;
@@ -1898,6 +1922,7 @@ static void TestExtraEagle(void)
         Put32(history + LOADOUT + STRATAGEM_COUNT, count);
         const int calls = grant_calls;
         MissionStart(&mod, NULL, NULL);
+        CHECK(second_eagle_uses == 2);
         for (int tick = 0; tick < 4; ++tick) ExtraSlotTick(&mod, 1);
         CHECK(!memcmp(initial, slots, count * sizeof initial[0]));
         uint32_t picks[MAX_STRATAGEMS], after;
@@ -1908,16 +1933,22 @@ static void TestExtraEagle(void)
             if (!cases[i].has_rearm) CHECK(picks[count] == HF_STRATAGEM_EAGLE_REARM);
             ExtraGrantEntry granted;
             memcpy(&granted, slots + (after - 1) * sizeof granted, sizeof granted);
-            CHECK(granted.uses == 2 && granted.mission_grant == 1);
+            const unsigned uses = cases[i].has_rearm ? 2 : 3;
+            CHECK(granted.uses == uses && granted.mission_grant == 1 && second_eagle_uses == uses);
+            CHECK(second_eagle_call_in == (cases[i].has_rearm ? 4 : 6));
+            CHECK(eagle_delay[eagle] == (cases[i].has_rearm ? 0 : 750));
             CHECK(second_eagle_cooldown == 11 && rearm_cooldown == 132 && upgraded_count == 3 + cases[i].has_rearm);
         }
         else CHECK(grant_calls == calls && !upgraded_count && !deployed_access[bomb]);
         MissionEnd(&mod, NULL, NULL);
-        CHECK(second_eagle_cooldown == 10 && rearm_cooldown == 120 && !upgraded_count);
+        CHECK(second_eagle_cooldown == 10 && rearm_cooldown == 120 && !upgraded_count && second_eagle_uses == 2);
+        CHECK(second_eagle_call_in == 4 && !eagle_delay[eagle]);
+        CHECK(StratagemPicksAny(&stratagem_purchased) == !cases[i].added);
         CHECK(cases[i].added ? !upgrade_purchased && !extra_pick && !access[bomb] :
             upgrade_purchased == SMR_UPGRADE_EXTRA_SLOT && extra_pick == eagle && access[bomb]);
     }
-    puts("PASS extra Eagles: checkout, two-entry capacity, shared Rearm reuse, stock charges, and cooldown cleanup");
+    eagle_listening = was_listening;
+    puts("PASS extra Eagles: upgrade checkout, capacity, shared Rearm, starting charges, and cleanup");
 }
 
 static void TestStratagems(void)
@@ -2274,6 +2305,7 @@ static void TestExtraSlot(void)
     PutPointer(EXTRA_HUD, hud);
     PutPointer(EXTRA_OWNER, history);
     Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
+    uint64_t eagle_payload = 1;
     HfStratagemSettings rows[] = {
         {.type = type, .stable_id = 1, .code_length = 6, .uses = 3, .delivery = 2, .package = 0x2947AFE42093062Full,
             .hud_type = HUD_SUPPORT},
@@ -2282,7 +2314,7 @@ static void TestExtraSlot(void)
         {.type = HF_STRATAGEM_AG16_GATLING_SENTRY, .stable_id = 4, .code_length = 5, .uses = UINT32_MAX,
             .delivery = 2, .hud_type = HUD_DEFENSIVE},
         {.type = HF_STRATAGEM_EAGLE_500KG_BOMB, .stable_id = 5, .code_length = 5, .uses = 2, .delivery = DELIVERY_EAGLE,
-            .package = 0x9BC33B7058A2BD5Aull},
+            .package = 0x9BC33B7058A2BD5Aull, .payload = (uintptr_t)&eagle_payload, .payload_count = 1},
         {.type = HF_STRATAGEM_EAGLE_REARM, .stable_id = 6, .code_length = 4, .uses = UINT32_MAX, .delivery = DELIVERY_REARM},
         {.type = HF_STRATAGEM_EAGLE_STRAFING_RUN, .stable_id = 7, .code_length = 4, .uses = 4, .delivery = DELIVERY_EAGLE,
             .package = 0x2C26BC4C6592FA14ull},
@@ -2402,6 +2434,8 @@ static void TestExtraSlot(void)
     TestModdedExtraSlot();
     memset(&extra_native, 0, sizeof extra_native);
     api.load_package = NULL;
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i)
+        PutPointer(0x5000 + rows[i].type * sizeof(uintptr_t), NULL);
     ResetExchange();
     free(hud);
     puts("PASS extra slot: eligible picks and checkout, asset gate, single append, native limits, and mission cleanup");
@@ -2461,7 +2495,7 @@ static void TestExpandedCatalog(void)
         {HF_STRATAGEM_AAC8_AUTOCANNON_SENTRY, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "A/AC-8 Autocannon Sentry"},
         {HF_STRATAGEM_AM12_MORTAR_SENTRY, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "A/M-12 Mortar Sentry"},
         {HF_STRATAGEM_EAT12_ANTITANK_EMPLACEMENT, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "E/AT-12 Anti-Tank Emplacement"},
-        {HF_STRATAGEM_B100_PORTABLE_HELLBOMB, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "B-100 Portable Hellbomb"},
+        {HF_STRATAGEM_HELLBOMB_BACKPACK, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "B-100 Portable Hellbomb"},
         {HF_STRATAGEM_BMD_C4_PACK, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "B/MD C4 Pack"},
         {HF_STRATAGEM_M103_SUPPLY_FRV, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "M-103 Supply FRV"},
         {HF_STRATAGEM_TD220_BASTION_MK_XVI, PRICE_STRATAGEM, STRATAGEM_SLOTS, 500, "TD-220 Bastion MK XVI"},
@@ -2548,6 +2582,33 @@ static void TestExpandedCatalog(void)
     wallet_writes = 0;
     printf("PASS expanded catalogue: all %u restrictions gate Ready, deduct once, grant access and expire; seven-item checkout costs 3500\n",
         (unsigned)PRICE_COUNT);
+}
+
+static void TestAdditionalEquipmentPrices(void)
+{
+    const struct { uint32_t id; unsigned slot; const char* name; } items[] = {
+        {HF_ITEM_CQC2, WEAPON_STRIDE, "CQC-2 Saber"},
+        {HF_ITEM_CQC5, WEAPON_STRIDE, "CQC-5 Combat Hatchet"},
+        {HF_ITEM_CQC30, WEAPON_STRIDE, "CQC-30 Stun Baton"},
+        {HF_ITEM_CQC42, WEAPON_STRIDE, "CQC-42 Machete"},
+        {HF_ITEM_LAS58, WEAPON_STRIDE, "LAS-58 Talon"},
+        {HF_ITEM_TED63, 2 * WEAPON_STRIDE, "TED-63 Dynamite"}
+    };
+    for (size_t i = 0; i < sizeof items / sizeof items[0]; ++i)
+    {
+        const size_t index = PriceIndex(items[i].name);
+        CHECK(index < PRICE_COUNT);
+        Pick(HF_ITEM_AR23_LIBERATOR, 0);
+        Put32(history + LOADOUT + items[i].slot, items[i].id);
+        SmrLoadoutQuote quote;
+        CHECK(SmrQuoteLoadout(&mod, &quote) && quote.count == 0 && quote.total == 0);
+        kLoadoutPrices[index].requisition = 250;
+        CHECK(SmrQuoteLoadout(&mod, &quote) && quote.count == 1 && quote.total == 250 &&
+            !strcmp(quote.items[0].name, items[i].name) && quote.items[0].due == 250);
+        kLoadoutPrices[index].requisition = 0;
+    }
+    Pick(HF_ITEM_AR23_LIBERATOR, 0);
+    puts("PASS additional equipment: free picks add no charge, and custom prices appear in checkout.");
 }
 
 static void TestModdedLoadoutItem(void)
@@ -3350,7 +3411,8 @@ static void TestRailcannon(void)
     puts("PASS Railcannon: co-op checkout, local throwers only, delayed calls, no recursion, mission cleanup.");
 }
 
-static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_price, uint32_t machine_gun_key)
+static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_price, uint32_t machine_gun_key,
+    uint32_t hellbomb_key, uint32_t mission_hellbomb_key)
 {
     const uintptr_t briefing = game_base + BRIEFING_PICKER_FRAME_RETURN;
     unsigned char* list = tint_wrapper + PICKER_WRAPPER_LIST;
@@ -3450,7 +3512,7 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     CHECK(picker_colour_calls == 7 && !memcmp(rgb, vanilla, sizeof vanilla));
     CHECK(PickerShowsImage(corner, native_corner, 0.0f));
     kLoadoutPrices[price].requisition = 500;
-    Put32(list + PICKER_LIST_KIND, 0);
+    Put32(list + PICKER_LIST_KIND, 9);
     UpdatePickerForCaller(briefing, tint_wrapper, 0);
     CHECK(picker_colour_calls == 7);
     Put32(list + PICKER_LIST_KIND, PICKER_STRATAGEM_KIND);
@@ -3481,6 +3543,57 @@ static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_p
     CHECK(SmrQuoteLoadout(&mod, &quote) && quote.count == 1 && quote.total == 250 &&
         !strcmp(quote.items[0].name, "MG-43 Machine Gun") && quote.items[0].due == 250);
     puts("PASS MG-43 pricing: changing its price marks the stratagem card and adds it to the checkout quote.");
+
+    Put32(tile + PICKER_TILE_KEY, hellbomb_key);
+    Pick(HF_ITEM_AR23_LIBERATOR, HF_STRATAGEM_HELLBOMB_BACKPACK);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(!memcmp(rgb, amber, sizeof amber) && PickerShowsImage(corner, requisition, requisition_opacity));
+    CHECK(SmrQuoteLoadout(&mod, &quote) && quote.count == 1 && quote.total == 500 &&
+        !strcmp(quote.items[0].name, "B-100 Portable Hellbomb") && quote.items[0].due == 500);
+
+    Put32(tile + PICKER_TILE_KEY, mission_hellbomb_key);
+    Pick(HF_ITEM_AR23_LIBERATOR, HF_STRATAGEM_B100_PORTABLE_HELLBOMB);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(!memcmp(rgb, vanilla, sizeof vanilla) && PickerShowsImage(corner, native_corner, 0.0f));
+    CHECK(SmrQuoteLoadout(&mod, &quote) && quote.count == 0 && quote.total == 0);
+    puts("PASS B-100 pricing: the selectable Hellbomb is marked and quoted, but the mission grant is not.");
+}
+
+static void TestEquipmentPickerTint(uint32_t primary, uint32_t secondary, uint32_t throwable, uint32_t free_key)
+{
+    const uintptr_t briefing = game_base + BRIEFING_PICKER_FRAME_RETURN;
+    unsigned char* list = tint_wrapper + PICKER_WRAPPER_LIST;
+    unsigned char* row = list + PICKER_ROW_START;
+    unsigned char* tile = row + PICKER_TILE_START;
+    unsigned char* rgb = tile + PICKER_TILE_BORDER + PICKER_ELEMENT_RGB;
+    unsigned char* corner = tile + PICKER_TILE_CORNER;
+    const float idle[3] = {0.4f, 0.4f, 0.4f};
+    const struct { uint32_t kind, key; const char* name; } cases[] = {
+        {PICKER_WEAPON_KIND, primary, "R-36 Eruptor"},
+        {PICKER_WEAPON_KIND, secondary, "GP-20 Ultimatum"},
+        {PICKER_THROWABLE_KIND, throwable, "G-48 Giga Grenade"}
+    };
+
+    Put32(row + PICKER_ROW_TILES, 1);
+    Put32(tile + PICKER_TILE_KEY, primary);
+    UpdatePickerForCaller(briefing, tint_wrapper, 0);
+    CHECK(!memcmp(rgb, idle, sizeof idle) && PickerShowsImage(corner, picker_native_corner_image, 0.0f));
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+    {
+        size_t price = PriceIndex(cases[i].name);
+        uint32_t original = kLoadoutPrices[price].requisition;
+        kLoadoutPrices[price].requisition = 500;
+        Put32(list + PICKER_LIST_KIND, cases[i].kind);
+        Put32(tile + PICKER_TILE_KEY, cases[i].key);
+        UpdatePickerForCaller(briefing, tint_wrapper, 0);
+        CHECK(memcmp(rgb, idle, sizeof idle) && PickerShowsImage(corner, picker_req_sprite, 0.65f));
+        Put32(tile + PICKER_TILE_KEY, free_key);
+        UpdatePickerForCaller(briefing, tint_wrapper, 0);
+        CHECK(!memcmp(rgb, idle, sizeof idle) && PickerShowsImage(corner, picker_native_corner_image, 0.0f));
+        kLoadoutPrices[price].requisition = original;
+    }
+    puts("PASS priced equipment: primary variants, secondaries and throwables mark only priced briefing tiles.");
 }
 
 static void TestPickerFilterInstall(void)
@@ -3515,24 +3628,35 @@ static void TestPickerFilter(void)
 {
     enum {
         ERUPTOR_KEY = 123, ERUPTOR_VARIANT_KEY = 321, FREE_WEAPON_KEY = 456, SILO_KEY = 789,
-        MACHINE_GUN_KEY = 790, SILO_STABLE_ID = 987
+        MACHINE_GUN_KEY = 790, ULTIMATUM_KEY = 791, GIGA_GRENADE_KEY = 792, HELLBOMB_KEY = 793,
+        MISSION_HELLBOMB_KEY = 794, SILO_STABLE_ID = 987, HELLBOMB_STABLE_ID = 0x02BBFF50,
+        MISSION_HELLBOMB_STABLE_ID = 0x3ECC4BAE
     };
     PickerCatalogueEntry entries[] = {
         {0, ERUPTOR_KEY, HF_ITEM_R36_ERUPTOR, 0, {0}},
         {0, ERUPTOR_VARIANT_KEY, 999, 1, {0}},
         {0, FREE_WEAPON_KEY, 998, 0, {0}},
+        {0, ULTIMATUM_KEY, HF_ITEM_GP20_ULTIMATUM, 0, {0}},
+        {0, GIGA_GRENADE_KEY, HF_ITEM_G48_GIGA_GRENADE, 0, {0}},
         {0, SILO_KEY, SILO_STABLE_ID, 0, {0}},
-        {0, MACHINE_GUN_KEY, HF_ITEM_MG43_MACHINE_GUN, 0, {0}}
+        {0, MACHINE_GUN_KEY, HF_ITEM_MG43_MACHINE_GUN, 0, {0}},
+        {0, HELLBOMB_KEY, HELLBOMB_STABLE_ID, 0, {0}},
+        {0, MISSION_HELLBOMB_KEY, MISSION_HELLBOMB_STABLE_ID, 0, {0}}
     };
     Put32(manager + INVENTORY_COUNT, sizeof entries / sizeof entries[0]);
     memcpy(manager + INVENTORY_RECORDS + kOriginalInventory.capacity * INVENTORY_STRIDE, entries, sizeof entries);
     HfStratagemSettings silo = {.type = HF_STRATAGEM_MS11_SOLO_SILO, .stable_id = SILO_STABLE_ID};
     HfStratagemSettings alternate = {.type = HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE, .stable_id = SILO_STABLE_ID};
     HfStratagemSettings machine_gun = {.type = HF_STRATAGEM_MG43_MACHINE_GUN, .stable_id = HF_ITEM_MG43_MACHINE_GUN};
+    HfStratagemSettings hellbomb = {.type = HF_STRATAGEM_HELLBOMB_BACKPACK, .stable_id = HELLBOMB_STABLE_ID};
+    HfStratagemSettings mission_hellbomb = {
+        .type = HF_STRATAGEM_B100_PORTABLE_HELLBOMB, .stable_id = MISSION_HELLBOMB_STABLE_ID};
     Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
     PutPointer(0x5000 + silo.type * sizeof(uintptr_t), &silo);
     PutPointer(0x5000 + alternate.type * sizeof(uintptr_t), &alternate);
     PutPointer(0x5000 + machine_gun.type * sizeof(uintptr_t), &machine_gun);
+    PutPointer(0x5000 + hellbomb.type * sizeof(uintptr_t), &hellbomb);
+    PutPointer(0x5000 + mission_hellbomb.type * sizeof(uintptr_t), &mission_hellbomb);
     const uintptr_t weapon = game_base + PICKER_WEAPON_CALL + PICKER_CALL_SIZE;
     const uintptr_t stratagem = game_base + PICKER_STRATAGEM_CALL + PICKER_CALL_SIZE;
     const size_t eruptor_price = PriceIndex("R-36 Eruptor");
@@ -3575,7 +3699,8 @@ static void TestPickerFilter(void)
     kLoadoutPrices[silo_price].requisition = 2500;
     kLoadoutPrices[alternate_price].requisition = 0;
     puts("PASS picker filter: priced briefing cards omitted and restored without changing ownership or selections.");
-    TestPickerTint(SILO_KEY, silo_price, alternate_price, MACHINE_GUN_KEY);
+    TestPickerTint(SILO_KEY, silo_price, alternate_price, MACHINE_GUN_KEY, HELLBOMB_KEY, MISSION_HELLBOMB_KEY);
+    TestEquipmentPickerTint(ERUPTOR_VARIANT_KEY, ULTIMATUM_KEY, GIGA_GRENADE_KEY, FREE_WEAPON_KEY);
 }
 
 int main(int argc, char** argv)
@@ -3697,6 +3822,7 @@ int main(int argc, char** argv)
     CHECK(!BuyItem(PRICE_COUNT));
     TestReadyGate();
     TestExpandedCatalog();
+    TestAdditionalEquipmentPrices();
     TestModdedLoadoutItem();
     TestDestroyer();
     TestUpgradeEffects();

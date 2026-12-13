@@ -241,8 +241,8 @@
     "AR-59 Suppressor": {
       "damage.ap_direct": 3,
       "damage.ap_large": 1,
-      "damage.durable_damage": 35,
-      "damage.standard_damage": 100,
+      "damage.durable_damage": 90,
+      "damage.standard_damage": 90,
       "presentation.traits.1": 3085090887,
       "presentation.traits.2": 0
     },
@@ -967,6 +967,9 @@
     },
     "Surplus EAT Allocation": {
       "stratagem.max_uses": 10
+    },
+    "Sample Extricator": {
+      "booster.sample_drop_cap": 100
     }
   },
   "difficulty": {
