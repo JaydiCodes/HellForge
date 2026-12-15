@@ -121,6 +121,19 @@ static std::string appliedConfig;
 extern "C" void SmrLockConfigRead(void) {}
 extern "C" void SmrUnlockConfigRead(void) {}
 extern "C" void SmrRequestConfigApply(HfMod*, const char* name) { appliedConfig = name; }
+static constexpr SmrPriceChoice kPriceChoices[] = {
+    {"SG-8F Punisher fire of liberty", "SG-8F Punisher fire of liberty", SMR_PRICE_PRIMARY},
+    {"P-41 Ombudsman", "P-41 Ombudsman", SMR_PRICE_SECONDARY},
+    {"G-11 Caltrops", "G-11 Caltrops", SMR_PRICE_THROWABLE},
+    {"fixture:custom-strike", "Custom Strike", SMR_PRICE_STRATAGEM},
+};
+static std::vector<SmrPriceChoice> priceChoices;
+extern "C" int SmrPriceChoiceAt(size_t i, SmrPriceChoice* out)
+{
+    if (i >= priceChoices.size()) return 0;
+    *out = priceChoices[i];
+    return 1;
+}
 static bool sharingEnabled;
 extern "C" void SmrSetHostConfigSharing(int enabled) { sharingEnabled = enabled != 0; }
 extern "C" int SmrUsingHostConfig(void) { return 0; }
@@ -144,12 +157,13 @@ extern "C" SmrDestroyerStatus SmrDestroyer(HfMod*)
         std::snprintf(status.extra_name, sizeof status.extra_name, "%s", name);
     return status;
 }
-static SmrEquipmentStatus equipment = {{}, {}, 1};
+static SmrEquipmentStatus equipment = {{}, 0, {}, 1};
 extern "C" SmrEquipmentStatus SmrEquipment(void) { return equipment; }
 extern "C" int SmrSelectEquipment(HfMod*, const SmrEquipmentGroup* group, unsigned choice)
 {
-    equipment.tiers[group->tier].selected = choice;
-    return 1;
+    for (size_t i = 0; i < equipment.count; ++i)
+        if (equipment.tiers[i].group == group) { equipment.tiers[i].selected = choice; return 1; }
+    return 0;
 }
 static SmrHelldiverStatus helldiver = {{5000, 40, 20, 3, 50}, {1, 1, 1}};
 static const SmrHelldiverTuning helldiverTuning[SMR_PERK_COUNT] = {
@@ -1011,6 +1025,312 @@ static void CheckConfigEditing()
         values[SMR_UPGRADE_ORBITAL].other_cooldown_percent == 50);
     PressSettingsEscape();
     CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+}
+
+static void CheckPricePicker()
+{
+    constexpr const char* name = "prices.json";
+    hfjson::Value defaults, saved;
+    std::string error;
+    CHECK(ReadDefaultConfig(name, defaults, error) && SaveEditableConfig(name, defaults, error));
+    CHECK(defaults.members.size() == SMR_BUILTIN_PRICE_COUNT);
+    const auto previousApi = fixtureApi;
+    fixtureApi.mods = [](HfMod*, uint32_t i, HfModInfo* info) {
+        if (i) return 0;
+        *info = {sizeof *info, HF_MOD_CODE, "fixture", nullptr, "", 1};
+        return 1;
+    };
+    fixtureApi.content = [](HfMod*, uint32_t i, HfContent* entry) {
+        if (i) return 0;
+        entry->kind = HF_KIND_STRATAGEM;
+        entry->id = kCustomExtra;
+        entry->mod = "fixture";
+        entry->name = kPriceChoices[3].key;
+        entry->title = kPriceChoices[3].name;
+        return 1;
+    };
+    fixtureApi.find = [](uint32_t kind, const char* key) -> uint64_t {
+        return kind == HF_KIND_STRATAGEM && !strcmp(key, kPriceChoices[3].key) ? kCustomExtra : 0;
+    };
+    AccessItem items[SMR_MAX_RESTRICTED_ITEMS] = {};
+    const char* keys[SMR_MAX_RESTRICTED_ITEMS] = {};
+    unsigned declared[SMR_MAX_RESTRICTED_ITEMS] = {};
+    size_t count = SMR_BUILTIN_PRICE_COUNT, enemyCount = 0;
+    char detail[256];
+    for (size_t i = 0; i < count; ++i) keys[i] = defaults.members[i].first.c_str();
+    const auto loadCatalogue = [&] {
+        count = SMR_BUILTIN_PRICE_COUNT;
+        CHECK(SmrLoadModdedContent(&fixtureMod, items, keys, &count, declared, nullptr, &enemyCount, nullptr,
+            nullptr, 0, detail, sizeof detail));
+    };
+    loadCatalogue();
+    for (size_t i = SMR_BUILTIN_PRICE_COUNT; i < count; ++i)
+        priceChoices.push_back({keys[i], items[i].name, items[i].category});
+    appliedConfig.clear();
+    PressF3();
+    DrawLayout();
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID tab = SettingsTabId(window, name);
+    ActivateSettingsId(window, tab);
+    DrawLayout();
+    auto* toolbar = SettingsChild(window, tab, "Settings toolbar");
+    const auto find = [&](const char* text) {
+        ActivateSettingsId(window, ImHashStr("Add item", 0, tab));
+        CHECK(!GImGui->OpenPopupStack.empty());
+        auto* picker = GImGui->OpenPopupStack.back().Window;
+        const auto search = picker->GetID("Find item");
+        ActivateSettingsId(picker, search);
+        CHECK(ImGui::GetActiveID() == search);
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        return picker;
+    };
+    const char* groups[] = {"Primaries", "Secondaries", "Throwables", "Stratagems"};
+    for (size_t i = 0; i < std::size(kPriceChoices); ++i)
+    {
+        const auto& choice = kPriceChoices[i];
+        auto* picker = find(choice.name);
+        CHECK(DrawSettingsText().find(groups[i]) != std::string::npos);
+        const auto label = std::string(choice.name) + "###" + choice.key;
+        ActivateSettingsId(picker, picker->GetID(label.c_str()));
+        CHECK(GImGui->OpenPopupStack.empty());
+    }
+    find(kPriceChoices[0].name);
+    CHECK(DrawSettingsText().find("No unlisted items match.") != std::string::npos);
+    ImGui::ClosePopupToLevel(0, true);
+    CHECK(ReadEditableConfig(name, saved, error) && !saved.Find(kPriceChoices[0].key) && appliedConfig.empty());
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(appliedConfig == name && ReadEditableConfig(name, saved, error));
+    CHECK(saved.members.size() == defaults.members.size() + std::size(kPriceChoices));
+    for (const auto& choice : kPriceChoices)
+    {
+        const auto* price = saved.Find(choice.key);
+        CHECK(price && price->kind == hfjson::Value::Number && price->text == "0");
+    }
+    CHECK(saved.GetNumber("R-36 Eruptor") == defaults.GetNumber("R-36 Eruptor"));
+    PressSettingsEscape();
+    saved.At(kPriceChoices[1].key) = hfjson::Value::MakeNumber(225, true);
+    saved.At(kPriceChoices[3].key) = hfjson::Value::MakeNumber(350, true);
+    CHECK(SaveEditableConfig(name, saved, error));
+    SmrEnsureConfigFiles(&fixtureMod);
+    CHECK(ReadEditableConfig(name, saved, error) && saved.GetNumber(kPriceChoices[1].key) == 225 &&
+        saved.GetNumber(kPriceChoices[3].key) == 350);
+    unsigned prices[SMR_MAX_RESTRICTED_ITEMS] = {};
+    CHECK(SmrLoadLiveValues(1, keys, prices, count, SMR_BUILTIN_PRICE_COUNT, nullptr, detail, sizeof detail, nullptr));
+    loadCatalogue();
+    for (size_t i = SMR_BUILTIN_PRICE_COUNT; i < count; ++i)
+        CHECK(items[i].requisition == prices[i] && prices[i] == saved.GetNumber(keys[i]));
+    CHECK(SaveEditableConfig(name, defaults, error));
+    CHECK(SmrLoadLiveValues(1, keys, declared, count, SMR_BUILTIN_PRICE_COUNT, nullptr, detail, sizeof detail, nullptr));
+    for (size_t i = SMR_BUILTIN_PRICE_COUNT; i < count; ++i) CHECK(declared[i] == 0);
+    priceChoices.clear();
+    fixtureApi = previousApi;
+}
+
+static constexpr uint32_t kEquipmentCopy = 0xF0000101u, kEquipmentCopyRound = 800u, kEquipmentCopyDamage = 900u;
+static constexpr HfRef kEquipmentCopyEntity = 0xFEDCBA9876543210ull;
+
+static int EquipmentCopyContent(HfMod*, uint32_t index, HfContent* entry)
+{
+    if (index == 0)
+    {
+        entry->kind = HF_KIND_ITEM;
+        entry->id = kEquipmentCopy;
+        entry->base = HF_ITEM_R36_ERUPTOR;
+        entry->entity = kEquipmentCopyEntity;
+        entry->base_entity = HF_ENTITY_R36_ERUPTOR;
+        entry->name = "Custom Eruptor";
+    }
+    else if (index == 1)
+    {
+        entry->kind = HF_KIND_DAMAGE;
+        entry->id = kEquipmentCopyDamage;
+        entry->base = HF_DAMAGE_R36_ERUPTOR;
+    }
+    else return 0;
+    return 1;
+}
+
+static int EquipmentSettingsLive(HfMod*, HfRef id, const HfField* field, HfLiveValue* value)
+{
+    if (id == HF_DAMAGE_P2_PEACEMAKER && !strcmp(field->component, "DamageInfo"))
+    {
+        if (field->offset == offsetof(HfDamageInfo, standard_damage)) value->now = HF_I32(277);
+        else if (field->offset == offsetof(HfDamageInfo, durable_damage)) value->now = HF_I32(0);
+        else return 0;
+        value->base = HF_I32(17);
+    }
+    else if (id == kEquipmentCopyEntity && !strcmp(field->component, "ProjectileWeaponComponentData") &&
+        field->offset == offsetof(HfProjectileWeapon, projectile))
+        value->base = HF_U32(kEquipmentCopyRound);
+    else if (id == kEquipmentCopyRound && !strcmp(field->component, "ProjectileSettings") &&
+        field->offset == offsetof(HfProjectileSettings, damage))
+        value->base = HF_U32(kEquipmentCopyDamage);
+    else if (id == kEquipmentCopyRound && !strcmp(field->component, "ProjectileSettings") &&
+        field->offset == offsetof(HfProjectileSettings, impact_explosion))
+        value->base = HF_U32(HF_EXPLOSION_R36_ERUPTOR_IMPACT);
+    else return 0;
+    return 1;
+}
+
+static void CheckEquipmentConfigEditing()
+{
+    using namespace editorapp;
+    constexpr const char* name = "equipment-upgrades.json";
+    hfjson::Value fixture, defaults;
+    std::string error;
+    CHECK(ReadDefaultConfig(name, defaults, error));
+    CHECK(hfjson::Parse(R"({
+        "tier_prices":{"plus":{"common_samples":5},"elite":{"rare_samples":5},"super":{"super_samples":5}},
+        "weapons":[{"primary":2246547985,"name":"Slugger","targets":{"entity":"0x4F749E2EE26F532D"},
+            "tiers":[{"id":"super","options":[{"id":"bolt","name":"Bolt","description":"",
+                "edits":[{"field":"rounds.primary_projectile","operation":"set","value":202}]}]}]}]
+    })", &fixture, &error) && SaveEditableConfig(name, fixture, error));
+    const auto previousContent = fixtureApi.content;
+    const auto previousLive = fixtureApi.get_live;
+    fixtureApi.content = EquipmentCopyContent;
+    fixtureApi.get_live = EquipmentSettingsLive;
+    PressF3();
+    DrawLayout();
+    ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID tab = SettingsTabId(window, name);
+    ActivateSettingsId(window, tab);
+    DrawLayout();
+    auto* fields = SettingsChild(window, tab, "Settings fields");
+    auto* toolbar = SettingsChild(window, tab, "Settings toolbar");
+    const ImGuiID tiers = fields->GetID("Tiers");
+    const ImGuiID weapons = fields->GetID("Weapon upgrades");
+    const auto rowId = [](ImGuiID parent, int index = 0) {
+        return ImHashStr("row", 0, ImHashData(&index, sizeof index, parent));
+    };
+    fields->StateStorage.SetInt(tiers, 1);
+    const ImGuiID plus = ImHashStr("plus", 0, tiers);
+    fields->StateStorage.SetInt(plus, 1);
+    DrawLayout();
+    const ImGuiID price = ImHashStr("common_samples", 0, plus);
+    ActivateSettingsId(fields, price);
+    CHECK(ImGui::GetActiveID() == price);
+    ImGui::GetIO().AddInputCharactersUTF8("7");
+    DrawLayout();
+    const auto plusText = DrawSettingsText();
+    CHECK(plusText.find("Add tier") == std::string::npos && plusText.find("Field mappings") == std::string::npos &&
+        plusText.find("common_samples") != std::string::npos && plusText.find("rare_samples") == std::string::npos &&
+        plusText.find("super_samples") == std::string::npos && plusText.find("requisition") == std::string::npos &&
+        plusText.find("forge_credits") == std::string::npos);
+    fields->StateStorage.SetInt(tiers, 0);
+    const ImGuiID weapon = rowId(weapons), tier = ImHashStr("super", 0, weapon), option = rowId(tier);
+    fields->StateStorage.SetInt(weapons, 1);
+    const struct { const char* name; uint32_t id; } picks[] = {
+        {"R-36 Eruptor", HF_ITEM_R36_ERUPTOR},
+        {"P-2 Peacemaker", HF_ITEM_P2_PEACEMAKER},
+        {"Custom Eruptor", kEquipmentCopy}
+    };
+    for (const auto& pick : picks)
+    {
+        ActivateSettingsId(fields, ImHashStr("Add weapon", 0, weapons));
+        CHECK(!GImGui->OpenPopupStack.empty());
+        auto* picker = GImGui->OpenPopupStack.back().Window;
+        CHECK(picker);
+        const ImGuiID find = picker->GetID("Find weapon");
+        ActivateSettingsId(picker, find);
+        CHECK(ImGui::GetActiveID() == find);
+        ImGui::GetIO().AddInputCharactersUTF8(pick.name);
+        DrawLayout();
+        const auto label = std::string(pick.name) + "###" + std::to_string(pick.id);
+        ActivateSettingsId(picker, picker->GetID(label.c_str()));
+        CHECK(GImGui->OpenPopupStack.empty());
+    }
+    ActivateSettingsId(fields, ImHashStr("Add weapon", 0, weapons));
+    CHECK(!GImGui->OpenPopupStack.empty());
+    auto* picker = GImGui->OpenPopupStack.back().Window;
+    CHECK(picker);
+    ActivateSettingsId(picker, picker->GetID("Find weapon"));
+    ImGui::GetIO().AddInputCharactersUTF8("TED-63 Dynamite");
+    const auto pickerText = DrawSettingsText();
+    CHECK(pickerText.find("Enter weapon manually") != std::string::npos);
+    const auto throwable = "TED-63 Dynamite###" + std::to_string(HF_ITEM_TED63);
+    ActivateSettingsId(picker, picker->GetID(throwable.c_str()));
+    CHECK(!GImGui->OpenPopupStack.empty());
+    ImGui::ClosePopupToLevel(0, true);
+    fields->StateStorage.SetInt(weapon, 1);
+    fields->StateStorage.SetInt(tier, 1);
+    const ImGuiID overridePrice = ImHashStr("Price", 0, tier);
+    fields->StateStorage.SetInt(overridePrice, 1);
+    const auto superText = DrawSettingsText();
+    CHECK(superText.find("super_samples") != std::string::npos && superText.find("common_samples") == std::string::npos &&
+        superText.find("rare_samples") == std::string::npos && superText.find("requisition") == std::string::npos &&
+        superText.find("forge_credits") == std::string::npos);
+    fields->StateStorage.SetInt(overridePrice, 0);
+    fields->StateStorage.SetInt(option, 1);
+    DrawLayout();
+    const ImGuiID description = ImHashStr("##description", 0, option);
+    ActivateSettingsId(fields, description);
+    CHECK(ImGui::GetActiveID() == description);
+    ImGui::GetIO().AddInputCharactersUTF8("Editable upgrade description.");
+    DrawLayout();
+
+    fields->StateStorage.SetInt(weapon, 0);
+    const ImGuiID pistol = rowId(weapons, 2), pistolTier = ImHashStr("plus", 0, pistol);
+    fields->StateStorage.SetInt(pistol, 1);
+    fields->StateStorage.SetInt(pistolTier, 1);
+    ActivateSettingsId(fields, ImHashStr("Add option", 0, pistolTier));
+    const ImGuiID pistolOption = rowId(pistolTier), addField = ImHashStr("Add field", 0, pistolOption);
+    fields->StateStorage.SetInt(pistolOption, 1);
+    const ImGuiID targets = ImHashStr("Target record IDs", 0, pistol);
+    fields->StateStorage.SetInt(targets, 1);
+    const auto targetText = DrawSettingsText();
+    CHECK(targetText.find("damage: " + std::to_string(HF_DAMAGE_P2_PEACEMAKER)) != std::string::npos);
+    CHECK(targetText.find("entity: " + std::to_string(HF_ENTITY_P2_PEACEMAKER)) != std::string::npos);
+    for (const char* key : {"damage", "entity"})
+    {
+        const auto id = ImHashStr(key, 0, targets);
+        ActivateSettingsId(fields, id);
+        CHECK(ImGui::GetActiveID() != id);
+    }
+    ActivateSettingsId(fields, addField);
+    fields->StateStorage.SetInt(targets, 0);
+    const ImGuiID pistolEdit = rowId(pistolOption);
+    fields->StateStorage.SetInt(pistolEdit, 1);
+    CHECK(DrawSettingsText().find("Value Current: 277") != std::string::npos);
+    DrawLayout();
+    ImGui::SetScrollY(fields, fields->ScrollMax.y);
+    const auto selectField = [&](const char* path) {
+        ActivateSettingsId(fields, ImHashStr("Field path", 0, pistolEdit));
+        CHECK(!GImGui->OpenPopupStack.empty());
+        ActivateLayoutItem(GImGui->OpenPopupStack.back().Window, path);
+        CHECK(GImGui->OpenPopupStack.empty());
+    };
+    selectField("damage.durable_damage");
+    CHECK(DrawSettingsText().find("Value Current: 0") != std::string::npos);
+    selectField("damage.armor_penetration.0");
+    CHECK(DrawSettingsText().find("Value Current: unavailable") != std::string::npos);
+
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(ReadEditableConfig(name, fixture, error) &&
+        fixture.At("tier_prices").At("plus").GetNumber("common_samples") != 5);
+    const auto& configured = fixture.At("weapons").items;
+    CHECK(configured.size() == 1 + std::size(picks));
+    for (size_t i = 0; i < std::size(picks); ++i)
+        CHECK(configured[i + 1].GetString("name") == picks[i].name && configured[i + 1].GetNumber("primary") == picks[i].id);
+    CHECK(configured[0].Find("targets")->GetString("damage") == std::to_string(HF_DAMAGE_SG8S_SLUGGER) &&
+        configured[0].Find("targets")->GetString("entity") == "0x4F749E2EE26F532D");
+    const auto& eruptorTargets = *configured[1].Find("targets");
+    CHECK(eruptorTargets.GetString("damage") == std::to_string(HF_DAMAGE_R36_ERUPTOR) &&
+        eruptorTargets.GetString("impact") == std::to_string(HF_DAMAGE_R36_ERUPTOR_IMPACT) &&
+        eruptorTargets.GetString("explosion") == std::to_string(HF_EXPLOSION_R36_ERUPTOR_IMPACT) &&
+        eruptorTargets.GetString("entity") == std::to_string(HF_ENTITY_R36_ERUPTOR));
+    const auto& customTargets = *configured[3].Find("targets");
+    CHECK(customTargets.GetString("damage") == std::to_string(kEquipmentCopyDamage) &&
+        customTargets.GetString("entity") == std::to_string(kEquipmentCopyEntity) &&
+        !customTargets.Find("impact") && !customTargets.Find("explosion"));
+    CHECK(fixture.At("weapons").items[0].At("tiers").items[0].At("options").items[0].GetString("description") ==
+        "Editable upgrade description.");
+    const auto& pistolEdits = fixture.At("weapons").items[2].At("tiers").items[0].At("options").items[0].At("edits").items;
+    CHECK(pistolEdits.size() == 1 && pistolEdits[0].GetString("field") == "damage.armor_penetration.0" &&
+        pistolEdits[0].GetNumber("value", -1) == 0);
+    PressSettingsEscape();
+    fixtureApi.content = previousContent;
+    fixtureApi.get_live = previousLive;
+    CHECK(!modalShown && SaveEditableConfig(name, defaults, error));
 }
 
 static void CheckInheritedEffectEditing()
@@ -2220,51 +2540,52 @@ static void CheckPurchaseInvoice(const char* screenshot, bool expectGameIcons)
 static void CheckEquipmentTab(const char* screenshot, bool expectGameIcons, float destroyerSide)
 {
     PressModalButton("Equipment");
-    CheckModalText("No upgrades available for your equipped primary.");
+    CheckModalText("No upgrades available for your equipped weapons.");
     static EquipmentEdit fdi[] = {{HF_DAMAGE_R4_HYENA, HF_FIELD(DamageInfo, durable_damage),
-        "damage.durable_damage", "Durable damage", 654}};
+        "damage.durable_damage", 654}};
     static EquipmentEdit api[] = {{HF_DAMAGE_R4_HYENA, HF_FIELD_AT(DamageInfo, armor_penetration, 0),
-        "damage.ap_direct", "Direct penetration", 5}};
+        "damage.armor_penetration.0", 5}};
     static SmrEquipmentChoice choices[] = {
         {"fdi", "FDI", "FDI fixture description.", fdi, 1, {0, 0, 0, 5}},
         {"api", "API", "API fixture description.", api, 1, {0, 0, 0, 9}}
     };
-    static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "hyena", "R-4 Hyena", SMR_TIER_SUPER, choices, 2};
-    auto& row = equipment.tiers[SMR_TIER_SUPER];
+    static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "R-4 Hyena", "Super", choices, 2};
+    equipment.count = 1;
+    auto& row = equipment.tiers[0];
     row = {&group, 0, 0, 1};
     CheckModalText("R-4 Hyena", "FDI", "API");
-    CheckModalText("FDI fixture description.", "Show Stats", "Cost:", "Durable damage: 654");
-    ToggleUpgradeStats(SMR_TIER_SUPER);
-    CheckModalText("Durable damage: 654", "Hide Stats", "Cost:", "FDI fixture description.");
-    CheckUpgradeTileSize(PressModalButton("FDI", true, SMR_TIER_SUPER), destroyerSide);
-    PressModalButton("API", true, SMR_TIER_SUPER);
-    CheckModalText("Selected for purchase: API", "Direct penetration: 5", "9 / 0", "5 / 0");
+    CheckModalText("FDI fixture description.", "Show Stats", "Cost:", "damage.durable_damage: 654");
+    ToggleUpgradeStats(0);
+    CheckModalText("damage.durable_damage: 654", "Hide Stats", "Cost:", "FDI fixture description.");
+    CheckUpgradeTileSize(PressModalButton("FDI###fdi", true, 0), destroyerSide);
+    PressModalButton("API###api", true, 0);
+    CheckModalText("Selected for purchase: API", "damage.armor_penetration.0: 5", "9 / 0", "5 / 0");
     SaveCheckoutTabScreenshot(screenshot, ".equipment.bmp", expectGameIcons);
     PressModalButton("Review purchase");
     CheckModalText("R-4 Hyena - Super: API");
     PressModalButton("Equipment");
-    PressModalButton("API", true, SMR_TIER_SUPER);
+    PressModalButton("API###api", true, 0);
     CHECK(!row.selected);
-    ToggleUpgradeStats(SMR_TIER_SUPER);
+    ToggleUpgradeStats(0);
     static EquipmentEdit aphe[] = {{HF_DAMAGE_R36_ERUPTOR, HF_FIELD(DamageInfo, standard_damage),
-        "damage.standard_damage", "Direct damage", 225}};
+        "damage.standard_damage", 225}};
     static SmrEquipmentChoice eruptorChoices[] = {{"aphe", "APHE", "APHE fixture description.", aphe, 1, {0, 0, 0, 5}}};
     static const SmrEquipmentGroup eruptor = {
-        HF_ITEM_R36_ERUPTOR, "eruptor", "R-36 Eruptor", SMR_TIER_SUPER, eruptorChoices, 1
+        HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", "Super", eruptorChoices, 1
     };
     row = {&eruptor, 0, 0, 1};
-    CheckModalText("R-36 Eruptor", "APHE fixture description.", "Show Stats", "Direct damage: 225");
-    PressModalButton("APHE", true, SMR_TIER_SUPER);
+    CheckModalText("R-36 Eruptor", "APHE fixture description.", "Show Stats", "damage.standard_damage: 225");
+    PressModalButton("APHE###aphe", true, 0);
     CheckModalText("Selected for purchase: APHE");
     PressModalButton("Review purchase");
     CheckModalText("R-36 Eruptor - Super: APHE");
     PressModalButton("Equipment");
-    PressModalButton("APHE", true, SMR_TIER_SUPER);
+    PressModalButton("APHE###aphe", true, 0);
     CHECK(!row.selected);
     row = {&group, 0, 0, 1};
     equipment.configured = 0;
     CheckModalText("Equipment upgrades disabled: check equipment-upgrades.json and the mod log.");
-    PressModalButton("FDI", true, SMR_TIER_SUPER);
+    PressModalButton("FDI###fdi", true, 0);
     CHECK(!row.selected);
     equipment = {};
     equipment.configured = 1;
@@ -2580,6 +2901,8 @@ int main(int argc, char** argv)
     editorapp::LoadPanelPositions();
     CheckConfigSearch();
     CheckConfigEditing();
+    CheckPricePicker();
+    CheckEquipmentConfigEditing();
     CheckInheritedEffectEditing();
     CheckCustomConfigReset();
     fixtureState = HF_STATE_MISSION;

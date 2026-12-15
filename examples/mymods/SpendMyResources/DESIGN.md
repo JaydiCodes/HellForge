@@ -1,19 +1,37 @@
 TODO:
 - Use icons for upgrade buttons
-- Allow dynamic upgrades
-- Try to use NoesisGUI?
+- Improve F3 menu UI
+- New UI in F2 menu:
+  - Pre select upgrade paths as a tab
+  - Medal buff purchase and info screen as a tab
+  - General information on mod as a tab
+  - Move F3 menu into F2 menu as a tab
+- Medals (Needs new UI above)
+  - If you die, you lose 5 medals
+  - If you "fail" mission, you lose 10 medals
+  - Give (medal amount / 10)% discount on final purchase amounts
+    - This should be configurable
+  - Allows access to items based on amount of medals
+    - This should be configurable
+  - "Buffs" based on medal amount
+    - 50: 1 Free blue strat (config):
+    - 125: 1 Free green strat (config):
+    - 250: SEAF reinforcement called from your destroyer to your location every 5 minutes
 - Extra mission rewards
-  - Samples rewarded for
+  - Samples rewarded for (Dont need to extract)
     - Extract samples
     - Defend the flag
-  - Forge credits rewarded for
+  - Forge credits rewarded for (must extract)
+    - configurable (default 25 FC)
     - Extract assets
     - Rapid aquisition
     - Confiscate Assets
     - Blits search and destroy
-    - 5 star completions
-      - 50 Forge Credits
-  - Req slips rewarded for
+    - 5 Forge Credits for each star in operation
+  - Req slips rewarded for (must extract)
+    - Special extraction items:
+      - Eggs, data etc
+- Try to use NoesisGUI?
 
 - **Upgrades**
 	- Orbital Gatling

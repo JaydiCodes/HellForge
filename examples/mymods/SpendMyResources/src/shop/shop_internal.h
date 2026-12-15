@@ -2,7 +2,6 @@
 #include "../text/notices.h"
 #include "shop.h"
 #include "../access/access_items.h"
-#include "../gameplay/equipment_catalog.h"
 #include "../currency/currency_ledger.h"
 #include <windows.h>
 #include <stdio.h>
@@ -30,7 +29,7 @@ static volatile LONG content_ready;
 static int ContentCatalogueReady(void) { return InterlockedCompareExchange(&content_ready, 0, 0) != 0; }
 static const char* logs_folder;
 static SmrItemSet checkout_equipped, ready_selection, checkout_stratagems, ready_stratagems;
-static uint32_t checkout_primary, ready_primary;
+static uint32_t checkout_items[SMR_EQUIPMENT_SLOTS], ready_items[SMR_EQUIPMENT_SLOTS];
 static int checkout_valid;
 enum { CHECKOUT_IDLE, CHECKOUT_REQUESTED, CHECKOUT_OPEN, CHECKOUT_CONFIRMED, CHECKOUT_RESUME };
 static volatile LONG checkout_gate;
@@ -38,7 +37,10 @@ static LONG CheckoutGate(void) { return InterlockedCompareExchange(&checkout_gat
 static SmrUpgrade upgrade_selected, upgrade_purchased;
 static uint32_t extra_pick;
 static SmrHelldiverPerk helldiver_selected[SMR_TIER_COUNT], helldiver_purchased[SMR_TIER_COUNT];
-static unsigned equipment_selected[EQUIPMENT_GROUP_COUNT], equipment_purchased[EQUIPMENT_GROUP_COUNT];
+static SmrEquipmentCatalogue* equipment_catalogue;
+static const SmrEquipmentGroup* equipment_groups;
+static size_t equipment_group_count;
+static unsigned equipment_selected[SMR_MAX_EQUIPMENT_GROUPS], equipment_purchased[SMR_MAX_EQUIPMENT_GROUPS];
 typedef struct StratagemPicks {
     SmrStratagemEffect rows[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_TIER_COUNT];
 } StratagemPicks;
@@ -60,7 +62,7 @@ static struct {
     SmrUpgrade upgrade;
     uint32_t extra;
     SmrHelldiverPerk helldiver[SMR_TIER_COUNT];
-    unsigned equipment[EQUIPMENT_GROUP_COUNT];
+    unsigned equipment[SMR_MAX_EQUIPMENT_GROUPS];
     StratagemPicks stratagems;
 } charge;
 

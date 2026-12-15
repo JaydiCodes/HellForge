@@ -1,22 +1,12 @@
-TODO:
-Change strategem jammers:
-- Increase range to 250
-- Within 50 meters, we have the same jamming happening as vanilla "Strategems blocked"
-- Within 250 meters, we have the same jamming happening as other scramblers "Strategem codes jumbled"
-- Within 100 meters, we have a 20% chance that strategems do not trigger when thrown
-
-# Test Stratagem Jammer Scramble
-
+# Test the Stratagem Jammer Overhaul
 <!-- diataxis: how-to -->
 
-Test in a solo Automaton mission with a Stratagem Jammer. The mod uses the native Illuminate Scrambler status within
-250 m in 3D. It reduces the tower's normal hard-block radius to 1 cm rather than setting it to zero.
+Enable the same mod version on every client in a private HellForge lobby. Use a mission with a regular Automaton Stratagem Jammer tower.
 
-1. Copy this folder into `<installation>\mods` and enable it in HellForge.
-2. Turn off Unbalance Pass or any other mod that changes the jammer radius for this test.
-3. Approach an active jammer from outside 250 m. Near the outer edge, verify that the stratagem codes become scrambled.
-4. Walk within 50 m. Verify that a scrambled code can still call in a stratagem. There is no random throw failure.
-5. Walk back out past 250 m, then approach again and switch the jammer off at its terminal. In both cases the
-   scrambling should clear when the one-second status expires.
-6. If the codes stay normal inside 250 m, check `mod-jedsdead.jammer-scramble.log` in the session's logs. It reports
-   whether the mod detected the jammer and whether the local Helldiver received the native status.
+1. On both clients, check `mod-jedsdead.jammer-overhaul.log` for `tower <id> paired with mount <id>` and `250 m area active`. IDs are local to each client. The mod waits for the mount's assets before spawning.
+2. For an isolated tower, check scrambled arrows between 50 m and 250 m from its base and normal arrows beyond 250 m. Use points at similar elevation because the radius is three-dimensional.
+3. Shut down the tower. Verify normal arrows at a spot that was scrambled just before shutdown. Check that each client removed its own paired mount, including a client that joined after deployment.
+4. If two towers overlap, shut down just one. Check that its paired mount disappears and the other tower still scrambles codes. Destroying a tower should also remove its mount.
+5. In a mission with a vanilla Factory Strider scrambler, check that it still scrambles within 150 m and not beyond it. Stay outside all tower ranges for this check.
+
+The mount spawns automatically and does not apply a status effect. If the log reports unavailable assets or a refused spawn, the mod does not substitute a vanilla mount or change the Strider's radius.

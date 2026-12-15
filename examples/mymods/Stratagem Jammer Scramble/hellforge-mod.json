@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "id": "jedsdead.jammer-scramble",
-  "name": "Stratagem Jammer Scramble",
-  "version": "0.1.0",
-  "description": "Solo test: active Automaton Stratagem Jammers scramble codes within 250 m.",
+  "id": "jedsdead.jammer-overhaul",
+  "name": "JedsDead's Strategem Jammer Overhaul",
+  "version": "0.2.0",
+  "description": "Active Automaton jammer towers block within 50 m and scramble codes within 250 m.",
   "gameplay": true,
-  "code": { "dll": "jammer_scramble.dll", "sdk": 16 }
+  "code": { "dll": "jammer_overhaul.dll", "sdk": 16 }
 }

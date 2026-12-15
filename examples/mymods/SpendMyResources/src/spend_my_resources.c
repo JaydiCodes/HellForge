@@ -97,8 +97,7 @@ int SmrInit(const HfApi* api, HfMod* mod)
     else
         api->log(mod, "Loaded helldiver-upgrades.json.%s%s", detail[0] ? " " : "", detail);
     const SmrConfigInput equipment_input = ConfigCapture(CONFIG_EQUIPMENT);
-    equipment_config_loaded = SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail,
-        &equipment_input);
+    equipment_config_loaded = LoadEquipment(detail, sizeof detail, &equipment_input);
     if (!equipment_config_loaded)
         api->log(mod, "Cannot load equipment-upgrades.json: %s Equipment upgrades disabled.", detail);
     else

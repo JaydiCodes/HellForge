@@ -9,7 +9,7 @@
 #include "json.h"
 #include "config_path.h"
 #include "../shop/shop.h"
-#include "../gameplay/equipment_catalog.h"
+#include "equipment_config.h"
 #include "../gameplay/stratagem_catalog.h"
 
 static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT],
@@ -384,7 +384,7 @@ extern "C" int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT],
         { return ReadHelldiverConfig(text, tuning, result, size); });
 }
 
-static bool EquipmentObject(const hfjson::Value& value, const std::string& path, std::string& why)
+static bool StratagemObject(const hfjson::Value& value, const std::string& path, std::string& why)
 {
     if (value.kind != hfjson::Value::Object || value.members.empty())
     {
@@ -399,147 +399,6 @@ static bool EquipmentObject(const hfjson::Value& value, const std::string& path,
                 return false;
             }
     return true;
-}
-
-using EquipmentValues = std::vector<std::pair<double*, double>>;
-using EquipmentPrice = std::array<unsigned, CURRENCY_COUNT>;
-using EquipmentPrices = std::vector<std::pair<SmrEquipmentChoice*, EquipmentPrice>>;
-
-static bool ReadEquipmentChoice(const hfjson::Value& object, const SmrEquipmentChoice& choice,
-    const std::string& path, EquipmentValues& values, std::string& why)
-{
-    if (!EquipmentObject(object, path, why)) return false;
-    for (size_t i = 0; i < choice.edit_count; ++i)
-    {
-        auto& edit = choice.edits[i];
-        if (!edit.key) continue;
-        const auto* value = object.Find(edit.key);
-        const bool percent = edit.op == SMR_EQUIPMENT_PERCENT;
-        const bool whole = !percent && edit.field.type != HF_TYPE_F32;
-        const double max = percent ? 1000 : whole ?
-            (edit.field.type == HF_TYPE_I32 ? static_cast<double>(INT32_MAX) : static_cast<double>(UINT32_MAX)) : FLT_MAX;
-        double number;
-        if (!value || !ReadConfigNumber(*value, percent ? -100 : 0, max, whole, &number))
-        {
-            why = SMR_TEXT_EQUIPMENT_INVALID_FIELD + path + "." + edit.key + (percent ? SMR_TEXT_EXPECTED_PERCENT :
-                std::string(SMR_TEXT_EXPECTED_NONNEGATIVE) + (whole ? SMR_TEXT_WHOLE_NUMBER : SMR_TEXT_NUMBER) + SMR_TEXT_EXPECTED_FIELD_RANGE);
-            return false;
-        }
-        values.emplace_back(&edit.value, number);
-    }
-    for (const auto& member : object.members)
-        if (member.first != "sample_cost" && std::none_of(choice.edits, choice.edits + choice.edit_count,
-            [&](const EquipmentEdit& edit) { return edit.key && member.first == edit.key; }))
-        {
-            why = SMR_TEXT_UNKNOWN_SETTING_PREFIX + path + "." + member.first;
-            return false;
-        }
-    return true;
-}
-
-static bool ReadEquipmentTier(const hfjson::Value& object, const SmrEquipmentGroup& group,
-    const std::string& path, EquipmentPrices& prices, EquipmentValues& values, std::string& why)
-{
-    if (!EquipmentObject(object, path, why)) return false;
-    EquipmentPrice price = {};
-    bool priced = false;
-    size_t choices = 0;
-    for (const auto& member : object.members)
-    {
-        size_t c = 0;
-        while (c < CURRENCY_COUNT && member.first != kCurrencyKeys[c]) ++c;
-        if (c < CURRENCY_COUNT)
-        {
-            double number;
-            if (!ReadConfigNumber(member.second, 0, UINT32_MAX, true, &number))
-            {
-                why = SMR_TEXT_EQUIPMENT_INVALID_PRICE + path + "." + member.first + SMR_TEXT_EQUIPMENT_EXPECTED_PRICE;
-                return false;
-            }
-            price[c] = static_cast<unsigned>(number);
-            priced = true;
-            continue;
-        }
-        size_t i = 0;
-        while (i < group.count && member.first != group.choices[i].key) ++i;
-        if (i == group.count)
-        {
-            why = SMR_TEXT_UNKNOWN_SETTING_PREFIX + path + "." + member.first;
-            return false;
-        }
-        if (!ReadEquipmentChoice(member.second, group.choices[i], path + "." + member.first, values, why)) return false;
-        ++choices;
-    }
-    if (!priced || choices != group.count)
-    {
-        why = SMR_TEXT_EQUIPMENT_MISSING_PRICE_OR_CHOICE + path;
-        return false;
-    }
-    for (size_t i = 0; i < group.count; ++i)
-    {
-        auto& choice = group.choices[i];
-        SmrSampleOverride cost;
-        if (!ReadSampleOverride(object.Find(choice.key)->Find("sample_cost"), cost))
-        {
-            why = path + "." + choice.key + ".sample_cost" + kSampleCostRange;
-            return false;
-        }
-        auto resolved = price;
-        if (cost.set) resolved[SmrTierSample(group.tier)] = cost.amount;
-        prices.emplace_back(&choice, resolved);
-    }
-    return true;
-}
-
-static int ReadEquipmentConfig(const std::string& text, SmrEquipmentGroup* groups, size_t count,
-    char* result, size_t size)
-{
-    using namespace hfjson;
-    Value document;
-    std::string why;
-    constexpr const char* tiers[SMR_TIER_COUNT] = {"plus", "elite", "super"};
-    EquipmentPrices prices;
-    std::vector<bool> seen(count);
-    EquipmentValues values;
-    if (!Parse(text, &document, &why) ||
-        !EquipmentObject(document, "equipment", why)) goto failed;
-    for (const auto& weapon : document.members)
-    {
-        if (!EquipmentObject(weapon.second, weapon.first, why)) goto failed;
-        for (const auto& tier : weapon.second.members)
-        {
-            size_t i = 0;
-            while (i < count && (weapon.first != groups[i].key || tier.first != tiers[groups[i].tier])) ++i;
-            const std::string name = weapon.first + "." + tier.first;
-            if (i == count)
-            {
-                why = SMR_TEXT_EQUIPMENT_UNKNOWN_TIER + name;
-                goto failed;
-            }
-            if (!ReadEquipmentTier(tier.second, groups[i], name, prices, values, why)) goto failed;
-            seen[i] = true;
-        }
-    }
-    for (size_t i = 0; i < count; ++i)
-        if (!seen[i])
-        {
-            why = std::string(SMR_TEXT_EQUIPMENT_MISSING_TIER) + groups[i].key + "." + tiers[groups[i].tier];
-            goto failed;
-        }
-    for (const auto& value : values) *value.first = value.second;
-    for (const auto& price : prices) memcpy(price.first->price, price.second.data(), sizeof price.first->price);
-    if (size) result[0] = '\0';
-    return 1;
-failed:
-    snprintf(result, size, "%s", why.c_str());
-    return 0;
-}
-
-extern "C" int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size,
-    const SmrConfigInput* input)
-{
-    return LoadGameplayFile(L"equipment-upgrades.json", input, result, size, [&](const auto& text)
-        { return ReadEquipmentConfig(text, groups, count, result, size); });
 }
 
 static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemEffect effect, const std::string& path,
@@ -572,7 +431,7 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         {"salvos_percent", 1u << SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_AMOUNT, -99, 0},
         {"cooldown_percent", 1u << SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_COOLDOWN, -99, 0},
     };
-    if (!EquipmentObject(object, path, why)) return false;
+    if (!StratagemObject(object, path, why)) return false;
     for (const auto& value : object.members)
     {
         const auto field = std::find_if(std::begin(fields), std::end(fields), [&](const auto& candidate) {
@@ -603,7 +462,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
         "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike",
         "follow_up_run", "up_armored", "bolt_gun", "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown"
     };
-    if (!EquipmentObject(object, path, why)) return false;
+    if (!StratagemObject(object, path, why)) return false;
     for (const auto& stratagem : object.members)
     {
         size_t i = 0;
@@ -614,7 +473,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
             why = SMR_TEXT_TIER_NO_UPGRADE + name + ".";
             return false;
         }
-        if (!EquipmentObject(stratagem.second, name, why)) return false;
+        if (!StratagemObject(stratagem.second, name, why)) return false;
         const auto& upgrade = kStratagemUpgrades[i];
         for (const auto& option : stratagem.second.members)
         {
@@ -671,7 +530,7 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
     };
     SmrStratagemTuning loaded = {};
     if (!Parse(text, &document, &why) ||
-        !EquipmentObject(document, "stratagems", why))
+        !StratagemObject(document, "stratagems", why))
     {
         snprintf(result, size, "%s", why.c_str());
         return 0;
@@ -684,7 +543,7 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
     for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
     {
         const auto* section = document.Find(tiers[tier]);
-        if (!section || !EquipmentObject(*section, tiers[tier], why))
+        if (!section || !StratagemObject(*section, tiers[tier], why))
         {
             snprintf(result, size, SMR_TEXT_INVALID_STRATAGEM_TIER, tiers[tier], why.c_str());
             return 0;
@@ -768,8 +627,8 @@ static bool ValidateGameplayText(const char* name, const std::string& text, char
         SmrHelldiverTuning tuning[SMR_PERK_COUNT];
         return ReadHelldiverConfig(text, tuning, result, size) != 0;
     }
-    if (!strcmp(name, "equipment-upgrades.json"))
-        return ReadEquipmentConfig(text, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, size) != 0;
+    if (!strcmp(name, kEquipmentFile))
+        return ValidateEquipmentText(text, result, size);
     if (!strcmp(name, "stratagem-upgrades.json"))
     {
         SmrStratagemTuning tuning;

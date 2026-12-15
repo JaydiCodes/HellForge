@@ -33,9 +33,6 @@
       "damage_zone:zone_4:zone.health": 350,
       "entity::entity.health": 2000
     },
-    "cy_stratagem_blocker": {
-      "entity::jammer.radius": 200
-    },
     "eagle_bomb": {
       "attack:mapped_4:explosion.inner_radius": 15,
       "attack:mapped_5:damage.ap_direct": 5,
@@ -450,9 +447,9 @@
       "damage.primary.status_4_type": 6,
       "damage.primary.durable_damage": 550,
       "damage.primary.standard_damage": 550,
-      "heat.cool_per_second": 3,
-      "heat.heat_per_second": 16,
-      "heat.heat_per_shot": 4,
+      "heat.heat_per_second": 20,
+      "heat.heat_per_shot": 6,
+      "heat.cool_per_second": 6,
       "heatsink.from_supply": 1,
       "heatsink.spare": 1,
       "heatsink.starting": 1

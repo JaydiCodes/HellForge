@@ -25,12 +25,22 @@ static inline unsigned SmrMaxLoadoutPrice(size_t index, size_t builtin_count)
     return (unsigned)(UINT32_MAX / (index < builtin_count ? builtin_count : SMR_MAX_RESTRICTED_ITEMS));
 }
 typedef enum { PRICE_WEAPON, PRICE_STRATAGEM } PriceKind;
+typedef enum {
+    SMR_PRICE_UNCATEGORIZED, SMR_PRICE_PRIMARY, SMR_PRICE_SECONDARY, SMR_PRICE_THROWABLE, SMR_PRICE_STRATAGEM
+} SmrPriceCategory;
+
 typedef struct AccessItem {
     PriceKind kind;
     uint32_t id;
     const char* name;
     unsigned requisition;
+    SmrPriceCategory category;
 } AccessItem;
+typedef struct SmrPriceChoice {
+    const char* key;
+    const char* name;
+    SmrPriceCategory category;
+} SmrPriceChoice;
 typedef struct SmrItemSet { uint64_t words[SMR_ITEM_SET_WORDS]; } SmrItemSet;
 typedef struct SmrModdedEnemy { uint64_t resource; const char* key; const char* name; unsigned value; } SmrModdedEnemy;
 static inline int SmrItemSetHas(const SmrItemSet* set, size_t item)
@@ -134,10 +144,11 @@ typedef enum SmrEquipmentOp {
 typedef struct EquipmentEdit {
     HfRef target;
     HfField field;
-    const char* key; /* NULL for a fixed catalogue value. */
-    const char* label;
+    const char* path;
     double value;
     SmrEquipmentOp op;
+    uint64_t package;
+    int projectile;
 } EquipmentEdit;
 typedef struct SmrEquipmentChoice {
     const char* key;
@@ -146,23 +157,27 @@ typedef struct SmrEquipmentChoice {
     EquipmentEdit* edits;
     size_t edit_count;
     unsigned price[CURRENCY_COUNT];
-    uint64_t package;
 } SmrEquipmentChoice;
 typedef struct SmrEquipmentGroup {
-    uint32_t primary;
-    const char* key;
+    uint32_t item;
     const char* weapon;
-    SmrHelldiverTier tier;
+    const char* tier;
     SmrEquipmentChoice* choices;
     size_t count;
 } SmrEquipmentGroup;
+enum { SMR_MAX_EQUIPMENT_TIERS = SMR_TIER_COUNT, SMR_MAX_EQUIPMENT_GROUPS = 256, SMR_MAX_EQUIPMENT_EDITS = 32 };
+enum {
+    SMR_EQUIPMENT_SLOTS = 3, SMR_WEAPON_UPGRADE_SLOTS = 2,
+    SMR_MAX_EQUIPPED_TIERS = SMR_WEAPON_UPGRADE_SLOTS * SMR_MAX_EQUIPMENT_TIERS
+};
 typedef struct SmrEquipmentTierStatus {
-    const SmrEquipmentGroup* group; /* NULL when the equipped weapon has no upgrades at this tier. */
+    const SmrEquipmentGroup* group;
     unsigned selected, purchased; /* One-based choices; zero means none. */
     int available;
 } SmrEquipmentTierStatus;
 typedef struct SmrEquipmentStatus {
-    SmrEquipmentTierStatus tiers[SMR_TIER_COUNT];
+    SmrEquipmentTierStatus tiers[SMR_MAX_EQUIPPED_TIERS];
+    size_t count;
     unsigned balance[CURRENCY_COUNT];
     int configured;
 } SmrEquipmentStatus;
@@ -178,7 +193,9 @@ typedef struct SmrConfigInput {
 #endif
 SmrEquipmentStatus SmrEquipment(void);
 int SmrSelectEquipment(HfMod* mod, const SmrEquipmentGroup* group, unsigned choice);
-int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size, SMR_CONFIG_INPUT);
+typedef struct SmrEquipmentCatalogue SmrEquipmentCatalogue;
+int SmrLoadEquipmentConfig(SmrEquipmentCatalogue** catalogue, char* result, size_t size, SMR_CONFIG_INPUT);
+const SmrEquipmentGroup* SmrEquipmentGroups(const SmrEquipmentCatalogue* catalogue, size_t* count);
 
 typedef enum SmrStratagemEffect {
     SMR_STRAT_NONE, SMR_STRAT_AMMO, SMR_STRAT_HEALTH, SMR_STRAT_EAGLE_USE,
@@ -274,6 +291,7 @@ int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* resul
 
 int SmrInit(const HfApi* api, HfMod* mod);
 int SmrShopItem(size_t i, SmrItem* out);
+int SmrPriceChoiceAt(size_t i, SmrPriceChoice* out);
 int SmrLoadoutOpen(HfMod* mod);
 int SmrQuoteLoadout(HfMod* mod, SmrLoadoutQuote* out);
 int SmrBalance(unsigned* out);

@@ -19,6 +19,7 @@ inline std::wstring SmrUserDataFolder()
 }
 
 std::wstring ConfigPath(const wchar_t* filename, char* result, size_t size);
+std::string CompactConfig(const std::string& text);
 
 template<typename Reader>
 int ReadConfigPath(const std::wstring& path, char* result, size_t size, Reader read)
@@ -33,7 +34,8 @@ int ReadConfigPath(const std::wstring& path, char* result, size_t size, Reader r
 }
 
 template<typename Reader>
-int LoadGameplayFile(const wchar_t* name, const SmrConfigInput* input, char* result, size_t size, Reader read)
+int LoadGameplayFile(const wchar_t* name, const SmrConfigInput* input, char* result, size_t size, Reader read,
+    bool compactCapture = false)
 {
     if (input && input->text) return read(input->text);
     const auto path = ConfigPath(name, result, size);
@@ -42,8 +44,9 @@ int LoadGameplayFile(const wchar_t* name, const SmrConfigInput* input, char* res
         if (!read(text)) return 0;
         if (input && input->capture)
         {
-            if (text.size() + 1 <= SMR_CONFIG_SHARE_BYTES && text.find('\0') == std::string::npos)
-                memcpy(input->capture, text.c_str(), text.size() + 1);
+            const auto snapshot = compactCapture ? CompactConfig(text) : text;
+            if (snapshot.size() + 1 <= SMR_CONFIG_SHARE_BYTES && snapshot.find('\0') == std::string::npos)
+                memcpy(input->capture, snapshot.c_str(), snapshot.size() + 1);
             else
                 input->capture[0] = '\0';
         }
@@ -58,4 +61,5 @@ bool SaveEditableConfig(const char* name, const hfjson::Value& document, std::st
 bool ValidatePriceConfig(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides);
 bool ValidateConfigFile(const char* name, const std::wstring& path, char* result, size_t size, bool validateOverrides = false);
 inline constexpr char kDefaultKillRewardKey[] = "default";
+bool KnownPriceOverride(const std::string& name);
 bool KnownKillReward(const std::string& name);

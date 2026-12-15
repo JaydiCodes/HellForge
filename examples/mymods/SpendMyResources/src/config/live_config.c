@@ -87,8 +87,8 @@ static int ConfigPurchaseHeld(size_t i)
     if (i == CONFIG_HELLDIVER)
         return HelldiverAny(helldiver_purchased) || helldiver_applied || helldiver_edit_count;
     if (i == CONFIG_EQUIPMENT)
-        for (size_t group = 0; group < EQUIPMENT_GROUP_COUNT; ++group)
-            if (equipment_purchased[group] || equipment_applied[group]) return 1;
+        for (size_t group = 0; group < equipment_group_count; ++group)
+            if (equipment_purchased[group]) return 1;
     if (i == CONFIG_STRATAGEM) return StratagemPicksAny(&stratagem_purchased);
     return 0;
 }
@@ -145,7 +145,7 @@ static int ReloadConfig(size_t i, char* detail, size_t size, const SmrConfigInpu
     case CONFIG_HELLDIVER:
         return SmrLoadHelldiverConfig(helldiver_tuning, detail, size, input);
     case CONFIG_EQUIPMENT:
-        return SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, size, input);
+        return LoadEquipment(detail, size, input);
     case CONFIG_STRATAGEM:
         return SmrLoadStratagemConfig(&stratagem_tuning, detail, size, input);
     default:

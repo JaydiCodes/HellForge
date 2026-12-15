@@ -2,10 +2,36 @@
 #include "../src/config/prices.cpp"
 #include "../src/config/upgrade_config.cpp"
 #include "../src/access/access_items.h"
-#include "../src/gameplay/equipment_catalog.h"
 #include <algorithm>
 
 #define CHECK(test) do { if (!(test)) { printf("FAIL line %d: %s\n", __LINE__, #test); exit(1); } } while (0)
+
+static int ReadExchangeRates(const std::wstring& path, unsigned* points, char* result, size_t size)
+{
+    return ReadConfigPath(path, result, size, [&](const auto& text) { return ReadExchangeRates(text, points, result, size); });
+}
+
+static int ReadUpgradeConfig(const std::wstring& path, SmrUpgradeTuning* tuning, char* result, size_t size)
+{
+    return ReadConfigPath(path, result, size, [&](const auto& text) { return ReadUpgradeConfig(text, tuning, result, size); });
+}
+
+static int ReadHelldiverConfig(const std::wstring& path, SmrHelldiverTuning* tuning, char* result, size_t size)
+{
+    return ReadConfigPath(path, result, size, [&](const auto& text) { return ReadHelldiverConfig(text, tuning, result, size); });
+}
+
+static int ReadKillRewards(const std::wstring& path, const char* const* names, unsigned* values,
+    size_t count, char* result, size_t size)
+{
+    return ReadConfigPath(path, result, size, [&](const auto& text) { return ReadKillRewards(text, names, values, count, result, size); });
+}
+
+static int ReadPrices(const std::wstring& path, const char* const* names, unsigned* values,
+    size_t count, char* result, size_t size)
+{
+    return ReadConfigPath(path, result, size, [&](const auto& text) { return ReadPrices(text, names, values, count, result, size); });
+}
 
 static void TestExchangeRates(const std::wstring& shippedPath, const std::wstring& path)
 {
@@ -293,113 +319,90 @@ static void TestKillRewards(const std::wstring& shippedPath, const std::wstring&
     puts("PASS kill rewards config: legacy and custom fallbacks, per-enemy rewards, and strict validation.");
 }
 
-static std::vector<double> EquipmentSnapshot()
-{
-    std::vector<double> values;
-    for (const auto& group : kEquipmentGroups)
-    {
-        for (size_t c = 0; c < group.count; ++c)
-        {
-            for (unsigned price : group.choices[c].price) values.push_back(price);
-            for (size_t e = 0; e < group.choices[c].edit_count; ++e)
-                values.push_back(group.choices[c].edits[e].value);
-        }
-    }
-    return values;
-}
-
-static void TestEquipmentConfig(const std::wstring& shippedPath, const std::wstring& tempPath)
+static void TestEquipmentConfig(const std::wstring& shippedPath)
 {
     using namespace hfjson;
-    char result[256] = {};
-    CHECK(ReadEquipmentConfig(shippedPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result));
-    CHECK(kAphe[0].value == 225 && kAphe[1].value == 750 && kAphe[3].value == 4 && kAphe[4].value == 3 &&
-        kFdi[1].value == 450 && kApi[0].value == 450);
-    Value valid;
+    char result[256];
+    SmrEquipmentCatalogue* catalogue = nullptr;
+    const auto load = [&](const std::string& text) {
+        const SmrConfigInput input = {text.c_str(), nullptr};
+        return SmrLoadEquipmentConfig(&catalogue, result, sizeof result, &input);
+    };
+    Value valid, application;
     std::string text, why;
-    CHECK(ReadFile(shippedPath, &text) && Parse(text, &valid, &why));
-    for (const auto& group : kEquipmentGroups)
+    CHECK(ReadFile(shippedPath, &text) && Parse(text, &valid, &why) && load(text));
+    size_t count = 0;
+    const auto* groups = SmrEquipmentGroups(catalogue, &count);
+    CHECK(count == 3 && groups[0].item == HF_ITEM_R36_ERUPTOR && groups[1].item == HF_ITEM_R4_HYENA &&
+        groups[2].item == HF_ITEM_SG8S_SLUGGER);
+    CHECK(groups[0].choices[0].edits[0].value == 750 && groups[1].choices[1].edits[0].value == 450);
+    const auto* bolt = groups[2].choices[0].edits;
+    CHECK(bolt[0].projectile && bolt[1].projectile && bolt[0].value == HF_PROJECTILE_P40K_BOLT_PISTOL &&
+        bolt[0].package == UINT64_C(0x9514615D563612F1) && bolt[1].package == bolt[0].package &&
+        bolt[3].value == -20 && bolt[4].value == -20);
+    CHECK(Parse(R"({"id":"elite","options":[{"id":"test","name":"Test","description":"Custom description.",
+        "edits":[{"field":"weapon.heat_bleed_speed","operation":"percent","value":12.5}]}]})", &application, &why));
+    valid.At("tier_prices").At("elite").At("rare_samples") = Value::MakeNumber(7, true);
+    auto& weapons = valid.At("weapons").items;
+    weapons[2].At("tiers").items.push_back(application);
+    weapons.erase(weapons.begin()); // The Eruptor and its upgrades are no longer in the catalogue.
+    CHECK(load(Write(valid)));
+    groups = SmrEquipmentGroups(catalogue, &count);
+    CHECK(count == 3 && groups[0].item == HF_ITEM_R4_HYENA && !strcmp(groups[1].tier, "Elite"));
+    const auto& choice = groups[1].choices[0];
+    CHECK(!strcmp(choice.description, "Custom description.") && choice.price[RARE_SAMPLES] == 7 &&
+        choice.edits[0].target == HF_ENTITY_SG8S_SLUGGER &&
+        choice.edits[0].op == SMR_EQUIPMENT_PERCENT && choice.edits[0].value == 12.5);
+    auto& elite = weapons[1].At("tiers").items[1];
+    elite.At("price").At("rare_samples") = Value::MakeNumber(4, true);
+    CHECK(load(Write(valid)));
+    groups = SmrEquipmentGroups(catalogue, &count);
+    CHECK(groups[1].choices[0].price[RARE_SAMPLES] == 4);
+    elite.At("options").items[0].At("sample_cost") = Value::MakeNumber(2, true);
+    CHECK(load(Write(valid)));
+    groups = SmrEquipmentGroups(catalogue, &count);
+    const unsigned* finalPrice = groups[1].choices[0].price;
+    for (size_t i = 0; i < CURRENCY_COUNT; ++i) CHECK(finalPrice[i] == (i == RARE_SAMPLES ? 2u : 0u));
+    auto invalidTierPrice = valid;
+    invalidTierPrice.At("tier_prices").At("elite").At("requisition") = Value::MakeNumber(250, true);
+    CHECK(!load(Write(invalidTierPrice)) && strstr(result, "rare_samples"));
+    auto invalidWeaponPrice = valid;
+    invalidWeaponPrice.At("weapons").items[1].At("tiers").items[1].At("price").At("common_samples") =
+        Value::MakeNumber(6, true);
+    CHECK(!load(Write(invalidWeaponPrice)) && strstr(result, "Slugger.elite") && strstr(result, "rare_samples"));
+    const auto* before = catalogue;
+    for (int i = 0; i < 9; ++i)
     {
-        for (size_t c = 0; c < group.count; ++c)
-            CHECK(group.choices[c].price[SUPER_SAMPLES] == 5 && !group.choices[c].price[REQUISITION_SLIPS]);
-        auto& tier = valid.At(group.key).At("super");
-        tier.At("requisition") = Value::MakeNumber(250, true);
-        tier.At("common_samples") = Value::MakeNumber(3, true);
-        tier.At("rare_samples") = Value::MakeNumber(4, true);
-        tier.At("super_samples") = Value::MakeNumber(7, true);
-        tier.At("forge_credits") = Value::MakeNumber(2, true);
-        for (size_t c = 0; c < group.count; ++c)
-            for (size_t e = 0; e < group.choices[c].edit_count; ++e)
-            {
-                const auto& edit = group.choices[c].edits[e];
-                const bool whole = edit.field.type != HF_TYPE_F32;
-                tier.At(group.choices[c].key).At(edit.key) = Value::MakeNumber(whole ? 17 : 2.75, whole);
-            }
-        std::reverse(tier.members.begin(), tier.members.end());
+        auto invalid = valid;
+        auto& applications = invalid.At("weapons").items[1].At("tiers").items;
+        auto& options = applications[1].At("options").items;
+        auto& edit = options[0].At("edits").items[0];
+        if (i == 0) edit.At("field") = Value::MakeString("unknown");
+        if (i == 1) edit.At("value") = Value::MakeNumber(-101, true);
+        if (i == 2) applications[0].At("options").items[0].At("edits").items[0].At("value") = Value::MakeNumber(UINT32_MAX, true);
+        if (i == 3) invalid.At("fields") = Value{};
+        if (i == 4) invalid.At("weapons").items[1].At("targets").Erase("entity");
+        if (i == 5) options[0].At("sample_cost") = Value::MakeNumber(1.5, false);
+        if (i == 6) applications[1].At("id") = Value::MakeString("custom");
+        if (i == 7) invalid.At("tier_prices").Erase("plus");
+        if (i == 8) applications[0].At("options").items[0].At("edits").items[0].At("operation") = Value::MakeString("percent");
+        CHECK(!load(Write(invalid)) && result[0] && catalogue == before);
     }
-    std::reverse(valid.members.begin(), valid.members.end());
-    CHECK(WriteAtomically(tempPath, Write(valid)));
-    CHECK(ReadEquipmentConfig(tempPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result) && !result[0]);
-    for (const auto& group : kEquipmentGroups)
-    {
-        const unsigned expected[] = {250, 3, 4, 7, 2};
-        for (size_t c = 0; c < group.count; ++c)
-        {
-            CHECK(!memcmp(group.choices[c].price, expected, sizeof expected));
-            for (size_t e = 0; e < group.choices[c].edit_count; ++e)
-            {
-                const auto& edit = group.choices[c].edits[e];
-                CHECK(edit.value == (edit.field.type == HF_TYPE_F32 ? 2.75 : 17));
-            }
-        }
-    }
-    const auto before = EquipmentSnapshot();
-    for (int i = 0; i < 15; ++i)
-    {
-        Value document = valid;
-        auto& tier = document.At("R-36 Eruptor").At("super");
-        auto& choice = tier.At("APHE");
-        if (i == 0) document.Erase("R-4 Hyena");
-        if (i == 1) document.At("Unknown weapon") = document.At("R-4 Hyena");
-        if (i == 2) document.members.emplace_back("R-36 Eruptor", document.At("R-36 Eruptor"));
-        if (i == 3) tier.Erase("APHE");
-        if (i == 4) choice.Erase("damage.standard_damage");
-        if (i == 5) choice.At("unknown") = Value::MakeNumber(1, true);
-        if (i == 6) choice.members.emplace_back("damage.standard_damage", Value::MakeNumber(1, true));
-        if (i == 7) tier.members.emplace_back("APHE", choice);
-        if (i == 8) document.At("R-36 Eruptor").At("elite") = tier;
-        if (i == 9) tier.At("super_samples") = Value::MakeNumber(-1, true);
-        if (i == 10) choice.At("damage.standard_damage") = Value::MakeNumber(2147483648.0, true);
-        if (i == 11) choice.At("damage.ap_direct") = Value::MakeNumber(2.5, false);
-        if (i == 12) choice.kind = Value::Array;
-        if (i == 13) choice.At("damage.ap_direct") = Value::MakeNumber(4294967296.0, true);
-        if (i == 14)
-        {
-            Value removed = choice;
-            tier.At("HE") = removed;
-        }
-        CHECK(WriteAtomically(tempPath, Write(document)));
-        const int accepted = ReadEquipmentConfig(tempPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result);
-        if (accepted) printf("Accepted invalid equipment case %d\n", i);
-        CHECK(!accepted && result[0]);
-        CHECK(EquipmentSnapshot() == before);
-    }
-    for (const char* bad : {"-1", "\"2\"", "null", "true", "1e999", "1e40"})
-    {
-        Value document = valid, value;
-        CHECK(Parse(bad, &value, &why));
-        document.At("R-4 Hyena").At("super").At("super_samples") = Value::MakeNumber(0, true);
-        document.At("R-36 Eruptor").At("super").At("APHE").At("explosion.inner_radius") = value;
-        CHECK(WriteAtomically(tempPath, Write(document)));
-        CHECK(!ReadEquipmentConfig(tempPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result) && result[0]);
-        CHECK(EquipmentSnapshot() == before);
-    }
-    CHECK(WriteAtomically(tempPath, "{"));
-    CHECK(!ReadEquipmentConfig(tempPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result) && result[0]);
-    CHECK(DeleteFileW(tempPath.c_str()));
-    CHECK(!ReadEquipmentConfig(tempPath, kEquipmentGroups, EQUIPMENT_GROUP_COUNT, result, sizeof result) && result[0]);
-    CHECK(EquipmentSnapshot() == before);
-    puts("PASS equipment config: shipped values, custom prices and every stat, strict validation, atomic failure.");
+    valid.At("weapons").items.clear();
+    CHECK(load(Write(valid)) && !SmrEquipmentGroups(catalogue, &count) && count == 0);
+    Value grenade;
+    CHECK(Parse(R"({"primary":3191303848,"name":"G-12 High Explosive",
+        "targets":{"entity":"0x6B11FC757618C57E"},"tiers":[{"id":"plus","options":[
+        {"id":"capacity","name":"Capacity","description":"Carry more.","edits":[
+        {"field":"explosion.outer_radius","operation":"set","value":8}]}]}]})", &grenade, &why));
+    valid.At("weapons").items.push_back(grenade);
+    CHECK(!load(Write(valid)) && strstr(result, "do not support throwables"));
+    auto& weapon = valid.At("weapons").items[0];
+    weapon.At("primary") = Value::MakeNumber(HF_ITEM_P2_PEACEMAKER, true);
+    weapon.At("tiers").items[0].At("options").items[0].At("edits").items[0].At("field") =
+        Value::MakeString("throwable.max_count");
+    CHECK(!load(Write(valid)) && strstr(result, "unknown or invalid field mapping: throwable.max_count"));
+    puts("PASS equipment config: fixed tiers and fields, adjustable prices, descriptions, projectiles and atomic rejection.");
 }
 
 int main(int argc, char** argv)
@@ -409,6 +412,11 @@ int main(int argc, char** argv)
     const bool equipmentOnly = argc == 3 && !strcmp(argv[1], "--equipment");
     const bool exchangeOnly = argc == 3 && !strcmp(argv[1], "--exchange");
     CHECK(argc == 7 || pricesOnly || equipmentOnly || exchangeOnly);
+    if (equipmentOnly)
+    {
+        TestEquipmentConfig(Wide(argv[2]));
+        return 0;
+    }
     wchar_t temp[MAX_PATH], file[MAX_PATH];
     CHECK(GetTempPathW(MAX_PATH, temp) && GetTempFileNameW(temp, L"smr", 0, file));
     const std::wstring path = file;
@@ -417,11 +425,7 @@ int main(int argc, char** argv)
         TestExchangeRates(Wide(argv[exchangeOnly ? 2 : 6]), path);
         if (exchangeOnly) return 0;
     }
-    if (!pricesOnly)
-    {
-        TestEquipmentConfig(Wide(argv[equipmentOnly ? 2 : 5]), path);
-        if (equipmentOnly) return 0;
-    }
+    if (!pricesOnly) TestEquipmentConfig(Wide(argv[5]));
     const char* names[PRICE_COUNT];
     unsigned prices[PRICE_COUNT] = {};
     for (size_t i = 0; i < PRICE_COUNT; ++i)

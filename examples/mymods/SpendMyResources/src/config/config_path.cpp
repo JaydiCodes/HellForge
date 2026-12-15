@@ -3,6 +3,7 @@
 #include <cstring>
 #include <set>
 #include "config_path.h"
+#include "equipment_config.h"
 #include "../shop/shop.h"
 #include "json.h"
 
@@ -45,6 +46,20 @@ static bool UniqueKeys(const hfjson::Value& value)
     for (const auto& item : value.items)
         if (!UniqueKeys(item)) return false;
     return true;
+}
+
+std::string CompactConfig(const std::string& text)
+{
+    std::string compact;
+    compact.reserve(text.size());
+    bool quoted = false, escaped = false;
+    for (const char c : text)
+    {
+        if (quoted || (c != ' ' && c != '\t' && c != '\n' && c != '\r')) compact += c;
+        if (!escaped && c == '"') quoted = !quoted;
+        escaped = quoted && !escaped && c == '\\';
+    }
+    return compact;
 }
 
 static bool ReadConfigObject(const std::string& text, hfjson::Value& document, std::string& error)
@@ -122,7 +137,7 @@ static bool Extensible(const char* name, const std::string& key)
         for (const char* currency : {"requisition", "common_samples", "rare_samples", "super_samples", "forge_credits"})
             if (key == currency) return true;
     return !strcmp(name, "modded-content.json") || (!strcmp(name, "kill-rewards.json") && KnownKillReward(key)) ||
-        (!strcmp(name, "prices.json") && key.find_first_of(":/") != std::string::npos);
+        (!strcmp(name, "prices.json") && KnownPriceOverride(key));
 }
 
 static bool MergeConfig(hfjson::Value& defaults, const hfjson::Value& existing, const char* name, bool& removed)
@@ -191,7 +206,11 @@ static void SeedConfig(HfMod* mod, const std::wstring& folder, const char* name,
     }
     auto merged = defaults;
     bool removed = false;
-    bool recovered = exists && (!hfjson::Parse(text, &existing, &why) || !UniqueKeys(existing) ||
+    const bool equipment = !strcmp(name, kEquipmentFile);
+    const bool readable = exists && hfjson::Parse(text, &existing, &why) && UniqueKeys(existing);
+    const auto original = readable && equipment ? hfjson::Write(existing) : std::string();
+    bool recovered = exists && (!readable ||
+        (equipment && !MigrateEquipment(existing, defaults, removed)) ||
         !MergeConfig(merged, existing, name, removed));
     if (recovered) merged = defaults;
     const auto staging = path + L"." + std::to_wstring(GetCurrentProcessId()) + L".seed";
@@ -221,7 +240,7 @@ static void SeedConfig(HfMod* mod, const std::wstring& folder, const char* name,
     {
         // Avoid rewriting unchanged user files, including their formatting and timestamps.
         const bool unchanged = exists && !recovered && !removed &&
-            hfjson::Write(existing) == hfjson::Write(merged);
+            (equipment ? original : hfjson::Write(existing)) == hfjson::Write(merged);
         if (!unchanged && !MoveFileExW(staging.c_str(), path.c_str(),
                 MOVEFILE_WRITE_THROUGH | (exists ? MOVEFILE_REPLACE_EXISTING : 0)))
             Attention(mod, name, SMR_TEXT_WORKING_CONFIG_INSTALL_ERROR +

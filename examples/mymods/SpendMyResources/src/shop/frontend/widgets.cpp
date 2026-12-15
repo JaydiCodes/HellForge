@@ -1,5 +1,6 @@
 #include "frontend_internal.h"
 #include <algorithm>
+#include <cfloat>
 
 namespace editorapp
 {
@@ -95,6 +96,19 @@ bool ShopButton(const char* label, bool enabled, bool primary)
     HoverHighlight(label, enabled);
     ImGui::EndDisabled();
     return enabled && pressed;
+}
+
+bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter)
+{
+    if (ShopButton(button, true))
+    {
+        filter.Clear();
+        ImGui::OpenPopup(popup);
+    }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(UiPixels(310), 0), ImVec2(FLT_MAX, UiPixels(350)));
+    if (!ImGui::BeginPopup(popup)) return false;
+    filter.Draw(search);
+    return true;
 }
 
 bool UpgradeStatsToggle(bool& showStats)

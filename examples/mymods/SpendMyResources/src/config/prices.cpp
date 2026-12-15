@@ -1,7 +1,7 @@
 #include "json.h"
 #include "../text/diagnostics.h"
 #include "config_path.h"
-#include "../shop/shop.h"
+#include "price_catalogue.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +11,22 @@
 static int QualifiedModContent(const std::string& name)
 {
     return name.find(':') != std::string::npos || name.find('/') != std::string::npos;
+}
+
+bool IsOptionalVanillaPrice(const VanillaPriceChoice& choice)
+{
+    const auto kind = choice.category == SMR_PRICE_STRATAGEM ? PRICE_STRATAGEM : PRICE_WEAPON;
+    return std::none_of(kLoadoutPrices, kLoadoutPrices + PRICE_COUNT, [&](const AccessItem& item) {
+        return (item.kind == kind && item.id == choice.id) || !strcmp(item.name, choice.name);
+    });
+}
+
+bool KnownPriceOverride(const std::string& name)
+{
+    if (QualifiedModContent(name)) return true;
+    for (const auto& choice : kVanillaPriceChoices)
+        if (name == choice.name) return IsOptionalVanillaPrice(choice);
+    return false;
 }
 
 static bool ReadAmount(const hfjson::Value& value, unsigned maximum, unsigned& amount)
@@ -49,7 +65,7 @@ static int ReadPrices(const std::string& text, const char* const* names, unsigne
         while (index < count && member.first != names[index]) ++index;
         if (index == count)
         {
-            if (QualifiedModContent(member.first))
+            if (KnownPriceOverride(member.first))
             {
                 constexpr unsigned maxOverride = UINT32_MAX / SMR_MAX_RESTRICTED_ITEMS;
                 unsigned amount;

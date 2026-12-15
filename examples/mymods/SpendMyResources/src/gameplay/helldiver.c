@@ -270,14 +270,6 @@ static int AddScaledEdit(HfMod* mod, HfRef target, const HfField* field, uint32_
     return AddHelldiverEdit(edits, count, &edit);
 }
 
-static int ReadWeapons(const HfApi* api, uintptr_t loadout, uint32_t weapons[3])
-{
-    if (!loadout) return 0;
-    for (size_t i = 0; i < 3; ++i)
-        if (api->read(loadout + i * WEAPON_STRIDE, &weapons[i], sizeof weapons[i])) return 0;
-    return 1;
-}
-
 static int PlanHelldiver(HfMod* mod, const uint32_t weapons[3], const HelldiverEffects* fx,
     HelldiverEdit* edits, size_t* count)
 {

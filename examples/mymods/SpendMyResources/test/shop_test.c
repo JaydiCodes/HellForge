@@ -5,6 +5,7 @@
 
 #include "../src/spend_my_resources.c"
 #include "../src/gameplay/picker_filter.c"
+#include "equipment_fixture.h"
 
 struct HfMod { const HfApi* api; };
 static HfApi api;
@@ -449,7 +450,12 @@ int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* resul
     CaptureFixtureConfig(input, "{}");
     return 1;
 }
-int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result, size_t size, const SmrConfigInput* input)
+const SmrEquipmentGroup* SmrEquipmentGroups(const SmrEquipmentCatalogue* catalogue, size_t* count)
+{
+    *count = EQUIPMENT_GROUP_COUNT;
+    return kEquipmentGroups;
+}
+int SmrLoadEquipmentConfig(SmrEquipmentCatalogue** catalogue, char* result, size_t size, const SmrConfigInput* input)
 {
     const double values[][16] = {
         {225, 1000, 5, 4, 3, 100, 100, 0, 0, 0, 40, 20, 1, 2, 2, 0},
@@ -457,13 +463,14 @@ int SmrLoadEquipmentConfig(SmrEquipmentGroup* groups, size_t count, char* result
         {0, 0, -15, -33, -33}, {-25, 4, 4, 4, 4}, {50, 2, 2, 2, 2}
     };
     size_t next = 0;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < EQUIPMENT_GROUP_COUNT; ++i)
     {
-        for (size_t c = 0; c < groups[i].count; ++c, ++next)
+        SmrEquipmentGroup* group = &kEquipmentGroups[i];
+        for (size_t c = 0; c < group->count; ++c, ++next)
         {
-            groups[i].choices[c].price[SUPER_SAMPLES] = 5;
-            for (size_t e = 0; e < groups[i].choices[c].edit_count; ++e)
-                if (groups[i].choices[c].edits[e].key) groups[i].choices[c].edits[e].value = values[next][e];
+            group->choices[c].price[SUPER_SAMPLES] = 5;
+            for (size_t e = 0; e < group->choices[c].edit_count; ++e)
+                if (!group->choices[c].edits[e].projectile) group->choices[c].edits[e].value = values[next][e];
         }
     }
     CaptureFixtureConfig(input, "{}");
@@ -674,7 +681,7 @@ static int BuyItem(size_t i)
         Pick(i == 0 ? HF_ITEM_R36_ERUPTOR : HF_ITEM_AR23_LIBERATOR,
             i == PriceIndex("MS-11 Solo Silo") ? HF_STRATAGEM_MS11_SOLO_SILO : 0);
         memset(&checkout_equipped, 0, sizeof checkout_equipped);
-        checkout_valid = ReadEquippedItems(&mod, &checkout_equipped, &checkout_primary, &checkout_stratagems);
+        checkout_valid = ReadEquippedItems(&mod, &checkout_equipped, checkout_items, &checkout_stratagems);
     }
     return BuyCheckout();
 }
@@ -1617,8 +1624,8 @@ static void TestSluggerUpgrades(void)
     access[PriceIndex("SG-8S Slugger")] = 1;
     Tick();
     OpenCheckout();
-    const SmrEquipmentGroup* slugger = SmrEquipment().tiers[SMR_TIER_SUPER].group;
-    CHECK(slugger && slugger->primary == HF_ITEM_SG8S_SLUGGER && slugger->count == 3);
+    const SmrEquipmentGroup* slugger = SmrEquipment().tiers[0].group;
+    CHECK(slugger && slugger->item == HF_ITEM_SG8S_SLUGGER && slugger->count == 3);
     const uint32_t samples = kCurrencies[SUPER_SAMPLES].id;
     const unsigned balance = Amount(samples);
     api.load_package = LoadBoltPackage;
@@ -1653,7 +1660,7 @@ static void TestSluggerUpgrades(void)
         Near(fire_rate->now, 68) && feed->now == 8 && second_feed->now == 8 && start->now == 21 && spare->now == 40);
     UpgradeStateChanged(&mod, &abort, NULL);
     CHECK(projectile->now == 240 && alternate->now == 240 && fire_rate->now == 80 && start->now == 32 && spare->now == 60);
-    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 1);
+    CHECK(SmrEquipment().tiers[0].purchased == 1);
 
     helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_SECONDARY_TRADEOFF;
     refused_field = &kSluggerBolt[4].field;
@@ -1666,7 +1673,7 @@ static void TestSluggerUpgrades(void)
     CHECK(projectile->now == HF_PROJECTILE_P40K_BOLT_PISTOL && alternate->now == projectile->now &&
         Near(fire_rate->now, 68) && feed->now == 8 && second_feed->now == 8 && start->now == 32 && spare->now == 60);
     MissionEnd(&mod, NULL, NULL);
-    CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased &&
+    CHECK(!SmrEquipment().tiers[0].purchased &&
         projectile->now == 240 && alternate->now == 240 && fire_rate->now == 80 &&
         feed->now == 8 && second_feed->now == 8 && start->now == 32 && spare->now == 60);
 
@@ -1691,12 +1698,122 @@ static void TestSluggerUpgrades(void)
         CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 8)->now == 2);
         CHECK(EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 12)->now == 1);
         MissionEnd(&mod, NULL, NULL);
-        CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased && durable->now == 90 &&
+        CHECK(!SmrEquipment().tiers[0].purchased && durable->now == 90 &&
             EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap)->now == 3 &&
             EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, ap + 4)->now == 3);
     }
     ResetExchange();
     puts("PASS Slugger: asset-gated Bolt checkout, matching projectiles in both eight-round feeds, and rollback");
+}
+
+static void TestEquipmentStack(void)
+{
+    ResetExchange();
+    EquipmentEdit plus[] = {kSluggerAp[0]}, elite[] = {kSluggerAp[0]};
+    plus[0].value = 33;
+    elite[0].value = 15;
+    SmrEquipmentChoice plusOptions[] = {{"plus", "Plus", "", plus, 1, {[COMMON_SAMPLES] = 2}}};
+    SmrEquipmentChoice eliteOptions[] = {{"elite", "Elite", "", elite, 1, {[RARE_SAMPLES] = 3}}};
+    const SmrEquipmentGroup groups[] = {
+        {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Plus", plusOptions, 1},
+        {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Elite", eliteOptions, 1},
+        kEquipmentGroups[2]
+    };
+    equipment_groups = groups;
+    equipment_group_count = sizeof groups / sizeof *groups;
+    Pick(HF_ITEM_SG8S_SLUGGER, 0);
+    access[PriceIndex("SG-8S Slugger")] = 1;
+    Tick();
+    OpenCheckout();
+    CHECK(SmrEquipment().count == 3);
+    CHECK(SmrSelectEquipment(&mod, &groups[0], 1) && SmrSelectEquipment(&mod, &groups[1], 1) &&
+        SmrSelectEquipment(&mod, &groups[2], 2));
+    unsigned gear, price[CURRENCY_COUNT];
+    int pending;
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE &&
+        price[COMMON_SAMPLES] == 2 && price[RARE_SAMPLES] == 3 && price[SUPER_SAMPLES] == 5);
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(SmrCheckoutComplete());
+    MissionStart(&mod, NULL, NULL);
+    HelldiverValue* durable = EquipmentValue(HF_DAMAGE_SG8S_SLUGGER, offsetof(HfDamageInfo, durable_damage));
+    CHECK(durable->now == 111); /* 90 + 90 * (33 + 15 - 25) / 100, rounded once. */
+    MissionStart(&mod, NULL, NULL);
+    CHECK(durable->now == 111);
+    MissionEnd(&mod, NULL, NULL);
+    CHECK(durable->now == 90 && !SmrEquipment().tiers[0].purchased && !SmrEquipment().tiers[1].purchased &&
+        !SmrEquipment().tiers[2].purchased);
+    equipment_groups = kEquipmentGroups;
+    equipment_group_count = EQUIPMENT_GROUP_COUNT;
+}
+
+static void TestEquipmentSlots(void)
+{
+    ResetExchange();
+    EquipmentEdit pistol = {HF_DAMAGE_P2_PEACEMAKER, HF_FIELD(DamageInfo, standard_damage), "damage.standard_damage",
+        50, SMR_EQUIPMENT_PERCENT};
+    EquipmentEdit grenade = {HF_EXPLOSION_G12_HIGH_EXPLOSIVE_DETONATION, HF_FIELD(ExplosionSettings, outer_radius),
+        "explosion.outer_radius", 8, SMR_EQUIPMENT_SET};
+    SmrEquipmentChoice pistolPlus = {"plus", "Plus", "", &pistol, 1, {[COMMON_SAMPLES] = 2}};
+    SmrEquipmentChoice pistolElite = {"elite", "Elite", "", &pistol, 1, {[RARE_SAMPLES] = 3}};
+    SmrEquipmentChoice grenadeSuper = {"super", "Super", "", &grenade, 1, {[SUPER_SAMPLES] = 4}};
+    const SmrEquipmentGroup groups[] = {
+        kEquipmentGroups[0],
+        {HF_ITEM_P2_PEACEMAKER, "P-2 Peacemaker", "Plus", &pistolPlus, 1},
+        {HF_ITEM_P2_PEACEMAKER, "P-2 Peacemaker", "Elite", &pistolElite, 1},
+        {HF_ITEM_G12_HIGH_EXPLOSIVE, "G-12 High Explosive", "Super", &grenadeSuper, 1}
+    };
+    equipment_groups = groups;
+    equipment_group_count = sizeof groups / sizeof *groups;
+    Pick(HF_ITEM_R36_ERUPTOR, 0);
+    const size_t grenadePrice = PriceIndex("G-12 High Explosive");
+    const unsigned oldGrenadePrice = kLoadoutPrices[grenadePrice].requisition;
+    kLoadoutPrices[grenadePrice].requisition = 500;
+    access[grenadePrice] = 0;
+    access[PriceIndex("R-36 Eruptor")] = access[PriceIndex("P-2 Peacemaker")] = access[PriceIndex("P-4 Senator")] = 1;
+    Tick();
+    OpenCheckout();
+    CHECK(SmrEquipment().count == 3 && !SmrSelectEquipment(&mod, &groups[3], 1));
+    for (size_t i = 0; i < 3; ++i) CHECK(SmrSelectEquipment(&mod, &groups[i], 1));
+    const int writes = wallet_writes;
+    CHECK(BuyCheckout());
+    unsigned char* secondary = history + LOADOUT + WEAPON_STRIDE;
+    Put32(secondary, HF_ITEM_P4_SENATOR);
+    Tick();
+    CHECK(wallet_writes == writes && !SmrCheckoutComplete());
+    SmrEquipmentStatus status = SmrEquipment();
+    CHECK(status.count == 1 && status.tiers[0].selected);
+    Put32(secondary, HF_ITEM_P2_PEACEMAKER);
+    Tick();
+    CHECK(!SmrEquipment().tiers[1].selected && !SmrEquipment().tiers[2].selected);
+    CHECK(SmrSelectEquipment(&mod, &groups[1], 1) && SmrSelectEquipment(&mod, &groups[2], 1));
+    unsigned gear, price[CURRENCY_COUNT];
+    int pending;
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && gear == 500 &&
+        price[COMMON_SAMPLES] == 2 && price[RARE_SAMPLES] == 3 && price[SUPER_SAMPLES] == 5);
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(SmrCheckoutComplete() && access[grenadePrice]);
+    equipment_purchased[3] = 1;
+    HelldiverValue* damage = EquipmentValue(pistol.target, pistol.field.offset);
+    HelldiverValue* radius = EquipmentValue(grenade.target, grenade.field.offset);
+    const double baseDamage = damage->now, baseRadius = radius->now;
+    Put32(secondary, HF_ITEM_P4_SENATOR);
+    MissionStart(&mod, NULL, NULL);
+    CHECK(radius->now == baseRadius && damage->now == baseDamage);
+    MissionEnd(&mod, NULL, NULL);
+    CHECK(!equipment_purchased[0] && equipment_purchased[1] && equipment_purchased[2] && equipment_purchased[3]);
+    Put32(secondary, HF_ITEM_P2_PEACEMAKER);
+    MissionStart(&mod, NULL, NULL);
+    CHECK(damage->now == 2 * baseDamage && radius->now == baseRadius);
+    MissionEnd(&mod, NULL, NULL);
+    CHECK(damage->now == baseDamage && !equipment_purchased[1] && !equipment_purchased[2]);
+    equipment_purchased[3] = 0;
+    kLoadoutPrices[grenadePrice].requisition = oldGrenadePrice;
+    equipment_groups = kEquipmentGroups;
+    equipment_group_count = EQUIPMENT_GROUP_COUNT;
+    ResetExchange();
+    puts("PASS equipment slots: weapon upgrades only, throwable access unchanged, and matched deployment and expiry.");
 }
 
 static void TestEquipment(void)
@@ -1711,22 +1828,22 @@ static void TestEquipment(void)
     SetPickerSelection(picker);
     Tick();
     status = SmrEquipment();
-    const SmrEquipmentGroup* eruptor = status.tiers[SMR_TIER_SUPER].group;
-    CHECK(eruptor && eruptor->primary == HF_ITEM_R36_ERUPTOR && !status.tiers[SMR_TIER_PLUS].group &&
-        !status.tiers[SMR_TIER_ELITE].group && SmrSelectEquipment(&mod, eruptor, 1));
+    const SmrEquipmentGroup* eruptor = status.tiers[0].group;
+    CHECK(eruptor && eruptor->item == HF_ITEM_R36_ERUPTOR && status.count == 1 &&
+        SmrSelectEquipment(&mod, eruptor, 1));
     CHECK(eruptor->count == 1 && !strcmp(eruptor->choices[0].title, "APHE") &&
         !SmrSelectEquipment(&mod, eruptor, 2));
     Put32(picker, HF_ITEM_R4_HYENA);
     Tick();
     status = SmrEquipment();
-    const SmrEquipmentGroup* hyena = status.tiers[SMR_TIER_SUPER].group;
-    CHECK(hyena && hyena->primary == HF_ITEM_R4_HYENA && !status.tiers[SMR_TIER_SUPER].selected &&
+    const SmrEquipmentGroup* hyena = status.tiers[0].group;
+    CHECK(hyena && hyena->item == HF_ITEM_R4_HYENA && !status.tiers[0].selected &&
         !SmrSelectEquipment(&mod, eruptor, 1));
     CHECK(hyena->count == 2 && !strcmp(hyena->choices[0].title, "FDI") &&
         !strcmp(hyena->choices[1].title, "API"));
-    CHECK(!SmrSelectEquipment(&mod, hyena, 3) && !SmrEquipment().tiers[SMR_TIER_SUPER].selected);
+    CHECK(!SmrSelectEquipment(&mod, hyena, 3) && !SmrEquipment().tiers[0].selected);
     equipment_config_loaded = 0;
-    CHECK(!SmrEquipment().configured && !SmrEquipment().tiers[SMR_TIER_SUPER].available &&
+    CHECK(!SmrEquipment().configured && !SmrEquipment().tiers[0].available &&
         !SmrSelectEquipment(&mod, hyena, 1));
     equipment_config_loaded = 1;
     kHyenaSuper[1].price[SUPER_SAMPLES] = 7;
@@ -1763,12 +1880,12 @@ static void TestEquipment(void)
     MissionEnd(&mod, NULL, NULL);
     Pick(HF_ITEM_R36_ERUPTOR, 0);
     Tick();
-    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 1);
+    CHECK(SmrEquipment().tiers[0].purchased == 1);
     refused_field = &kAphe[5].field;
     MissionStart(&mod, NULL, NULL);
     CHECK(EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, durable_damage))->now == 6);
     MissionEnd(&mod, NULL, NULL);
-    CHECK(SmrEquipment().tiers[SMR_TIER_SUPER].purchased == 1);
+    CHECK(SmrEquipment().tiers[0].purchased == 1);
     refused_field = NULL;
     kAphe[1].value = 1234;
     kAphe[13].value = 2.75;
@@ -1779,7 +1896,7 @@ static void TestEquipment(void)
     CHECK(EquipmentValue(HF_DAMAGE_R36_ERUPTOR_IMPACT, offsetof(HfDamageInfo, standard_damage))->now == 100);
     CHECK(EquipmentValue(HF_EXPLOSION_R36_ERUPTOR_IMPACT, offsetof(HfExplosionSettings, outer_radius))->now == 2.75);
     MissionEnd(&mod, NULL, NULL);
-    CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased &&
+    CHECK(!SmrEquipment().tiers[0].purchased &&
         EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, armor_penetration) + sizeof(uint32_t))->now == 6 &&
         EquipmentValue(HF_DAMAGE_R36_ERUPTOR, offsetof(HfDamageInfo, armor_penetration) + 2 * sizeof(uint32_t))->now == 6 &&
         EquipmentValue(HF_EXPLOSION_R36_ERUPTOR_IMPACT, offsetof(HfExplosionSettings, outer_radius))->now == 6);
@@ -1795,11 +1912,13 @@ static void TestEquipment(void)
     MissionStart(&mod, NULL, NULL);
     CHECK(EquipmentValue(HF_DAMAGE_R4_HYENA, offsetof(HfDamageInfo, standard_damage))->now == 450);
     MissionEnd(&mod, NULL, NULL);
-    CHECK(!SmrEquipment().tiers[SMR_TIER_SUPER].purchased &&
+    CHECK(!SmrEquipment().tiers[0].purchased &&
         EquipmentValue(HF_DAMAGE_R4_HYENA, offsetof(HfDamageInfo, standard_damage))->now == 6);
     ResetExchange();
     puts("PASS equipment: equipped primary filtering, stacked prices, revalidation, deployment, rollback and expiry");
     TestSluggerUpgrades();
+    TestEquipmentStack();
+    TestEquipmentSlots();
 }
 
 static bool SlotOwned(uintptr_t inventory, uint32_t type)

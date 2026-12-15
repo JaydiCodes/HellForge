@@ -1,8 +1,26 @@
 #include <float.h>
 #include <math.h>
 
-static unsigned equipment_applied[EQUIPMENT_GROUP_COUNT];
+typedef struct EquipmentChange {
+    const EquipmentEdit* edit;
+    double percent, fixed, cap;
+    int has_fixed, relative;
+    HfValue value;
+} EquipmentChange;
+
+enum { EQUIPMENT_PLAN_LIMIT = SMR_MAX_EQUIPPED_TIERS * SMR_MAX_EQUIPMENT_EDITS };
+static EquipmentChange equipment_active[EQUIPMENT_PLAN_LIMIT];
+static size_t equipment_active_count;
+static uint32_t equipment_active_items[SMR_WEAPON_UPGRADE_SLOTS];
 static int equipment_config_loaded;
+
+static int LoadEquipment(char* detail, size_t size, const SmrConfigInput* input)
+{
+    if (!SmrLoadEquipmentConfig(&equipment_catalogue, detail, size, input)) return 0;
+    equipment_groups = SmrEquipmentGroups(equipment_catalogue, &equipment_group_count);
+    memset(equipment_selected, 0, sizeof equipment_selected);
+    return 1;
+}
 
 static int EquipmentSelectionOpen(void)
 {
@@ -13,11 +31,11 @@ SmrEquipmentStatus SmrEquipment(void)
 {
     SmrEquipmentStatus status = {0};
     AcquireSRWLockShared(&shop_lock);
-    for (size_t i = 0; i < EQUIPMENT_GROUP_COUNT; ++i)
+    for (size_t i = 0; i < equipment_group_count; ++i)
     {
-        const SmrEquipmentGroup* group = &kEquipmentGroups[i];
-        if (group->primary != checkout_primary) continue;
-        status.tiers[group->tier] = (SmrEquipmentTierStatus){group,
+        const SmrEquipmentGroup* group = &equipment_groups[i];
+        if (!ContainsPick(checkout_items, SMR_WEAPON_UPGRADE_SLOTS, group->item)) continue;
+        status.tiers[status.count++] = (SmrEquipmentTierStatus){group,
             equipment_selected[i], equipment_purchased[i], EquipmentSelectionOpen() && !equipment_purchased[i]};
     }
     memcpy(status.balance, currency_amount, sizeof status.balance);
@@ -30,8 +48,8 @@ int SmrSelectEquipment(HfMod* mod, const SmrEquipmentGroup* group, unsigned choi
 {
     int allowed = 0, on_ship = HF_API(mod)->game_state(mod) == HF_STATE_SHIP;
     AcquireSRWLockExclusive(&shop_lock);
-    for (size_t i = 0; on_ship && EquipmentSelectionOpen() && i < EQUIPMENT_GROUP_COUNT; ++i)
-        if (group == &kEquipmentGroups[i] && checkout_primary == group->primary && !equipment_purchased[i] &&
+    for (size_t i = 0; on_ship && EquipmentSelectionOpen() && i < equipment_group_count; ++i)
+        if (group == &equipment_groups[i] && ContainsPick(checkout_items, SMR_WEAPON_UPGRADE_SLOTS, group->item) && !equipment_purchased[i] &&
             choice <= group->count)
         {
             equipment_selected[i] = choice;
@@ -43,53 +61,111 @@ int SmrSelectEquipment(HfMod* mod, const SmrEquipmentGroup* group, unsigned choi
     return allowed;
 }
 
-static int ReadEquipmentValue(HfMod* mod, const EquipmentEdit* edit, HfValue* out)
+static int SameEquipmentField(const EquipmentEdit* a, const EquipmentEdit* b)
 {
-    HfLiveValue current;
-    if (!HF_API(mod)->get_live(mod, edit->target, &edit->field, &current)) return 0;
-    double value = edit->value;
-    if (edit->op != SMR_EQUIPMENT_SET && !(current.now.number >= 0)) return 0;
-    if (edit->op == SMR_EQUIPMENT_PERCENT)
-    {
-        value = current.now.number * (1 + value / 100);
-        if (edit->field.type != HF_TYPE_F32) value = round(value);
-    }
-    else if (edit->op == SMR_EQUIPMENT_CAP && current.now.number < value)
-        value = current.now.number;
-    const double max = edit->field.type == HF_TYPE_F32 ? (double)FLT_MAX :
-        edit->field.type == HF_TYPE_I32 ? (double)INT32_MAX : (double)UINT32_MAX;
-    if (!(value >= 0 && value <= max)) return 0;
-    *out = (HfValue){edit->field.type, value};
-    return 1;
+    return a->target == b->target && a->field.offset == b->field.offset &&
+        !strcmp(a->field.component, b->field.component);
 }
 
-static int CanApplyEquipment(HfMod* mod, uint32_t primary, const unsigned picks[EQUIPMENT_GROUP_COUNT])
+static int PlanEquipment(HfMod* mod, const uint32_t items[SMR_EQUIPMENT_SLOTS], const unsigned* pending, const unsigned* purchased,
+    EquipmentChange plan[EQUIPMENT_PLAN_LIMIT], size_t* count, int* early)
 {
-    for (size_t i = 0; i < EQUIPMENT_GROUP_COUNT; ++i)
+    const HfApi* api = HF_API(mod);
+    *count = 0;
+    *early = 0;
+    for (size_t i = 0; i < equipment_group_count; ++i)
     {
-        if (!picks[i]) continue;
-        const SmrEquipmentGroup* group = &kEquipmentGroups[i];
-        if (!equipment_config_loaded || primary != group->primary || picks[i] > group->count) return 0;
-        const SmrEquipmentChoice* choice = &group->choices[picks[i] - 1];
-        HfValue value;
+        const SmrEquipmentGroup* group = &equipment_groups[i];
+        unsigned pick = pending ? pending[i] : 0;
+        const int equipped = ContainsPick(items, SMR_WEAPON_UPGRADE_SLOTS, group->item);
+        if (pick && (!equipped || !equipment_config_loaded || pick > group->count)) return 0;
+        if (!equipped) continue;
+        if (!pick) pick = purchased[i];
+        if (!pick) continue;
+        const SmrEquipmentChoice* choice = &group->choices[pick - 1];
         for (size_t j = 0; j < choice->edit_count; ++j)
-            if (!ReadEquipmentValue(mod, &choice->edits[j], &value)) return 0;
+        {
+            const EquipmentEdit* edit = &choice->edits[j];
+            size_t k = 0;
+            while (k < *count && !SameEquipmentField(plan[k].edit, edit)) ++k;
+            if (k == *count)
+            {
+                if (*count == EQUIPMENT_PLAN_LIMIT) return 0;
+                plan[(*count)++] = (EquipmentChange){.edit = edit, .cap = DBL_MAX};
+            }
+            EquipmentChange* change = &plan[k];
+            if (edit->op == SMR_EQUIPMENT_SET)
+            {
+                if (change->has_fixed && change->fixed != edit->value)
+                {
+                    api->log(mod, "Equipment upgrades set conflicting values for %s.", edit->path);
+                    return 0;
+                }
+                change->has_fixed = 1;
+                change->fixed = edit->value;
+            }
+            else
+            {
+                change->relative = 1;
+                if (edit->op == SMR_EQUIPMENT_PERCENT) change->percent += edit->value;
+                else change->cap = fmin(change->cap, edit->value);
+            }
+        }
+    }
+    for (size_t i = 0; i < *count; ++i)
+    {
+        EquipmentChange* change = &plan[i];
+        const EquipmentEdit* edit = change->edit;
+        const unsigned type = edit->field.type;
+        HfLiveValue current;
+        const int timing = api->get_live(mod, edit->target, &edit->field, &current);
+        if (!timing || (change->relative && (!isfinite(current.now.number) || current.now.number < 0)))
+        {
+            api->log(mod, "Could not read equipment field %s.", edit->path);
+            return 0;
+        }
+        *early |= edit->projectile || timing == HF_APPLIES_RESPAWN;
+        const double original = current.now.number;
+        double value = change->has_fixed ? change->fixed : original;
+        if (change->percent) value += original * (change->percent / 100);
+        value = fmin(value, change->cap);
+        if (type != HF_TYPE_F32) value = round(value);
+        const double max = type == HF_TYPE_F32 ? (double)FLT_MAX :
+            type == HF_TYPE_I32 ? (double)INT32_MAX : (double)UINT32_MAX;
+        if (!(value >= 0 && value <= max))
+        {
+            api->log(mod, "Combined equipment upgrades put %s out of range.", edit->path);
+            return 0;
+        }
+        change->value = (HfValue){type, value};
     }
     return 1;
 }
 
-static int EquipmentAssets(HfMod* mod, const unsigned picks[EQUIPMENT_GROUP_COUNT])
+static int CanApplyEquipment(HfMod* mod, const uint32_t items[SMR_EQUIPMENT_SLOTS], const unsigned* picks)
+{
+    EquipmentChange plan[EQUIPMENT_PLAN_LIMIT];
+    size_t count;
+    int early;
+    return PlanEquipment(mod, items, picks, equipment_purchased, plan, &count, &early);
+}
+
+static int EquipmentAssets(HfMod* mod, const unsigned* picks)
 {
     const HfApi* api = HF_API(mod);
     int state = HF_PACKAGE_RESIDENT;
-    for (size_t i = 0; i < EQUIPMENT_GROUP_COUNT; ++i)
+    for (size_t i = 0; i < equipment_group_count; ++i)
     {
         if (!picks[i]) continue;
-        const uint64_t package = kEquipmentGroups[i].choices[picks[i] - 1].package;
-        if (!package) continue;
-        const int status = api->load_package ? api->load_package(mod, package) : 0;
-        if (!status) return 0;
-        if (status == HF_PACKAGE_LOADING) state = status;
+        const SmrEquipmentChoice* choice = &equipment_groups[i].choices[picks[i] - 1];
+        for (size_t j = 0; j < choice->edit_count; ++j)
+        {
+            const uint64_t package = choice->edits[j].package;
+            if (!package) continue;
+            const int status = api->load_package ? api->load_package(mod, package) : 0;
+            if (!status) return 0;
+            if (status == HF_PACKAGE_LOADING) state = status;
+        }
     }
     return state;
 }
@@ -114,67 +190,83 @@ static void UndoEquipmentEdit(HfMod* mod, const EquipmentEdit* edit)
         api->log(mod, "Could not restore equipment field %s+%u.", edit->field.component, edit->field.offset);
 }
 
-static void UndoEquipmentEdits(HfMod* mod, const SmrEquipmentChoice* choice, size_t count)
+static void UndoEquipmentEdits(HfMod* mod, size_t count)
 {
-    while (count) UndoEquipmentEdit(mod, &choice->edits[--count]);
+    while (count) UndoEquipmentEdit(mod, equipment_active[--count].edit);
 }
 
-static int ApplyEquipmentEdit(HfMod* mod, const EquipmentEdit* edit)
+static int ApplyEquipmentEdit(HfMod* mod, const EquipmentChange* change)
 {
     const HfApi* api = HF_API(mod);
-    HfValue value;
-    if (!ReadEquipmentValue(mod, edit, &value))
-    {
-        api->log(mod, "Could not resolve equipment field %s+%u.", edit->field.component, edit->field.offset);
-        return 0;
-    }
-    if (!api->set_live(mod, edit->target, &edit->field, &value, 0)) return 0;
-    if (edit->key) return 1;
+    const EquipmentEdit* edit = change->edit;
+    if (!api->set_live(mod, edit->target, &edit->field, &change->value, 0)) return 0;
+    if (!edit->projectile) return 1;
     /* The loader can queue a projectile write that is not ready for the first spawn. */
     HfLiveValue applied;
-    if (api->get_live(mod, edit->target, &edit->field, &applied) && applied.now.number == value.number) return 1;
+    if (api->get_live(mod, edit->target, &edit->field, &applied) && applied.now.number == change->value.number) return 1;
     UndoEquipmentEdit(mod, edit);
     return 0;
 }
 
-static void ApplyEquipment(HfMod* mod, uint32_t primary, int preparing)
+static void ApplyEquipment(HfMod* mod, const uint32_t items[SMR_EQUIPMENT_SLOTS], int preparing)
 {
-    unsigned picks[EQUIPMENT_GROUP_COUNT];
+    if (equipment_active_count) return;
+    unsigned picks[SMR_MAX_EQUIPMENT_GROUPS];
     AcquireSRWLockShared(&shop_lock);
     memcpy(picks, equipment_purchased, sizeof picks);
     ReleaseSRWLockShared(&shop_lock);
-    for (size_t i = 0; i < EQUIPMENT_GROUP_COUNT; ++i)
+    size_t count;
+    int early;
+    if (!PlanEquipment(mod, items, NULL, picks, equipment_active, &count, &early))
     {
-        const SmrEquipmentGroup* group = &kEquipmentGroups[i];
-        if (!picks[i] || group->primary != primary || equipment_applied[i]) continue;
-        const SmrEquipmentChoice* choice = &group->choices[picks[i] - 1];
-        if (preparing && !choice->package) continue;
-        size_t j = 0;
-        for (; j < choice->edit_count; ++j)
-            if (!ApplyEquipmentEdit(mod, &choice->edits[j])) break;
-        if (j == choice->edit_count)
+        ShopMessage(mod, SMR_TEXT_EQUIPMENT_APPLY_FAILED);
+        return;
+    }
+    if (!count || (preparing && !early)) return;
+    for (size_t i = 0; i < count; ++i)
+        if (!ApplyEquipmentEdit(mod, &equipment_active[i]))
         {
-            equipment_applied[i] = picks[i];
-            HF_API(mod)->log(mod, "Equipment upgrade active: %s - %s.", group->weapon, choice->title);
-        }
-        else
-        {
-            UndoEquipmentEdits(mod, choice, j);
+            UndoEquipmentEdits(mod, i);
             ShopMessage(mod, SMR_TEXT_EQUIPMENT_APPLY_FAILED);
+            return;
         }
+    equipment_active_count = count;
+    memcpy(equipment_active_items, items, sizeof equipment_active_items);
+    for (size_t i = 0; i < equipment_group_count; ++i)
+    {
+        const SmrEquipmentGroup* group = &equipment_groups[i];
+        if (picks[i] && ContainsPick(items, SMR_WEAPON_UPGRADE_SLOTS, group->item))
+            HF_API(mod)->log(mod, "Equipment upgrade active: %s - %s.", group->weapon, group->choices[picks[i] - 1].title);
     }
 }
 
-static void FinishEquipment(HfMod* mod, uint32_t keep_primary, int consume)
+static void FinishEquipment(HfMod* mod, int consume)
 {
-    for (size_t i = 0; i < EQUIPMENT_GROUP_COUNT; ++i)
+    if (!equipment_active_count) return;
+    UndoEquipmentEdits(mod, equipment_active_count);
+    if (consume)
     {
-        if (!equipment_applied[i] || kEquipmentGroups[i].primary == keep_primary) continue;
-        const SmrEquipmentChoice* choice = &kEquipmentGroups[i].choices[equipment_applied[i] - 1];
-        UndoEquipmentEdits(mod, choice, choice->edit_count);
         AcquireSRWLockExclusive(&shop_lock);
-        if (consume) equipment_purchased[i] = 0;
-        equipment_applied[i] = 0;
+        for (size_t i = 0; i < equipment_group_count; ++i)
+            if (ContainsPick(equipment_active_items, SMR_WEAPON_UPGRADE_SLOTS, equipment_groups[i].item))
+                equipment_purchased[i] = 0;
         ReleaseSRWLockExclusive(&shop_lock);
     }
+    equipment_active_count = 0;
+}
+
+static void VerifyEquipment(HfMod* mod, const uint32_t items[SMR_EQUIPMENT_SLOTS])
+{
+    if (!equipment_active_count) return;
+    int changed = 0;
+    AcquireSRWLockShared(&shop_lock);
+    for (size_t i = 0; i < equipment_group_count && !changed; ++i)
+    {
+        const uint32_t item = equipment_groups[i].item;
+        changed = equipment_purchased[i] &&
+            ContainsPick(items, SMR_WEAPON_UPGRADE_SLOTS, item) !=
+                ContainsPick(equipment_active_items, SMR_WEAPON_UPGRADE_SLOTS, item);
+    }
+    ReleaseSRWLockShared(&shop_lock);
+    if (changed) FinishEquipment(mod, 0);
 }

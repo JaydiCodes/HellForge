@@ -1,6 +1,7 @@
 #include "frontend_internal.h"
 #include "../../text/settings.h"
 #include "../../config/config_path.h"
+#include "equipment_settings.h"
 #include "json.h"
 #include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
@@ -227,6 +228,40 @@ static bool DrawSettingsSearch(std::string& search)
     return true;
 }
 
+static const char* PickPrice(const hfjson::Value& prices)
+{
+    static ImGuiTextFilter filter;
+    if (!BeginLoadoutPicker(SMR_TEXT_PRICES_ADD_ITEM, "price-picker", SMR_TEXT_PRICES_FIND_ITEM, filter)) return nullptr;
+    constexpr const char* categories[] = {nullptr, SMR_TEXT_PRICES_PRIMARIES, SMR_TEXT_PRICES_SECONDARIES,
+        SMR_TEXT_PRICES_THROWABLES, SMR_TEXT_PRICES_STRATAGEMS};
+    std::vector<SmrPriceChoice> choices;
+    SmrPriceChoice choice;
+    for (size_t i = 0; SmrPriceChoiceAt(i, &choice); ++i)
+        if (choice.category != SMR_PRICE_UNCATEGORIZED && !prices.Find(choice.key) && filter.PassFilter(choice.name))
+            choices.push_back(choice);
+    std::sort(choices.begin(), choices.end(), [](const auto& a, const auto& b) {
+        if (a.category != b.category) return a.category < b.category;
+        const int byName = strcmp(a.name, b.name);
+        return byName ? byName < 0 : strcmp(a.key, b.key) < 0;
+    });
+    const char* selected = nullptr;
+    auto category = SMR_PRICE_UNCATEGORIZED;
+    for (const auto& item : choices)
+    {
+        if (item.category != category)
+        {
+            category = item.category;
+            ImGui::SeparatorText(categories[category]);
+        }
+        const auto label = std::string(item.name) + "###" + item.key;
+        if (ImGui::Selectable(label.c_str())) selected = item.key;
+        if (strcmp(item.key, item.name)) ImGui::SetItemTooltip("%s", item.key);
+    }
+    if (choices.empty()) ImGui::TextDisabled(SMR_TEXT_PRICES_NO_MATCH);
+    ImGui::EndPopup();
+    return selected;
+}
+
 static void DrawFile(ConfigDraft& draft)
 {
     if (!draft.loaded)
@@ -234,11 +269,25 @@ static void DrawFile(ConfigDraft& draft)
         draft.loaded = true;
         draft.editable = ReadEditableConfig(draft.name, draft.values, draft.error) &&
             ReadDefaultConfig(draft.name, draft.defaults, draft.error);
+        if (draft.editable && !strcmp(draft.name, kEquipmentFile))
+        {
+            char detail[256];
+            draft.editable = ValidateEquipmentText(hfjson::Write(draft.values), detail, sizeof detail);
+            if (!draft.editable) draft.error = detail;
+        }
         if (draft.editable)
         {
             draft.savedText = hfjson::Write(draft.values);
             draft.defaultText = hfjson::Write(draft.defaults);
-            draft.modified = draft.savedText != draft.defaultText;
+            if (!strcmp(draft.name, kEquipmentFile))
+            {
+                FillEquipmentTargets(draft.values);
+                const auto filled = hfjson::Write(draft.values);
+                draft.dirty = filled != draft.savedText;
+                draft.modified = filled != draft.defaultText;
+            }
+            else
+                draft.modified = draft.savedText != draft.defaultText;
         }
         else LogConfigError(draft);
     }
@@ -246,20 +295,35 @@ static void DrawFile(ConfigDraft& draft)
     const bool resetFile = DrawFileToolbar(draft, onShip);
     DrawFileStatus(draft, onShip);
     if (!draft.editable) return;
-    if (DrawSettingsSearch(draft.search)) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
+    const bool equipment = !strcmp(draft.name, kEquipmentFile);
+    bool changed = false;
+    if (!strcmp(draft.name, "prices.json"))
+    {
+        ImGui::BeginDisabled(!onShip);
+        if (const char* key = PickPrice(draft.values))
+        {
+            draft.values.At(key) = hfjson::Value::MakeNumber(0, true);
+            draft.search = key;
+            changed = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", SMR_TEXT_PRICES_ADD_HELP);
+    }
+    if (!equipment && (DrawSettingsSearch(draft.search) || changed)) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
     std::string_view query = draft.search;
     while (!query.empty() && ImCharIsBlankA(query.front())) query.remove_prefix(1);
     while (!query.empty() && ImCharIsBlankA(query.back())) query.remove_suffix(1);
-    bool changed = false;
     if (ImGui::BeginChild("Settings fields"))
     {
         if (draft.values.members.empty())
             ImGui::TextWrapped(SMR_TEXT_SETTINGS_EMPTY_FILE);
         ImGui::BeginDisabled(!onShip);
         bool hasMatches = false;
-        changed = DrawSettings(draft.values, &draft.defaults, query, query.empty(), hasMatches);
+        changed |= equipment ? DrawEquipmentSettings(draft.values) :
+            DrawSettings(draft.values, &draft.defaults, query, query.empty(), hasMatches);
         ImGui::EndDisabled();
-        if (!query.empty() && !hasMatches && !draft.values.members.empty())
+        if (!equipment && !query.empty() && !hasMatches && !draft.values.members.empty())
             ImGui::TextUnformatted(SMR_TEXT_SETTINGS_SEARCH_NO_MATCH);
     }
     ImGui::EndChild();

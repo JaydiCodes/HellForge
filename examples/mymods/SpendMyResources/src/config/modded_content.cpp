@@ -1,6 +1,6 @@
 #include "json.h"
 #include "config_path.h"
-#include "../shop/shop.h"
+#include "price_catalogue.h"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -60,6 +60,28 @@ static size_t ItemIndex(const char* identity, const char** keys, size_t count)
     return count;
 }
 
+static void AddPriceItem(HfMod* caller, const char* key, AccessItem item,
+    AccessItem* items, const char** keys, size_t* count)
+{
+    if (*count >= SMR_MAX_RESTRICTED_ITEMS)
+    {
+        HF_API(caller)->log(caller, "Loadout price item limit (%u) reached; %s was skipped.",
+            (unsigned)SMR_MAX_RESTRICTED_ITEMS, key);
+        return;
+    }
+    keys[*count] = key;
+    items[(*count)++] = item;
+}
+
+static SmrPriceCategory LoadoutCategory(const HfContent& entry)
+{
+    if (entry.kind == HF_KIND_STRATAGEM) return SMR_PRICE_STRATAGEM;
+    if (entry.kind == HF_KIND_ITEM)
+        for (const auto& choice : kVanillaPriceChoices)
+            if (choice.category != SMR_PRICE_STRATAGEM && choice.id == entry.base) return choice.category;
+    return SMR_PRICE_UNCATEGORIZED;
+}
+
 static size_t EnemyIndex(uint64_t resource, const SmrModdedEnemy* enemies, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
@@ -100,7 +122,7 @@ static void ApplyEntries(HfMod* caller, const HfApi* api, const ModContent& mod,
                 continue;
             }
             const HfContent* content = Resolve(api, mod, category.kind, member.first);
-            if (!content || (category.kind == HF_KIND_ITEM && content->id > UINT32_MAX))
+            if (!content || content->id > UINT32_MAX)
             {
                 api->log(caller, "Modded content %s.%s.%s was not found in that mod; skipped.",
                     mod.info.id, category.field, member.first.c_str());
@@ -112,16 +134,9 @@ static void ApplyEntries(HfMod* caller, const HfApi* api, const ModContent& mod,
                 items[existing].requisition = price;
                 continue;
             }
-            if (*item_count >= SMR_MAX_RESTRICTED_ITEMS)
-            {
-                api->log(caller, "Modded content item limit (%u) reached; %s was skipped.",
-                    (unsigned)SMR_MAX_RESTRICTED_ITEMS, content->name);
-                continue;
-            }
-            const size_t index = (*item_count)++;
-            items[index] = (AccessItem){category.price_kind, static_cast<uint32_t>(content->id),
-                content->title && content->title[0] ? content->title : content->name, price};
-            item_keys[index] = content->name;
+            AddPriceItem(caller, content->name, {category.price_kind, static_cast<uint32_t>(content->id),
+                content->title && content->title[0] ? content->title : content->name, price, LoadoutCategory(*content)},
+                items, item_keys, item_count);
         }
     }
 
@@ -241,14 +256,9 @@ extern "C" int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** 
     size_t builtin_enemy_count, char* result, size_t size)
 {
     const HfApi* api = HF_API(mod);
-    if (!api->content || !api->mods || !api->find)
-    {
-        snprintf(result, size, "The SDK cannot enumerate mod content.");
-        return 0;
-    }
-
+    const bool canEnumerateMods = api->content && api->mods && api->find;
     std::vector<ModContent> mods;
-    for (uint32_t index = 0;; ++index)
+    for (uint32_t index = 0; canEnumerateMods; ++index)
     {
         HfModInfo info = {sizeof info};
         if (!api->mods(mod, index, &info)) break;
@@ -266,23 +276,26 @@ extern "C" int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** 
     }
 
     char detail[256] = {};
-    const auto catalog_path = ConfigPath(L"modded-content.json", detail, sizeof detail);
-    hfjson::Value catalog;
     std::string why;
-    if (catalog_path.empty() || !ReadObject(catalog_path, &catalog, &why))
+    if (canEnumerateMods)
     {
-        if (why.find("is missing") == std::string::npos)
-            api->log(mod, "Cannot read modded-content.json: %s", detail[0] ? detail : why.c_str());
-    }
-    else
-    {
-        for (const auto& mod_entry : catalog.members)
+        const auto catalog_path = ConfigPath(L"modded-content.json", detail, sizeof detail);
+        hfjson::Value catalog;
+        if (catalog_path.empty() || !ReadObject(catalog_path, &catalog, &why))
         {
-            auto found = std::find_if(mods.begin(), mods.end(), [&](const ModContent& candidate) {
-                return mod_entry.first == candidate.info.id;
-            });
-            if (found != mods.end()) ApplyEntries(mod, api, *found, mod_entry.second, items, item_keys,
-                item_count, enemies, enemy_count);
+            if (why.find("is missing") == std::string::npos)
+                api->log(mod, "Cannot read modded-content.json: %s", detail[0] ? detail : why.c_str());
+        }
+        else
+        {
+            for (const auto& mod_entry : catalog.members)
+            {
+                auto found = std::find_if(mods.begin(), mods.end(), [&](const ModContent& candidate) {
+                    return mod_entry.first == candidate.info.id;
+                });
+                if (found != mods.end()) ApplyEntries(mod, api, *found, mod_entry.second, items, item_keys,
+                    item_count, enemies, enemy_count);
+            }
         }
     }
 
@@ -300,6 +313,28 @@ extern "C" int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** 
         }
         ApplyEntries(mod, api, current, data, items, item_keys, item_count, enemies, enemy_count);
     }
+
+    // Reserve fixed indices before live reloads; checkout and session overrides keep item sets by index.
+    const size_t beforeVanilla = *item_count;
+    for (const auto& choice : kVanillaPriceChoices)
+        if (IsOptionalVanillaPrice(choice))
+            AddPriceItem(mod, choice.name, {choice.category == SMR_PRICE_STRATAGEM ? PRICE_STRATAGEM : PRICE_WEAPON,
+                choice.id, choice.name, 0, choice.category}, items, item_keys, item_count);
+    const size_t optionalVanilla = *item_count - beforeVanilla;
+    for (const ModContent& current : mods)
+        for (const HfContent& entry : current.entries)
+        {
+            if (!entry.id || entry.id > UINT32_MAX || !entry.name || !Qualified(entry.name) ||
+                ItemIndex(entry.name, item_keys, *item_count) < *item_count) continue;
+            const auto category = LoadoutCategory(entry);
+            if (category == SMR_PRICE_UNCATEGORIZED) continue;
+            const auto kind = category == SMR_PRICE_STRATAGEM ? PRICE_STRATAGEM : PRICE_WEAPON;
+            if (std::any_of(items, items + *item_count, [&](const AccessItem& item) {
+                return item.kind == kind && item.id == entry.id;
+            })) continue;
+            AddPriceItem(mod, entry.name, {kind, static_cast<uint32_t>(entry.id),
+                entry.title && *entry.title ? entry.title : entry.name, 0, category}, items, item_keys, item_count);
+        }
 
     // Keep the values a live reload must restore when a player removes an override.
     for (size_t i = SMR_BUILTIN_PRICE_COUNT; i < *item_count; ++i) declared_prices[i] = items[i].requisition;
@@ -328,7 +363,12 @@ extern "C" int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** 
                     entry.kind == HF_KIND_ITEM ? "weapon" : "stratagem", entry.name);
         }
 
+    if (!canEnumerateMods)
+    {
+        snprintf(result, size, "The SDK cannot enumerate mod content.");
+        return 0;
+    }
     snprintf(result, size, "Loaded %u modded items and %u modded enemies.",
-        (unsigned)(*item_count - SMR_BUILTIN_PRICE_COUNT), (unsigned)*enemy_count);
+        (unsigned)(*item_count - optionalVanilla - SMR_BUILTIN_PRICE_COUNT), (unsigned)*enemy_count);
     return 1;
 }

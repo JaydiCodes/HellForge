@@ -46,6 +46,14 @@ int SmrShopItem(size_t i, SmrItem* out)
     return 1;
 }
 
+int SmrPriceChoiceAt(size_t i, SmrPriceChoice* out)
+{
+    if (!ContentCatalogueReady() || i >= loadout_price_count - PRICE_COUNT) return 0;
+    i += PRICE_COUNT;
+    *out = (SmrPriceChoice){loadout_price_keys[i], kLoadoutPrices[i].name, kLoadoutPrices[i].category};
+    return 1;
+}
+
 int SmrQuoteLoadout(HfMod* mod, SmrLoadoutQuote* out)
 {
     out->count = 0;
@@ -121,8 +129,8 @@ static void UpdateShop(HfMod* mod, float dt)
     ProcessKillReward(mod, manager);
     if (shop_failed) return;
     SmrItemSet equipped = {0}, stratagems = {0};
-    uint32_t primary = 0;
-    int selection_read = ReadEquippedItems(mod, &equipped, &primary, &stratagems);
+    uint32_t items[SMR_EQUIPMENT_SLOTS];
+    int selection_read = ReadEquippedItems(mod, &equipped, items, &stratagems);
     int checking_upgrades = selection_read && api->game_state(mod) == HF_STATE_SHIP;
     int railcannon_ready = checking_upgrades && RailcannonAvailable(mod);
     const SmrItemSet eagle_ready = checking_upgrades ? EagleCheckoutTypes(mod) : (SmrItemSet){0};
@@ -133,7 +141,7 @@ static void UpdateShop(HfMod* mod, float dt)
     inventory_ready = ready;
     wallet = balance;
     int state = charge.state;
-    UpdateCheckoutLoadout(equipped, primary, stratagems, selection_read);
+    UpdateCheckoutLoadout(equipped, items, stratagems, selection_read);
     railcannon_checkout_available = railcannon_ready;
     eagle_checkout_available = eagle_ready;
     PruneStratagemSelection();

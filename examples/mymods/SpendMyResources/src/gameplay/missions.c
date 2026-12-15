@@ -1,4 +1,4 @@
-static int waiting_for_spawn, deployed_primary_verified;
+static int waiting_for_spawn, deployed_equipment_verified;
 
 static unsigned TrackSelectedAccess(HfMod* mod, const uint32_t weapons[3], const uint32_t* stratagems, uint32_t count)
 {
@@ -29,11 +29,11 @@ static unsigned TrackSelectedAccess(HfMod* mod, const uint32_t weapons[3], const
 static int LogLoadout(HfMod* mod, uintptr_t loadout, const char* when)
 {
     const HfApi* api = HF_API(mod);
-    uint32_t weapons[3], count, stratagems[MAX_STRATAGEMS];
-    if (!ReadStratagems(api, loadout, stratagems, &count))
+    uint32_t weapons[SMR_EQUIPMENT_SLOTS], count, stratagems[MAX_STRATAGEMS];
+    if (!ReadStratagems(api, loadout, stratagems, &count) || !ReadWeapons(api, loadout, weapons))
         return 0;
-    for (uint32_t i = 0; i < 3; ++i)
-        if (api->read(loadout + i * WEAPON_STRIDE, &weapons[i], sizeof weapons[i]) || !weapons[i])
+    for (size_t i = 0; i < SMR_EQUIPMENT_SLOTS; ++i)
+        if (!weapons[i])
             return 0;
 
     api->log(mod, "%s loadout: primary=0x%08X secondary=0x%08X throwable=0x%08X stratagem_slots=%u",
@@ -44,9 +44,9 @@ static int LogLoadout(HfMod* mod, uintptr_t loadout, const char* when)
     api->log(mod, "  Total listed loadout price: %u Requisition slips (charged at purchase, not again at deployment)", total);
     ApplyUpgrade(mod, loadout, 0);
     ApplyHelldiver(mod, loadout);
-    FinishEquipment(mod, weapons[0], 0);
-    ApplyEquipment(mod, weapons[0], 0);
-    deployed_primary_verified = 1;
+    VerifyEquipment(mod, weapons);
+    ApplyEquipment(mod, weapons, 0);
+    deployed_equipment_verified = 1;
     ApplyStratagems(mod, loadout, stratagems, count, 0, 0);
     return 1;
 }
@@ -130,15 +130,15 @@ static void UpgradeStateChanged(HfMod* mod, const HfStateEvent* event, void* use
         uintptr_t loadout = ReadLocalLoadout(mod);
         ApplyUpgrade(mod, loadout, 1);
         ApplyHelldiver(mod, loadout);
-        uint32_t weapons[3];
-        if (ReadWeapons(HF_API(mod), loadout, weapons)) ApplyEquipment(mod, weapons[0], 1);
+        uint32_t weapons[SMR_EQUIPMENT_SLOTS];
+        if (ReadWeapons(HF_API(mod), loadout, weapons)) ApplyEquipment(mod, weapons, 1);
         uint32_t picks[MAX_STRATAGEMS], slots;
         if (ReadStratagems(HF_API(mod), loadout, picks, &slots)) ApplyStratagems(mod, loadout, picks, slots, 1, 0);
     }
     else if (event->from == HF_STATE_PREPARE_MISSION && event->to != HF_STATE_MISSION)
     {
         ResetUpgrade(mod, 0);
-        FinishEquipment(mod, 0, 0);
+        FinishEquipment(mod, 0);
         FinishHelldiver(mod);
         FinishStratagems(mod, 0);
     }
@@ -148,7 +148,7 @@ static void MissionStart(HfMod* mod, const HfStateEvent* event, void* user)
 {
     const HfApi* api = HF_API(mod);
     uintptr_t game = api->module_base("game.dll", NULL);
-    waiting_for_spawn = deployed_primary_verified = 0;
+    waiting_for_spawn = deployed_equipment_verified = 0;
     memset(&extra_deployment, 0, sizeof extra_deployment);
     FinishKills(mod);
     ResetKills();
@@ -190,7 +190,7 @@ static void MissionEnd(HfMod* mod, const HfStateEvent* event, void* user)
     SettleKills(mod);
     int consumed_upgrade = upgraded_count != 0;
     ResetUpgrade(mod, 0);
-    FinishEquipment(mod, 0, deployed_primary_verified);
+    FinishEquipment(mod, deployed_equipment_verified);
     int consumed_helldiver = FinishHelldiver(mod);
     FinishStratagems(mod, 1);
     AcquireSRWLockExclusive(&shop_lock);

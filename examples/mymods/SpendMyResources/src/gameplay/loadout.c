@@ -157,15 +157,21 @@ static int ItemSetContains(const SmrItemSet* equipped, const SmrItemSet* require
     return 1;
 }
 
-static int ReadRestrictedItems(const HfApi* api, uintptr_t loadout, SmrItemSet* selected, uint32_t* primary,
+static int ReadWeapons(const HfApi* api, uintptr_t loadout, uint32_t weapons[SMR_EQUIPMENT_SLOTS])
+{
+    if (!loadout) return 0;
+    for (size_t i = 0; i < SMR_EQUIPMENT_SLOTS; ++i)
+        if (api->read(loadout + i * WEAPON_STRIDE, &weapons[i], sizeof weapons[i])) return 0;
+    return 1;
+}
+
+static int ReadRestrictedItems(const HfApi* api, uintptr_t loadout, SmrItemSet* selected, uint32_t* items,
     SmrItemSet* stratagem_set)
 {
-    uint32_t count = 0, weapons[3], stratagems[MAX_STRATAGEMS];
-    if (!ReadStratagems(api, loadout, stratagems, &count)) return 0;
-    for (size_t i = 0; i < 3; ++i)
-        if (api->read(loadout + i * WEAPON_STRIDE, &weapons[i], sizeof weapons[i])) return 0;
+    uint32_t count = 0, weapons[SMR_EQUIPMENT_SLOTS], stratagems[MAX_STRATAGEMS];
+    if (!ReadStratagems(api, loadout, stratagems, &count) || !ReadWeapons(api, loadout, weapons)) return 0;
     memset(selected, 0, sizeof *selected);
-    if (primary) *primary = weapons[0];
+    if (items) memcpy(items, weapons, sizeof weapons);
     if (stratagem_set)
     {
         memset(stratagem_set, 0, sizeof *stratagem_set);
@@ -177,25 +183,28 @@ static int ReadRestrictedItems(const HfApi* api, uintptr_t loadout, SmrItemSet* 
         if (!kLoadoutPrices[i].requisition) continue;
         int weapon = kLoadoutPrices[i].kind == PRICE_WEAPON;
         uint32_t type = kLoadoutPrices[i].id;
-        if (weapon ? ContainsPick(weapons, 3, type) : ContainsPick(stratagems, count, type))
+        if (weapon ? ContainsPick(weapons, SMR_EQUIPMENT_SLOTS, type) : ContainsPick(stratagems, count, type))
             SmrItemSetAdd(selected, i);
     }
     return 1;
 }
 
-static int ReadEquippedItems(HfMod* mod, SmrItemSet* selected, uint32_t* primary, SmrItemSet* stratagem_set)
+static int ReadEquippedItems(HfMod* mod, SmrItemSet* selected, uint32_t* items, SmrItemSet* stratagem_set)
 {
-    return ReadRestrictedItems(HF_API(mod), ReadPickerLoadout(mod, game_base), selected, primary, stratagem_set);
+    return ReadRestrictedItems(HF_API(mod), ReadPickerLoadout(mod, game_base), selected, items, stratagem_set);
 }
 
 /* Called under shop_lock: a checkout pick belongs to the item it was made for, not its slot. */
-static void UpdateCheckoutLoadout(SmrItemSet equipped, uint32_t primary, SmrItemSet stratagems, int valid)
+static void UpdateCheckoutLoadout(SmrItemSet equipped, const uint32_t items[SMR_EQUIPMENT_SLOTS], SmrItemSet stratagems, int valid)
 {
     checkout_equipped = equipped;
     checkout_stratagems = stratagems;
     checkout_valid = valid;
-    if (checkout_primary != primary || !valid) memset(equipment_selected, 0, sizeof equipment_selected);
-    checkout_primary = valid ? primary : 0;
+    if (valid) memcpy(checkout_items, items, sizeof checkout_items);
+    else memset(checkout_items, 0, sizeof checkout_items);
+    for (size_t i = 0; i < equipment_group_count; ++i)
+        if (equipment_selected[i] && !ContainsPick(checkout_items, SMR_WEAPON_UPGRADE_SLOTS, equipment_groups[i].item))
+            equipment_selected[i] = 0;
 }
 
 /* Merge the extra under shop_lock so changing the Destroyer pick updates checkout immediately. */

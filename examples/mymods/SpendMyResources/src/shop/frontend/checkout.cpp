@@ -99,7 +99,7 @@ static void PurchaseInvoice(const SmrDestroyerStatus& upgrade, const SmrHelldive
             if (row.selected)
             {
                 const auto& choice = row.group->choices[row.selected - 1];
-                InvoiceLine(std::string(row.group->weapon) + " - " + kHelldiverTiers[row.group->tier] + ": " +
+                InvoiceLine(std::string(row.group->weapon) + " - " + row.group->tier + ": " +
                     choice.title, choice.price);
             }
         for (size_t i = 0; i < stratagems.count; ++i)

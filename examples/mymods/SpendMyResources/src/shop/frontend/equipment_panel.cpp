@@ -11,31 +11,33 @@ void EquipmentPanel(bool pending, float tileSide)
         ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_DISABLED);
         return;
     }
-    bool any = false;
-    for (const auto& row : status.tiers)
+    uint32_t item = 0;
+    for (size_t tier = 0; tier < status.count; ++tier)
     {
-        if (!row.group) continue;
+        const auto& row = status.tiers[tier];
         const auto& group = *row.group;
-        if (!any)
+        if (group.item != item)
         {
+            if (item) ImGui::Spacing();
             ImGui::TextUnformatted(group.weapon);
-            ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_TIER_HELP);
+            if (!item) ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_TIER_HELP);
+            item = group.item;
         }
-        any = true;
-        ImGui::PushID(group.tier);
-        ImGui::SeparatorText(kHelldiverTiers[group.tier]);
+        ImGui::PushID(static_cast<int>(tier));
+        ImGui::SeparatorText(group.tier);
         unsigned selected = row.selected;
         unsigned preview = row.purchased ? row.purchased : selected ? selected : 1;
         unsigned hovered = 0;
         const bool enabled = row.available && !pending;
         for (unsigned i = 1; i <= group.count; ++i)
         {
-            const char* title = group.choices[i - 1].title;
+            const auto& choice = group.choices[i - 1];
+            const auto tile = std::string(choice.title) + "###" + choice.key;
             if (i > 1 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + tileSide <=
                     ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
                 ImGui::SameLine();
             ImGui::BeginDisabled(!enabled);
-            if (UpgradeTile(title, tileSide, row.purchased == i || selected == i) && enabled)
+            if (UpgradeTile(tile.c_str(), tileSide, row.purchased == i || selected == i) && enabled)
             {
                 const unsigned pick = selected == i ? 0 : i;
                 if (SmrSelectEquipment(mod, &group, pick)) preview = selected = pick ? pick : 1;
@@ -46,15 +48,14 @@ void EquipmentPanel(bool pending, float tileSide)
         }
         const auto& choice = group.choices[(hovered ? hovered : preview) - 1];
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", choice.title);
-        if (UpgradeStatsToggle(upgradeDetailViews.equipment[group.tier]))
+        if (UpgradeStatsToggle(upgradeDetailViews.equipment[tier]))
         {
             for (size_t i = 0; i < choice.edit_count; ++i)
             {
                 const auto& edit = choice.edits[i];
-                if (!edit.label) continue;
-                if (!edit.key) ImGui::BulletText("%s", edit.label);
-                else if (edit.op == SMR_EQUIPMENT_PERCENT) ImGui::BulletText("%s: %+.6g%%", edit.label, edit.value);
-                else ImGui::BulletText("%s: %.6g", edit.label, edit.value);
+                if (edit.op == SMR_EQUIPMENT_PERCENT) ImGui::BulletText("%s: %+.10g%%", edit.path, edit.value);
+                else if (edit.op == SMR_EQUIPMENT_CAP) ImGui::BulletText("%s: <= %.10g", edit.path, edit.value);
+                else ImGui::BulletText("%s: %.10g", edit.path, edit.value);
             }
         }
         else ImGui::TextWrapped("%s", choice.description);
@@ -62,14 +63,14 @@ void EquipmentPanel(bool pending, float tileSide)
         else
         {
             if (selected) ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, group.choices[selected - 1].title);
-            else ImGui::TextDisabled(SMR_TEXT_NO_TIER_UPGRADE_SELECTED, kHelldiverTiers[group.tier]);
+            else ImGui::TextDisabled(SMR_TEXT_NO_TIER_UPGRADE_SELECTED, group.tier);
             ImGui::TextUnformatted(SMR_TEXT_COST);
             ImGui::SameLine();
             UpgradeCostValues(choice.price, status.balance);
         }
         ImGui::PopID();
     }
-    if (!any) ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_NO_UPGRADES);
+    if (!item) ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_NO_UPGRADES);
 }
 
 void EquipmentActions(bool pending)

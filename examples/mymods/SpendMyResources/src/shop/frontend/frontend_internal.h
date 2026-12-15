@@ -103,6 +103,7 @@ private:
 };
 void HoverHighlight(const char* label, bool enabled = true);
 bool ShopButton(const char* label, bool enabled, bool primary = false);
+bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter);
 bool UpgradeTile(const char* label, float side, bool selected);
 bool UpgradeStatsToggle(bool& showStats);
 std::string Amount(unsigned amount, const char* name);
@@ -124,7 +125,7 @@ struct StratagemPreview
 };
 struct UpgradeDetailViews
 {
-    bool destroyer, helldiver, equipment[SMR_TIER_COUNT], stratagemStats;
+    bool destroyer, helldiver, equipment[SMR_MAX_EQUIPPED_TIERS], stratagemStats;
     StratagemPreview stratagem;
 };
 extern UpgradeDetailViews upgradeDetailViews;

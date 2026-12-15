@@ -1,221 +1,436 @@
 #include "hellforge_mod.h"
 #include <math.h>
 #include <string.h>
+#include <windows.h>
 
-#define AUTOMATON_BLOCKER UINT64_C(0x23C85E970FB46685)
-#define SCRAMBLER_STATUS 63u
+#define JAMMER_TOWER UINT64_C(0x23C85E970FB46685)
+#define SCRAMBLER_MOUNT UINT64_C(0xB971B1141E1CBFAC)
+#define SCRAMBLER_UNIT UINT64_C(0xB29AF893B9C188A9)
+#define UNIT_RESOURCE_TYPE UINT64_C(0xE0A48D0BE9A7453F)
+#define LOCAL_NETWORK_ID 0x7FFFu
+#define MAX_TOWERS 64
 
-typedef struct { float x, y, z; } Position;
-typedef struct { uintptr_t entries; uint32_t capacity, empty, multiplier; } EntityMap;
-typedef struct { uint32_t entity, index; } EntityIndex;
-typedef struct { uint64_t resource; uint32_t entity, unit; } Entity;
+static const uint64_t scrambler_package = UINT64_C(0xA2A2EB28BC511575);
 
-static HfFn_QueueStatusRequest queue_status;
-static uint8_t (*has_status)(void*, uint32_t, int32_t);
-static uintptr_t game_base;
-static float elapsed;
-static int radius_set, layout_checked, in_range, status_seen, status_refused, request_count;
-
-static int Pin(const HfApi* api, uintptr_t game, uintptr_t offset, const char* expected, size_t length)
+typedef struct SpawnRequest
 {
-    uint8_t bytes[24];
-    return length <= sizeof bytes && !api->read_code(game + offset, bytes, length) && !memcmp(bytes, expected, length);
+    uint32_t authority, network;
+    float pose[16];
+    void* context;
+    void* options;
+} SpawnRequest;
+HF_ASSERT_OFFSET(SpawnRequest, context, 0x48);
+HF_ASSERT_SIZE(SpawnRequest, 0x58);
+
+typedef struct EntityDescriptor
+{
+    uint64_t resource;
+    uint32_t entity, unit, network;
+} EntityDescriptor;
+
+typedef struct AreaIndex
+{
+    uint64_t resource;
+    uint32_t record, unused;
+} AreaIndex;
+HF_ASSERT_SIZE(AreaIndex, 16);
+
+typedef struct Pair
+{
+    /* The game can retain the spawn context until this particular mount is gone. */
+    _Alignas(16) uint8_t context[0x8A0];
+    uint32_t tower, mount, unit;
+    int removing, refused, waiting_position;
+} Pair;
+
+typedef struct Manager
+{
+    uintptr_t descriptors, enabled;
+    uint32_t count;
+} Manager;
+
+static struct
+{
+    uint32_t* (*spawn)(uint32_t*, uint64_t, SpawnRequest*);
+    const void* (*describe)(uint32_t);
+    uint8_t (*unit_loaded)(uint64_t, uint64_t);
+    const float* (*position)(uint32_t, int32_t);
+    void (*remove)(void*, uint32_t);
+    void (*request_package)(uintptr_t, const uint64_t*, uint32_t);
+    int (*package_loaded)(uint64_t);
+    uintptr_t game, exe;
+} native;
+
+static Pair pairs[MAX_TOWERS];
+static uint64_t tower_mount;
+static uintptr_t tracked_world, held_system;
+static uint64_t next_poll, requested_at;
+static const char *last_scan, *last_wait;
+static int bind_failed, capacity_reported;
+
+static int Pin(HfMod* mod, uintptr_t address, const char* name, const char* pattern)
+{
+    const HfApi* api = HF_API(mod);
+    if (api->code_matches(address, pattern)) return 1;
+    api->log(mod, "Jammer: %s does not match the reviewed build.", name);
+    return 0;
 }
 
-static int CheckLayout(HfMod* mod)
+static int Bind(HfMod* mod)
 {
     const HfApi* api = HF_API(mod);
     const uintptr_t game = api->module_base("game.dll", NULL);
-    /* Check the range evaluator, live toggle, unit position lookup and queue bound on the installed build. */
-    if (!game ||
-        !Pin(api, game, 0x6AA2A3, "\x4C\x8B\x25\xBE\xC2\xC7\x02\x33\xED\x41\x8B\x74\x24\x0C", 14) ||
-        !Pin(api, game, 0x9E209F, "\x49\x8B\x42\x40\x44\x88\x34\x02", 8) ||
-        !Pin(api, game, 0x6AA2D6, "\x4C\x8B\x35\x2B\xC2\xC7\x02", 7) ||
-        !Pin(api, game, 0x6AA378, "\x49\x8B\x46\x68\x48\x69\xD1\x08\x03\x00\x00\xF2\x0F\x10\x84\x02\xE0\x02\x00\x00", 20) ||
-        !Pin(api, game, 0x129F218, "\x8B\x86\x34\x11\x20\x00\x3D\x00\x10\x00\x00", 11) ||
-        !Pin(api, game, 0x69B1F0, "\x48\x89\x5C\x24\x10\x48\x89\x6C\x24\x20\x56\x57\x41\x54\x41\x56\x41\x57\x48\x83\xEC\x70", 22))
+    const uintptr_t exe = api->module_base("helldivers2.exe", NULL);
+    if (!game || !exe)
+    {
+        api->log(mod, "Jammer: game modules are unavailable.");
         return 0;
-    queue_status = hf_fn_QueueStatusRequest(mod);
-    has_status = (uint8_t (*)(void*, uint32_t, int32_t))(game + 0x69B1F0);
-    game_base = game;
-    return queue_status != NULL;
-}
-
-static int Lookup(const HfApi* api, uintptr_t address, uint32_t entity, uint32_t* index)
-{
-    EntityMap map = {0};
-    if (api->read(address, &map, offsetof(EntityMap, multiplier) + sizeof map.multiplier) || !map.entries ||
-        !map.capacity || map.capacity > 0x100000 || (map.capacity & (map.capacity - 1)) || entity == map.empty) return 0;
-    uint32_t first = entity * map.multiplier;
-    for (uint32_t i = 0; i < map.capacity && i < 4096; ++i)
-    {
-        EntityIndex entry;
-        const uint32_t slot = (first + i) & (map.capacity - 1);
-        if (api->read(map.entries + sizeof entry * slot, &entry, sizeof entry) || entry.entity == map.empty) return 0;
-        if (entry.entity != entity) continue;
-        *index = entry.index;
-        return *index < 0x100000;
     }
-    return 0;
+    if (!Pin(mod, game + 0xFD9710, "RequestEntitySpawn", "4C 8B DC 49 89 5B 10 49 89 73 20 57 48 81 EC A0 00 00 00") ||
+        !Pin(mod, game + 0xFD9D40, "EntityDescriptor", "48 83 EC 08 3B 0D 02 9F 4A 02 0F 84 9B 00 00 00") ||
+        !Pin(mod, game + 0xFDC310, "RemoveEntity", "48 89 5C 24 08 57 48 83 EC 30 3B 15 4C 82 4A 02") ||
+        !Pin(mod, exe + 0x321930, "CanGetResource", "48 83 EC 28 48 89 4C 24 38 4C 8D 44 24 30 48 8B 0D C3 E8 6E 01") ||
+        !Pin(mod, exe + 0x1FD190, "UnitNodeWorldPosition", "40 53 48 83 EC 20 48 63 DA E8 22 07 EA FF 48 8B C8") ||
+        !Pin(mod, game + 0x51992A, "blocker manager", "48 8B 1D 37 CC E0 02 48 8B F9 44 8B") ||
+        !Pin(mod, game + 0xA10987, "scramble manager", "48 8B 1D 22 5B 91 02 8B C8 49 8B 43 68") ||
+        !Pin(mod, game + 0x4F4C67, "scramble settings", "48 8B 0D 2A 73 F7 02 44 8B C0 41 83 E0 07 45 33 C9 45 8B D1 4C 8B 99 08 25 F1 00") ||
+        !Pin(mod, game + 0x12FE350, "package request", "45 85 C0 0F 84 75 01 00 00 41 56 41 57 48 83 EC 38 48 89 5C 24 50 4C 8B FA 48 89 6C 24 58 4C 8B F1") ||
+        !Pin(mod, exe + 0x321330, "package residency", "48 83 EC 28 48 8B 05 CD EE 6E 01 48 8B D1 48 8B 88 00 04 00 00 48 8B 89 08 02 00 00 E8 2F C7 2E 00") ||
+        !Pin(mod, exe + 0x60DA80, "package list", "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 8B B9 80 00 00 00"))
+        return 0;
+
+    native.spawn = (uint32_t* (*)(uint32_t*, uint64_t, SpawnRequest*))(game + 0xFD9710);
+    native.describe = (const void* (*)(uint32_t))(game + 0xFD9D40);
+    native.remove = (void (*)(void*, uint32_t))(game + 0xFDC310);
+    native.unit_loaded = (uint8_t (*)(uint64_t, uint64_t))(exe + 0x321930);
+    native.position = (const float* (*)(uint32_t, int32_t))(exe + 0x1FD190);
+    native.request_package = (void (*)(uintptr_t, const uint64_t*, uint32_t))(game + 0x12FE350);
+    native.package_loaded = (int (*)(uint64_t))(exe + 0x321330);
+    native.game = game;
+    native.exe = exe;
+    return 1;
 }
 
-static int WithinRange(Position player, Position center)
+static void Report(HfMod* mod, const char** last, const char* why)
 {
-    const float x = player.x - center.x, y = player.y - center.y, z = player.z - center.z;
-    return x*x + y*y + z*z <= 250.0f * 250.0f;
+    if (why && why != *last) HF_API(mod)->log(mod, "Jammer: %s", why);
+    *last = why;
 }
 
-static int UnitPosition(const HfApi* api, uintptr_t units, uint32_t entity, Position* position)
+static int Ptr(const HfApi* api, uintptr_t address, uintptr_t* out)
 {
-    uintptr_t records;
-    uint32_t index;
-    return units && Lookup(api, units + 0x40, entity, &index) &&
-        !api->read(units + 0x68, &records, sizeof records) && records &&
-        !api->read(records + (uintptr_t)index * 0x308 + 0x2E0, position, sizeof *position) &&
-        isfinite(position->x) && isfinite(position->y) && isfinite(position->z);
+    return !api->read(address, out, sizeof *out) && *out;
 }
 
-static int ActiveJammerInRange(HfMod* mod, uintptr_t blockers, uintptr_t units, Position player)
+static int ReadManager(const HfApi* api, uintptr_t cell, Manager* out)
 {
-    const HfApi* api = HF_API(mod);
-    uintptr_t descriptors, enabled;
-    uint32_t limit;
-    if (!blockers || !units || api->read(blockers + 0xC, &limit, sizeof limit) || limit > 4096) return -1;
-    if (!limit) return 0;
-    if (api->read(blockers + 0x30, &descriptors, sizeof descriptors) || !descriptors ||
-        api->read(blockers + 0x40, &enabled, sizeof enabled) || !enabled) return -1;
-    for (uint32_t i = 0; i < limit; ++i)
-    {
-        uint8_t on;
-        uintptr_t descriptor;
-        Entity entity;
-        if (api->read(enabled + i, &on, sizeof on)) return -1;
-        if (!on) continue;
-        if (api->read(descriptors + i * sizeof descriptor, &descriptor, sizeof descriptor) || !descriptor ||
-            api->read(descriptor, &entity, sizeof entity)) return -1;
-        if (entity.resource != AUTOMATON_BLOCKER) continue;
-        Position center;
-        if (!UnitPosition(api, units, entity.entity, &center)) return -1;
-        if (WithinRange(player, center)) return 1;
-    }
-    return 0;
+    uintptr_t address;
+    return Ptr(api, cell, &address) &&
+        !api->read(address + 0xC, &out->count, sizeof out->count) && out->count <= 4096 &&
+        (!out->count || (Ptr(api, address + 0x30, &out->descriptors) && Ptr(api, address + 0x40, &out->enabled)));
 }
 
-static uint32_t SoloAvatar(HfMod* mod)
+static int ReadActive(const HfApi* api, const Manager* manager, uint32_t i, EntityDescriptor* out)
 {
-    const HfApi* api = HF_API(mod);
-    const uintptr_t players = (uintptr_t)hf_global_PlayerManager(mod);
-    uint32_t count, life, network;
-    if (!players || api->read(players + offsetof(HfPlayerManager, count), &count, sizeof count) || count != 1 ||
-        api->read(players + 0x2E0, &life, sizeof life) || life != 3 ||
-        api->read(players + 0x3A8, &network, sizeof network) || network >= 0x7FFF) return 0;
-    const uint32_t avatar = api->entity_of_network(mod, network);
-    return avatar && avatar != UINT32_MAX && api->is_authority(mod, avatar) == 1 ? avatar : 0;
-}
-
-static void SetRange(HfMod* mod, int inside)
-{
-    if (in_range == inside) return;
-    in_range = inside;
-    request_count = status_seen = status_refused = 0;
-    HF_API(mod)->log(mod, "%s the 250 m Automaton jammer zone", inside ? "Entered" : "Left");
-}
-
-static int ScramblerLoaded(HfMod* mod)
-{
-    const HfApi* api = HF_API(mod);
     uintptr_t row;
-    uint32_t status_id;
-    return !api->read(game_base + 0x37C5C50 + SCRAMBLER_STATUS * sizeof row, &row, sizeof row) && row &&
-        !api->read(row, &status_id, sizeof status_id) && status_id == SCRAMBLER_STATUS;
+    uint8_t enabled;
+    memset(out, 0, sizeof *out);
+    if (api->read(manager->enabled + i, &enabled, sizeof enabled)) return 0;
+    if (!enabled) return 1;
+    if (api->read(manager->descriptors + i * sizeof row, &row, sizeof row)) return 0;
+    return row && !api->read(row, out, sizeof *out);
 }
 
-static void RefreshScramble(HfMod* mod, uint32_t avatar)
+static const char* ScanTowers(const HfApi* api, EntityDescriptor* towers, unsigned* count)
+{
+    Manager manager;
+    if (!ReadManager(api, native.game + 0x3326568, &manager)) return "blocker manager unavailable.";
+    *count = 0;
+    for (uint32_t i = 0; i < manager.count; ++i)
+    {
+        EntityDescriptor tower;
+        if (!ReadActive(api, &manager, i, &tower)) return "blocker scan incomplete; retaining existing pairs.";
+        if (tower.resource != JAMMER_TOWER || !tower.entity || tower.entity == UINT32_MAX) continue;
+        if (*count == MAX_TOWERS) return "too many active towers; retaining existing pairs.";
+        towers[(*count)++] = tower;
+    }
+    return NULL;
+}
+
+static int RegisteredMount(const HfApi* api, uintptr_t world)
+{
+    uintptr_t types;
+    if (!Ptr(api, world + 0xF12EA0, &types)) return 0;
+    for (unsigned i = 0; i < 4096; ++i)
+    {
+        const uintptr_t row = types + ((tower_mount + i) & 4095) * 32;
+        uint64_t resource;
+        uint32_t short_id;
+        if (api->read(row, &resource, sizeof resource) || !resource) return 0;
+        if (resource == tower_mount)
+            return !api->read(row + 0x18, &short_id, sizeof short_id) && short_id != UINT32_MAX;
+    }
+    return 0;
+}
+
+static const char* MountRadius(const HfApi* api, uintptr_t world)
+{
+    uintptr_t table;
+    AreaIndex index[8];
+    uint32_t record = UINT32_MAX;
+    int has_base = 0;
+    if (!Ptr(api, world + 0xF12508, &table) || api->read(table, index, sizeof index))
+        return "scramble settings unavailable.";
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        if (index[i].resource == tower_mount) record = index[i].record;
+        if (index[i].resource == SCRAMBLER_MOUNT) has_base = 1;
+    }
+    /* The four vanilla records precede any loader-owned copies. Never write a shared radius. */
+    if (!has_base || record < 4 || record >= 4 + 512) return "tower mount did not get a private scramble record.";
+    for (unsigned i = 0; i < 8; ++i)
+        if (index[i].resource && index[i].resource != tower_mount && index[i].record == record)
+            return "tower mount shares its scramble record.";
+
+    const uintptr_t address = table + sizeof index + (size_t)record * 28 + 12;
+    float radius;
+    const float wanted = 250.0f;
+    if (api->read(address, &radius, sizeof radius)) return "tower mount radius unreadable.";
+    if (radius != wanted &&
+        (radius != 150.0f || api->write(address, &wanted, sizeof wanted)))
+        return "tower mount radius was not set to 250 m.";
+    return NULL;
+}
+
+static const char* Preload(HfMod* mod, uint64_t now)
 {
     const HfApi* api = HF_API(mod);
-    const uintptr_t queues = (uintptr_t)hf_global_CombatQueues(mod);
-    void* receivers;
-    uint32_t queued;
-    if (api->read(game_base + 0x3326620, &receivers, sizeof receivers) || !receivers ||
-        !ScramblerLoaded(mod))
+    uintptr_t system, entries, engine, manager, resources;
+    uint32_t count;
+    if (!Ptr(api, native.exe + 0x1A10208, &engine) || !Ptr(api, engine + 0x400, &manager) ||
+        !Ptr(api, manager + 0x208, &resources) || api->read(resources + 0x80, &count, sizeof count) ||
+        count > 8192 || (count && !Ptr(api, resources + 0x88, &entries)) ||
+        !Ptr(api, native.game + 0x347CEB0, &system)) return "waiting for the package system.";
+    if (held_system != system)
     {
-        if (!status_refused) api->log(mod, "The local Helldiver cannot receive Illuminate Scrambler (status 63)");
-        status_refused = 1;
+        uint32_t capacity, used = 0;
+        if (!Ptr(api, system, &entries) || api->read(system + 8, &capacity, sizeof capacity) ||
+            capacity < 16 || capacity > 65536 || (capacity & (capacity - 1)))
+            return "package reference map unavailable.";
+        /* The native request has no full-table fallback. Leave the same margin as the loader. */
+        uint64_t rows[128][2];
+        for (uint32_t i = 0; i < capacity;)
+        {
+            const uint32_t n = capacity - i < 128 ? capacity - i : 128;
+            if (api->read(entries + i * sizeof rows[0], rows, n * sizeof rows[0]))
+                return "package reference map unreadable.";
+            for (uint32_t j = 0; j < n; ++j) used += rows[j][0] != 0;
+            i += n;
+        }
+        if (used >= capacity * 3 / 4) return "scrambler preload deferred; package reference map is at least 75% full.";
+        native.request_package(system, &scrambler_package, 1);
+        held_system = system;
+        requested_at = now;
+        api->log(mod, "Jammer: requested scrambler package %016llX.", (unsigned long long)scrambler_package);
+    }
+    if (!native.package_loaded(scrambler_package) || !native.unit_loaded(UNIT_RESOURCE_TYPE, SCRAMBLER_UNIT))
+        return now - requested_at >= 90000 ? "scrambler assets still not ready after 90 seconds; not spawning." :
+            "waiting for the scrambler package and unit.";
+    return NULL;
+}
+
+static int Describe(const HfApi* api, uint32_t entity, EntityDescriptor* out)
+{
+    if (!entity || entity == UINT32_MAX) return 0;
+    const void* row = native.describe(entity);
+    if (!row) return 0;
+    if (api->read((uintptr_t)row, out, sizeof *out)) return -1;
+    return out->entity == entity && out->resource;
+}
+
+static int Matches(const EntityDescriptor* descriptor, const Pair* pair)
+{
+    return descriptor->resource == tower_mount && descriptor->unit == pair->unit && descriptor->network == LOCAL_NETWORK_ID;
+}
+
+static void Retire(HfMod* mod, uintptr_t world, Pair* pair, int active)
+{
+    const HfApi* api = HF_API(mod);
+    if (!pair->mount) return;
+    EntityDescriptor descriptor;
+    const int found = Describe(api, pair->mount, &descriptor);
+    if (found == 0 || (found == 1 && !Matches(&descriptor, pair)))
+    {
+        api->log(mod, "Jammer: tower %u mount %u is gone.", pair->tower, pair->mount);
+        pair->mount = pair->unit = 0;
+        pair->removing = 0;
+    }
+    else if (!active && pair->removing != 1)
+    {
+        if (found != 1 || api->is_authority(mod, pair->mount) != 1)
+        {
+            if (!pair->removing) api->log(mod, "Jammer: waiting to confirm ownership of mount %u.", pair->mount);
+            pair->removing = -1;
+            return;
+        }
+        pair->removing = 1;
+        native.remove((void*)world, pair->mount);
+        api->log(mod, "Jammer: tower %u removal requested for mount %u.", pair->tower, pair->mount);
+    }
+}
+
+static const EntityDescriptor* FindTower(const EntityDescriptor* towers, unsigned count, uint32_t entity)
+{
+    for (unsigned i = 0; i < count; ++i)
+        if (towers[i].entity == entity) return &towers[i];
+    return NULL;
+}
+
+static int AreaActive(const HfApi* api, uint32_t mount)
+{
+    Manager manager;
+    if (!ReadManager(api, native.game + 0x33264B0, &manager)) return 0;
+    for (uint32_t i = 0; i < manager.count; ++i)
+    {
+        EntityDescriptor descriptor;
+        if (!ReadActive(api, &manager, i, &descriptor)) return 0;
+        if (descriptor.entity == mount && descriptor.resource == tower_mount) return 1;
+    }
+    return 0;
+}
+
+static void Spawn(HfMod* mod, const EntityDescriptor* tower, Pair* pair)
+{
+    const HfApi* api = HF_API(mod);
+    float p[3];
+    const float* root = tower->unit && tower->unit != UINT32_MAX ? native.position(tower->unit, 0) : NULL;
+    if (!root || api->read((uintptr_t)root, p, sizeof p) ||
+        !isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2]))
+    {
+        if (!pair->waiting_position) api->log(mod, "Jammer: waiting for tower %u's root position.", tower->entity);
+        pair->waiting_position = 1;
         return;
     }
-    if (!status_seen && has_status(receivers, avatar, SCRAMBLER_STATUS))
+    pair->waiting_position = 0;
+
+    /* Every modded peer mirrors the replicated tower state; this mount is never sent over the network. */
+    SpawnRequest request = {1, LOCAL_NETWORK_ID, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+        p[0], p[1], p[2], 1}, pair->context, NULL};
+    memset(pair->context, 0, sizeof pair->context);
+    uint32_t entity = 0;
+    native.spawn(&entity, tower_mount, &request);
+    EntityDescriptor spawned;
+    if (Describe(api, entity, &spawned) != 1 || spawned.resource != tower_mount || spawned.network != LOCAL_NETWORK_ID)
     {
-        api->log(mod, "Native Illuminate Scrambler status is active");
-        status_seen = 1;
+        pair->refused = 1;
+        api->log(mod, "Jammer: tower %u spawn returned %u, not a local tower mount.", tower->entity, entity);
+        return;
     }
-    if (!queues || api->read(queues + offsetof(HfCombatQueues, status_count), &queued, sizeof queued) || queued >= 4096) return;
-    if (request_count == 5 && !status_seen) api->log(mod, "Queued Illuminate Scrambler but the game has not reported it active");
-    if (request_count < 6) ++request_count;
-    /* Let the native one-second status expire on exit; removing it could clear another source's effect. */
-    queue_status(NULL, SCRAMBLER_STATUS, avatar, 100.0f, avatar, 0);
+    pair->mount = entity;
+    pair->unit = spawned.unit;
+    api->log(mod, "Jammer: tower %u paired with mount %u at (%.2f, %.2f, %.2f); %s.", tower->entity, entity,
+        p[0], p[1], p[2], AreaActive(api, entity) ? "250 m area active" : "area not confirmed active");
+}
+
+static const char* SpawnReady(HfMod* mod, uintptr_t world, uint64_t now)
+{
+    const HfApi* api = HF_API(mod);
+    if (!RegisteredMount(api, world)) return "tower mount is not registered in this world.";
+    const char* why = MountRadius(api, world);
+    if (why) return why;
+    static const uint8_t zero[0x8A0];
+    uint8_t defaults[sizeof zero];
+    if (api->read(world + 0xF3EF28, defaults, sizeof defaults) || memcmp(defaults, zero, sizeof defaults))
+        return "world spawn context is not the reviewed one.";
+    return Preload(mod, now);
 }
 
 static void Tick(HfMod* mod, float dt, void* user)
 {
+    (void)dt;
     (void)user;
     const HfApi* api = HF_API(mod);
-    if (layout_checked < 0) return;
-    elapsed += dt;
-    if (elapsed < 0.2f) return;
-    elapsed = 0.0f;
-    const uint32_t state = api->game_state(mod);
-    if (state != HF_STATE_TITLE && state != HF_STATE_SHIP && state != HF_STATE_MISSION) return;
-    HfSession session = {0};
-    api->session(mod, &session);
-    const HfField radius = HF_FIELD(StratagemBlocker, radius);
-    if (session.role != HF_SESSION_SOLO)
+    const uint64_t now = GetTickCount64();
+    if (now < next_poll) return;
+    next_poll = now + 100;
+
+    const uintptr_t world = (uintptr_t)hf_global_EntityManager(mod);
+    if (world != tracked_world)
     {
-        SetRange(mod, 0);
-        if (radius_set && api->set_live(mod, AUTOMATON_BLOCKER, &radius, NULL, 0)) radius_set = 0;
-        return;
+        memset(pairs, 0, sizeof pairs);
+        capacity_reported = 0;
+        last_scan = last_wait = NULL;
+        tracked_world = world;
     }
-    if (!layout_checked)
+    if (!world) return;
+
+    EntityDescriptor towers[MAX_TOWERS];
+    unsigned count = 0;
+    if (api->game_state(mod) == HF_STATE_MISSION)
     {
-        HfLiveValue current;
-        if (!api->get_live(mod, AUTOMATON_BLOCKER, &radius, &current)) return;
-        layout_checked = CheckLayout(mod) ? 1 : -1;
-        if (layout_checked < 0) { api->log(mod, "Scramble test disabled: native layout or SDK hooks did not match"); return; }
+        if (bind_failed || (!native.game && (bind_failed = !Bind(mod)))) return;
+        const char* why = ScanTowers(api, towers, &count);
+        Report(mod, &last_scan, why);
+        if (why) return;
     }
-    if (!radius_set)
+
+    for (unsigned i = 0; i < MAX_TOWERS; ++i)
     {
-        if (!ScramblerLoaded(mod))
+        Pair* pair = &pairs[i];
+        if (!pair->tower) continue;
+        const int active = FindTower(towers, count, pair->tower) != NULL;
+        Retire(mod, world, pair, active);
+        if (!active && !pair->mount) pair->tower = 0;
+    }
+    int checked = 0, ready = 0;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        Pair* pair = NULL;
+        for (unsigned j = 0; j < MAX_TOWERS; ++j)
         {
-            if (state == HF_STATE_TITLE) return;
-            api->log(mod, "Scramble test disabled: the native Illuminate Scrambler status did not load");
-            layout_checked = -1;
-            return;
+            if (pairs[j].tower == towers[i].entity) { pair = &pairs[j]; break; }
+            if (!pair && !pairs[j].tower) pair = &pairs[j];
         }
-        const HfValue almost_off = HF_F32(0.01f);
-        radius_set = api->set_live(mod, AUTOMATON_BLOCKER, &radius, &almost_off, 0) != 0;
-        if (!radius_set) { api->log(mod, "Scramble test disabled: could not shrink the native hard block"); layout_checked = -1; return; }
-        api->log(mod, "Solo scramble test armed: 250 m scramble, native hard-block radius reduced to 0.01 m");
+        if (!pair)
+        {
+            if (!capacity_reported) api->log(mod, "Jammer: waiting for a free tower pair slot.");
+            capacity_reported = 1;
+            continue;
+        }
+        if (!pair->tower)
+        {
+            pair->tower = towers[i].entity;
+            pair->refused = 0;
+            pair->waiting_position = 0;
+        }
+        if (pair->mount || pair->refused) continue;
+        if (!checked)
+        {
+            const char* why = SpawnReady(mod, world, now);
+            Report(mod, &last_wait, why);
+            ready = why == NULL;
+            checked = 1;
+        }
+        if (ready) Spawn(mod, &towers[i], pair);
     }
-    Position player;
-    const uint32_t avatar = state == HF_STATE_MISSION ? SoloAvatar(mod) : 0;
-    uintptr_t blockers, units;
-    int inside = 0;
-    if (avatar)
-        inside = api->read(game_base + 0x3326568, &blockers, sizeof blockers) ||
-            api->read(game_base + 0x3326508, &units, sizeof units) || !UnitPosition(api, units, avatar, &player) ?
-            -1 : ActiveJammerInRange(mod, blockers, units, player);
-    static int read_failed;
-    if (inside < 0 && !read_failed) api->log(mod, "Could not read the active jammer state or position");
-    read_failed = inside < 0;
-    SetRange(mod, inside > 0);
-    if (in_range) RefreshScramble(mod, avatar);
 }
 
 HF_MOD_EXPORT int hellforge_mod_init(const HfApi* api, HfMod* mod)
 {
     if (api->version < 16 || strcmp(api->build_id(), "25480438"))
     {
-        api->log(mod, "Stratagem Jammer Scramble needs HellForge SDK 16 and game build 25480438");
+        api->log(mod, "Jammer: requires SDK 16 and game build 25480438.");
         return 1;
     }
-    return hf_on_game_thread(mod, Tick, NULL);
+    static const HfEntity mount = {.size = sizeof mount, .base = SCRAMBLER_MOUNT,
+        .name = "jedsdead/jammer_overhaul/tower_scrambler", .own_all = 1};
+    tower_mount = api->add_entity(mod, &mount);
+    if (!tower_mount || hf_on_game_thread(mod, Tick, NULL) ||
+        hf_set(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(50.0f)))
+    {
+        api->log(mod, "Jammer: could not register the tower mount, game-thread callback, or 50 m blocker edit.");
+        return 1;
+    }
+    api->log(mod, "Jammer: 50 m hard block; local tower mounts use a private 250 m scramble record.");
+    return 0;
 }

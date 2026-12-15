@@ -181,12 +181,18 @@ if($SpendMyResources){
     }
     [IO.File]::WriteAllLines((Join-Path $objects 'smr_extra_names.inc'), [string[]]$extraNames)
     # Vanilla extra picks use this catalogue; the loader checks mod-added picks' packages at checkout.
-    $packageCatalogue=(Get-Content -LiteralPath (Join-Path $project 'mappings\references.json') -Raw -Encoding UTF8 | ConvertFrom-Json).packages
+    $references=Get-Content -LiteralPath (Join-Path $project 'mappings\references.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $packageCatalogue=$references.packages
     $packageLines=foreach($id in ($packageCatalogue.PSObject.Properties.Name | ForEach-Object {[Convert]::ToUInt64($_.Substring(2),16)} | Sort-Object)){
         '    UINT64_C(0x{0:X16}),' -f $id
     }
     if(-not $packageLines){throw 'No packages were found in mappings\references.json.'}
     [IO.File]::WriteAllLines((Join-Path $objects 'smr_package_catalogue.inc'), [string[]]$packageLines)
+    $projectileLines=foreach($row in $references.projectiles){
+        '    {{{0}u, UINT64_C({1})}},' -f $row.type, $row.package
+    }
+    if(-not $projectileLines){throw 'No projectiles were found in mappings\references.json.'}
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_equipment_projectiles.inc'), [string[]]$projectileLines)
     # Kill rewards: the hostile enemy units, sorted by resource for a binary search. SEAF and civilians are not enemies.
     $entities=(Get-Content -LiteralPath (Join-Path $project 'mappings\entities.json') -Raw -Encoding UTF8 | ConvertFrom-Json).entities
     $enemies=foreach($entry in $entities.PSObject.Properties){
@@ -203,6 +209,59 @@ if($SpendMyResources){
     $attachments=Get-Content -LiteralPath (Join-Path $project 'mappings\attachments.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $itemSlots=@{primary=0;secondary=1;throwable=2}
     function Get-JsonValue($object,[string]$name){ if($null -eq $object){return $null}; $p=$object.PSObject.Properties[$name]; if($p){$p.Value} }
+    $priceCategories=@{'1'='SMR_PRICE_PRIMARY';'3'='SMR_PRICE_SECONDARY';'4'='SMR_PRICE_THROWABLE'}
+    $armoryStratagems=@{}
+    $priceChoices=foreach($entry in ($catalogue.items.PSObject.Properties | Sort-Object Name)){
+        if((Get-JsonValue $entry.Value 'note') -notmatch '^armory type (\d+)$'){continue}
+        $type=$Matches[1]
+        $id=[Convert]::ToUInt32($entry.Value.id,16)
+        if($type -eq '6'){$armoryStratagems[$id]=$true;continue}
+        if($priceCategories.ContainsKey($type)){
+            '    {{{0}u, "{1}", {2}}},' -f $id, $entry.Name.Replace('\','\\').Replace('"','\"'), $priceCategories[$type]
+        }
+    }
+    # Match the armory item rather than offering mission grants from the raw stratagem table.
+    $priceChoices+=foreach($entry in ($catalogue.stratagems.PSObject.Properties | Sort-Object Name)){
+        if((Get-JsonValue $entry.Value 'note') -match 'stable id ([a-f0-9]+)$' -and
+            $armoryStratagems.ContainsKey([Convert]::ToUInt32($Matches[1],16))){
+            '    {{{0}u, "{1}", SMR_PRICE_STRATAGEM}},' -f ([uint32]$entry.Value.id), $entry.Name.Replace('\','\\').Replace('"','\"')
+        }
+    }
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_price_choices.inc'), [string[]]$priceChoices)
+    $equipmentWeapons=foreach($entry in ($schema.targets.weapons.PSObject.Properties | Sort-Object Name)){
+        $slot=[string]$entry.Value.slot
+        if($slot -notin @('primary','secondary')){continue}
+        $id=Get-JsonValue (Get-JsonValue $catalogue.items $entry.Name) 'id'
+        if(-not $id){
+            # Some items are listed in the armory catalogue under their designation only.
+            $item=Get-JsonValue $catalogue.items ($entry.Name -split ' ',2)[0]
+            $armoryType=if($slot -eq 'secondary'){3}else{1}
+            if((Get-JsonValue $item 'note') -match "^armory type $armoryType\b"){$id=Get-JsonValue $item 'id'}
+        }
+        # A stats target without a corresponding armory item is not a selectable loadout pick.
+        if(-not $id){continue}
+        $fields=$entry.Value.fields
+        $damage=Get-JsonValue $fields 'damage.standard_damage'
+        if(-not $damage){$damage=Get-JsonValue $fields 'damage.primary.standard_damage'}
+        $impact=Get-JsonValue $fields 'explosion.primary.impact.damage.standard_damage'
+        $explosion=Get-JsonValue $fields 'explosion.primary.impact.outer_radius'
+        $entity=Get-JsonValue (Get-JsonValue $fields 'weapon.fire_rate') 'resource'
+        if(-not $entity){$entity=Get-JsonValue (Get-JsonValue $fields 'weapon.ergonomics') 'resource'}
+        if(-not $entity){$entity=Get-JsonValue (Get-JsonValue $catalogue.entities $entry.Name) 'id'}
+        if(-not $entity){throw "No equipment entity found for $($entry.Name)."}
+        '    {{{0}u, "{1}", {{{2}u, {3}u, {4}u, UINT64_C({5})}}}},' -f ([Convert]::ToUInt32($id,16)),
+            $entry.Name.Replace('\','\\').Replace('"','\"'), [uint32](Get-JsonValue $damage 'record'),
+            [uint32](Get-JsonValue $impact 'record'), [uint32](Get-JsonValue $explosion 'record'), $entity
+    }
+    if(-not $equipmentWeapons){throw 'No equipment loadout items were found in the stats schema.'}
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_equipment_weapons.inc'), [string[]]$equipmentWeapons)
+    $throwableIds=foreach($entry in $catalogue.items.PSObject.Properties){
+        if((Get-JsonValue $entry.Value 'note') -match '^armory type 4\b'){
+            '    {0}u,' -f ([Convert]::ToUInt32($entry.Value.id,16))
+        }
+    }
+    if(-not $throwableIds){throw 'No throwable loadout IDs were found in the armory catalogue.'}
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_equipment_throwable_ids.inc'), [string[]]$throwableIds)
     function Format-HelldiverItem($id,$slot,$kind,$fields,$resource,$record,[bool]$delta,[bool]$shared){
         $parts=foreach($field in $fields){'{{"{0}", {1}}}' -f $field.component, $field.offset}
         '    {{{0}u, {1}, {2}, {3}, {4}, {5}, UINT64_C({6}), {7}, {{{8}}}}},' -f $id, $slot, [int]$delta, [int]$shared,
@@ -252,14 +311,15 @@ if($SpendMyResources){
     $dll=Join-Path $out 'spend_my_resources.dll'
     $frontend=@(
         'shop\shop_frontend.cpp','shop\frontend\widgets.cpp','shop\frontend\layout.cpp',
-        'shop\frontend\config.cpp',
+        'shop\frontend\config.cpp','shop\frontend\equipment_settings.cpp',
         'shop\frontend\kill_counter.cpp','shop\frontend\kill_audio.cpp','shop\frontend\checkout.cpp','shop\frontend\destroyer_panel.cpp',
         'shop\frontend\helldiver_panel.cpp','shop\frontend\equipment_panel.cpp','shop\frontend\stratagem_panel.cpp',
         'shop\frontend\exchange.cpp'
     )|ForEach-Object {Join-Path $src $_}
     $frontend+=Join-Path $imgui 'misc\cpp\imgui_stdlib.cpp'
     $storage=@(
-        'config\config_path.cpp','config\prices.cpp','config\modded_content.cpp','config\upgrade_config.cpp','currency\currency_ledger.cpp'
+        'config\config_path.cpp','config\prices.cpp','config\modded_content.cpp','config\upgrade_config.cpp',
+        'config\equipment_config.cpp','currency\currency_ledger.cpp'
     )|ForEach-Object {Join-Path $src $_}
     & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor -I $objects '-DHF_OVERLAY_FRONTEND=\"shop/shop_frontend.h\"' `
         (Join-Path $editor 'editor.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage $gameplay @built `
@@ -338,7 +398,8 @@ if($SpendMyResources){
         if($LASTEXITCODE){throw 'The currency ledger fixture failed.'}
         $pricesTest=Join-Path $testOut 'prices_test.exe'
         & $zig c++ -target x86_64-windows-gnu -O1 -std=c++17 -Wall -Werror -I (Join-Path $project 'native/mod-sdk') -I $editor -I $objects `
-            (Join-Path $mod 'test/prices_test.cpp') (Join-Path $src 'config\config_path.cpp') -o $pricesTest
+            (Join-Path $mod 'test/prices_test.cpp') (Join-Path $src 'config\config_path.cpp') `
+            (Join-Path $src 'config\equipment_config.cpp') -o $pricesTest
         if($LASTEXITCODE){throw 'The price list fixture did not compile.'}
         $priceInputs=@('prices.json','destroyer-upgrades.json','helldiver-upgrades.json','kill-rewards.json','equipment-upgrades.json','exchange-rates.json') | ForEach-Object {Join-Path $blueprintDir $_}
         & $pricesTest @priceInputs
@@ -348,7 +409,8 @@ if($SpendMyResources){
             -I (Join-Path $project 'native/mod-sdk') -I $editor -I $src -I $objects `
             (Join-Path $mod 'test/modded_content_test.cpp') (Join-Path $src 'config\modded_content.cpp') `
             (Join-Path $src 'config\prices.cpp') (Join-Path $src 'config\upgrade_config.cpp') `
-            (Join-Path $src 'config\config_path.cpp') (Join-Path $editor 'json.cpp') -o $moddedContentTest
+            (Join-Path $src 'config\config_path.cpp') (Join-Path $src 'config\equipment_config.cpp') `
+            (Join-Path $editor 'json.cpp') -o $moddedContentTest
         if($LASTEXITCODE){throw 'The modded content fixture did not compile.'}
         & $moddedContentTest $blueprints.FullName
         if($LASTEXITCODE){throw 'The modded content fixture failed.'}

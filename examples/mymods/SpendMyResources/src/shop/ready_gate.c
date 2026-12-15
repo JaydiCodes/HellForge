@@ -12,10 +12,10 @@ static int (*ready_input_original)(uintptr_t button, uintptr_t input);
 static int ReadReadyLoadout(HfMod* mod, uintptr_t card, SmrItemSet* selected)
 {
     SmrItemSet equipped = {0}, stratagems = {0};
-    uint32_t primary = 0;
-    int valid = ReadRestrictedItems(HF_API(mod), ReadCardLoadout(mod, card), &equipped, &primary, &stratagems);
+    uint32_t items[SMR_EQUIPMENT_SLOTS];
+    int valid = ReadRestrictedItems(HF_API(mod), ReadCardLoadout(mod, card), &equipped, items, &stratagems);
     AcquireSRWLockExclusive(&shop_lock);
-    UpdateCheckoutLoadout(equipped, primary, stratagems, valid);
+    UpdateCheckoutLoadout(equipped, items, stratagems, valid);
     PruneStratagemSelection();
     if (selected) *selected = WithExtraAccess(equipped);
     ReleaseSRWLockExclusive(&shop_lock);
@@ -39,7 +39,7 @@ static int ResumeReady(HfMod* mod, uintptr_t card)
     unsigned total;
     SmrItemSet unpaid = UnpaidItems(&selected, &total);
     const SmrItemSet stratagems = WithExtraStratagem(checkout_stratagems);
-    int ready = SmrItemSetEqual(&selected, &ready_selection) && checkout_primary == ready_primary &&
+    int ready = SmrItemSetEqual(&selected, &ready_selection) && !memcmp(checkout_items, ready_items, sizeof ready_items) &&
         ItemSetContains(&stratagems, &ready_stratagems) && !StratagemPicksAny(&stratagem_selected) &&
         SmrItemSetEqual(&unpaid, &(SmrItemSet){0}) && !upgrade_selected &&
         !helldiver_selected[SMR_TIER_PLUS] && !helldiver_selected[SMR_TIER_ELITE] && !helldiver_selected[SMR_TIER_SUPER];

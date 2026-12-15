@@ -8,7 +8,6 @@
 #include <string>
 #include "../src/shop/shop.h"
 #include "../src/config/config_path.h"
-#include "../src/gameplay/equipment_catalog.h"
 #include "../src/gameplay/stratagem_catalog.h"
 #include "json.h"
 
@@ -252,43 +251,84 @@ static void CheckOptionPrices(HfMod* mod, const std::wstring& userData)
     CHECK(!SaveEditableConfig(helldiver, draft, error) && error.find("primary_tradeoff.sample_cost") != std::string::npos);
 
     const char* equipment = "equipment-upgrades.json";
-    CHECK(ReadEditableConfig(equipment, draft, error));
-    auto& super = draft.At("R-4 Hyena").At("super");
-    super.At("super_samples") = Value::MakeNumber(6, true);
-    super.At("FDI").At("sample_cost") = Value::MakeNumber(0, true);
-    CHECK(SaveEditableConfig(equipment, draft, error) &&
-        SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
-    CHECK(kHyenaSuper[0].price[SUPER_SAMPLES] == 0 && kHyenaSuper[1].price[SUPER_SAMPLES] == 6 &&
-        kEruptorSuper[0].price[SUPER_SAMPLES] == 5);
-    SmrEquipmentGroup renamedGroups[EQUIPMENT_GROUP_COUNT];
-    std::copy_n(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, renamedGroups);
-    SmrEquipmentChoice renamedChoices[] = {kHyenaSuper[0], kHyenaSuper[1]};
-    renamedChoices[0].title = "Renamed upgrade";
-    renamedGroups[1].weapon = "Renamed weapon";
-    renamedGroups[1].choices = renamedChoices;
-    CHECK(SmrLoadEquipmentConfig(renamedGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
-    CHECK(renamedChoices[0].price[SUPER_SAMPLES] == 0 && renamedChoices[1].price[SUPER_SAMPLES] == 6);
-    super.At("API").At("sample_cost") = Value::MakeNumber(2.5, false);
-    CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("API.sample_cost") != std::string::npos);
-
-    CHECK(ReadEditableConfig(equipment, draft, error));
-    auto& bolt = draft.At("SG-8S Slugger").At("super").At("Bolt rounds");
-    CHECK(bolt.GetNumber("rounds.capacity_percent") == -33);
-    bolt.Erase("weapon.fire_rate_percent");
-    bolt.At("rounds.capacity_percent") = Value::MakeNumber(-40, true);
-    CHECK(WriteAtomically(userData + L"\\equipment-upgrades.json", Write(draft)));
+    const auto equipmentPath = userData + L"\\equipment-upgrades.json";
+    CHECK(WriteAtomically(equipmentPath, R"({
+        "R-4 Hyena":{"super":{"super_samples":6,"FDI":{"sample_cost":0}}},
+        "SG-8S Slugger":{"super":{"Bolt rounds":{"rounds.capacity_percent":-40},"AP rounds":{"damage.ap_direct":3}}}
+    })"));
     SmrEnsureConfigFiles(mod);
-    CHECK(!SmrConfigAttention()[0] && SmrLoadEquipmentConfig(kEquipmentGroups, EQUIPMENT_GROUP_COUNT, detail, sizeof detail));
-    CHECK(kHyenaSuper[0].price[SUPER_SAMPLES] == 0 && kHyenaSuper[1].price[SUPER_SAMPLES] == 6 &&
-        kSluggerSuper[0].price[SUPER_SAMPLES] == 5);
-    CHECK(kSluggerBolt[2].value == -15 && kSluggerBolt[3].value == -40 && kSluggerBolt[4].value == -40);
-    CHECK(kSluggerAp[0].value == -25 && kSluggerAp[1].value == 4 &&
-        kSluggerHp[0].value == 50 && kSluggerHp[1].value == 2);
-    CHECK(ReadEditableConfig(equipment, draft, error));
-    draft.At("SG-8S Slugger").At("super").At("Bolt rounds").At("weapon.fire_rate_percent") =
-        Value::MakeNumber(-101, true);
-    CHECK(!SaveEditableConfig(equipment, draft, error) &&
-        error.find("Bolt rounds.weapon.fire_rate_percent") != std::string::npos);
+    SmrEquipmentCatalogue* catalogue = nullptr;
+    CHECK(!SmrConfigAttention()[0] && SmrLoadEquipmentConfig(&catalogue, detail, sizeof detail));
+    size_t count = 0;
+    const auto* groups = SmrEquipmentGroups(catalogue, &count);
+    CHECK(count == 3 && groups[1].choices[0].price[SUPER_SAMPLES] == 0 &&
+        groups[1].choices[1].price[SUPER_SAMPLES] == 6 && groups[0].choices[0].price[SUPER_SAMPLES] == 5);
+    const auto& slugger = groups[2];
+    CHECK(slugger.choices[0].edits[2].value == -15 && slugger.choices[0].edits[3].value == -40 &&
+        slugger.choices[0].edits[4].value == -40 && slugger.choices[1].edits[1].value == 3 &&
+        slugger.choices[1].edits[4].value == 3);
+
+    CHECK(ReadEditableConfig(equipment, draft, error) && draft.Find("weapons", Value::Array));
+    auto& weapons = draft.At("weapons").items;
+    auto& options = weapons[1].At("tiers").items[0].At("options").items;
+    options[1].At("sample_cost") = Value::MakeNumber(2.5, false);
+    CHECK(!SaveEditableConfig(equipment, draft, error) && error.find("API.sample_cost") != std::string::npos);
+    options[1].Erase("sample_cost");
+    options[1].At("description") = Value::MakeString("Edited \"API\" description.\nSecond line.");
+    options.erase(options.begin());
+    weapons.erase(weapons.begin());
+    CHECK(SaveEditableConfig(equipment, draft, error));
+    auto obsolete = draft;
+    obsolete.At("tier_prices").At("super").At("forge_credits") = Value::MakeNumber(20, true);
+    obsolete.At("weapons").items[0].At("tiers").items[0].At("price").At("common_samples") =
+        Value::MakeNumber(10, true);
+    Value grenade;
+    CHECK(Parse(R"({"primary":3191303848,"name":"G-12 High Explosive",
+        "targets":{"entity":"0x6B11FC757618C57E"},"tiers":[{"id":"plus","options":[
+        {"id":"capacity","name":"Capacity","description":"Carry more.","edits":[
+        {"field":"throwable.max_count","operation":"set","value":8}]}]}]})", &grenade, &error));
+    obsolete.At("weapons").items.push_back(std::move(grenade));
+    const auto obsoleteText = Write(obsolete);
+    CHECK(WriteAtomically(equipmentPath, obsoleteText));
+    SmrEnsureConfigFiles(mod);
+    char captured[SMR_CONFIG_SHARE_BYTES + 1] = {};
+    const SmrConfigInput capture = {nullptr, captured};
+    const auto backup = equipmentPath + L".backup";
+    std::string backupText;
+    CHECK(strstr(SmrConfigAttention(), equipment) && ReadFile(backup, &backupText) && backupText == obsoleteText &&
+        SmrLoadEquipmentConfig(&catalogue, detail, sizeof detail, &capture));
+    groups = SmrEquipmentGroups(catalogue, &count);
+    CHECK(count == 2 && groups[0].item == HF_ITEM_R4_HYENA && groups[0].count == 1 &&
+        groups[0].choices[0].price[SUPER_SAMPLES] == 6 && groups[0].choices[0].price[COMMON_SAMPLES] == 0 &&
+        groups[0].choices[0].price[FORGE_CREDITS] == 0 &&
+        !strcmp(groups[0].choices[0].title, "API") &&
+        !strcmp(groups[0].choices[0].description, "Edited \"API\" description.\nSecond line."));
+    Value snapshot;
+    CHECK(strlen(captured) < Write(draft).size() && Parse(captured, &snapshot, &error) &&
+        Write(snapshot) == Write(draft));
+    CHECK(DeleteFileW(backup.c_str()));
+
+    CHECK(WriteAtomically(equipmentPath, R"({
+        "tiers":[{"id":"elite","name":"Elite","sample":"rare_samples","price":{"rare_samples":9}},
+                 {"id":"custom","name":"Custom","sample":"common_samples"}],
+        "fields":[{"id":"heat","path":"weapon.heat_bleed_speed","operation":"percent"}],
+        "weapons":[{"primary":2246547985,"name":"Slugger","targets":{"entity":"0x4F749E2EE26F532D"},
+            "tiers":[{"id":"elite","options":[{"id":"keep","name":"Keep","description":"Custom heat.",
+                "edits":[{"field":"heat","value":12.5}]}]},
+                {"id":"custom","options":[]}]}]
+    })"));
+    SmrEnsureConfigFiles(mod);
+    CHECK(strstr(SmrConfigAttention(), "equipment-upgrades.json") &&
+        SmrLoadEquipmentConfig(&catalogue, detail, sizeof detail));
+    groups = SmrEquipmentGroups(catalogue, &count);
+    CHECK(count == 1 && groups[0].count == 1 && groups[0].choices[0].price[RARE_SAMPLES] == 9 &&
+        !strcmp(groups[0].choices[0].description, "Custom heat.") &&
+        !strcmp(groups[0].choices[0].edits[0].path, "weapon.heat_bleed_speed") &&
+        groups[0].choices[0].edits[0].op == SMR_EQUIPMENT_PERCENT && groups[0].choices[0].edits[0].value == 12.5);
+    CHECK(ReadEditableConfig(equipment, draft, error) && !draft.Find("fields") && !draft.Find("tiers"));
+    CHECK(draft.At("tier_prices").At("plus").GetNumber("common_samples") == 5 &&
+        draft.At("weapons").items[0].At("tiers").items.size() == 1);
+    CHECK(DeleteFileW(backup.c_str()));
 }
 
 static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
@@ -474,7 +514,7 @@ int main(int argc, char** argv)
     unsigned declaredPrices[SMR_MAX_RESTRICTED_ITEMS] = {}, declaredRewards[SMR_MAX_MODDED_ENEMIES] = {};
     CHECK(SmrLoadModdedContent(&mod, items, keys, &item_count, declaredPrices, enemies, &enemy_count,
         declaredRewards, nullptr, 0, result, sizeof result));
-    CHECK(item_count == SMR_BUILTIN_PRICE_COUNT + 2 && enemy_count == 1);
+    CHECK(item_count >= SMR_BUILTIN_PRICE_COUNT + 2 && enemy_count == 1);
     CHECK(!strcmp(keys[SMR_BUILTIN_PRICE_COUNT], kWeapon) &&
         items[SMR_BUILTIN_PRICE_COUNT].kind == PRICE_WEAPON &&
         items[SMR_BUILTIN_PRICE_COUNT].id == UINT32_C(0xF0000001) &&

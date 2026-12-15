@@ -1,65 +1,111 @@
 {
-  "R-36 Eruptor": {
-    "super": {
-      "super_samples": 5,
-      "APHE": {
-        "sample_cost": -1,
-        "damage.standard_damage": 750,
-        "damage.durable_damage": 750,
-        "damage.ap_direct": 5,
-        "damage.ap_slight": 4,
-        "damage.ap_large": 3,
-        "explosion.damage.standard_damage": 50,
-        "explosion.damage.durable_damage": 50,
-        "explosion.damage.ap_slight": 0,
-        "explosion.damage.ap_large": 0,
-        "explosion.damage.ap_extreme": 0,
-        "explosion.damage.demolition": 20,
-        "explosion.damage.stagger": 20,
-        "explosion.inner_radius": 1,
-        "explosion.outer_radius": 2,
-        "explosion.shockwave_radius": 2,
-        "explosion.shrapnel_count": 0
-      }
-    }
+  "tier_prices": {
+    "plus": { "common_samples": 5 },
+    "elite": { "rare_samples": 5 },
+    "super": { "super_samples": 5 }
   },
-  "R-4 Hyena": {
-    "super": {
-      "super_samples": 5,
-      "FDI": {
-        "sample_cost": -1,
-        "damage.standard_damage": 225,
-        "damage.durable_damage": 450,
-        "damage.ap_direct": 2,
-        "damage.ap_slight": 2
-      },
-      "API": {
-        "sample_cost": -1,
-        "damage.standard_damage": 450,
-        "damage.durable_damage": 225,
-        "damage.ap_direct": 4,
-        "damage.ap_slight": 4
-      }
+  "weapons": [
+    {
+      "primary": 339272294, "name": "R-36 Eruptor",
+      "targets": { "damage": "149", "impact": "347", "explosion": "158", "entity": "0xB6AFF2195568767F" },
+      "tiers": [{
+        "id": "super",
+        "options": [{
+          "id": "APHE", "name": "APHE",
+          "description": "Trade shrapnel and blast radius for a stronger armor-piercing hit.",
+          "sample_cost": -1,
+          "edits": [
+            { "field": "damage.standard_damage", "operation": "set", "value": 750 },
+            { "field": "damage.durable_damage", "operation": "set", "value": 750 },
+            { "field": "damage.armor_penetration.0", "operation": "set", "value": 5 },
+            { "field": "damage.armor_penetration.1", "operation": "set", "value": 4 },
+            { "field": "damage.armor_penetration.2", "operation": "set", "value": 3 },
+            { "field": "explosion.damage.standard_damage", "operation": "set", "value": 50 },
+            { "field": "explosion.damage.durable_damage", "operation": "set", "value": 50 },
+            { "field": "explosion.damage.armor_penetration.1", "operation": "set", "value": 0 },
+            { "field": "explosion.damage.armor_penetration.2", "operation": "set", "value": 0 },
+            { "field": "explosion.damage.armor_penetration.3", "operation": "set", "value": 0 },
+            { "field": "explosion.damage.demolition", "operation": "set", "value": 20 },
+            { "field": "explosion.damage.stagger", "operation": "set", "value": 20 },
+            { "field": "explosion.inner_radius", "operation": "set", "value": 1 },
+            { "field": "explosion.outer_radius", "operation": "set", "value": 2 },
+            { "field": "explosion.shockwave_radius", "operation": "set", "value": 2 },
+            { "field": "explosion.shrapnel_count", "operation": "set", "value": 0 }
+          ]
+        }]
+      }]
+    },
+    {
+      "primary": 2232169940, "name": "R-4 Hyena",
+      "targets": { "damage": "142", "entity": "0xE5796355A8FD67E0" },
+      "tiers": [{
+        "id": "super",
+        "options": [
+          {
+            "id": "FDI", "name": "FDI",
+            "description": "Load rounds that deal more damage to durable parts but struggle against armor.",
+            "sample_cost": -1,
+            "edits": [
+              { "field": "damage.standard_damage", "operation": "set", "value": 225 },
+              { "field": "damage.durable_damage", "operation": "set", "value": 450 },
+              { "field": "damage.armor_penetration.0", "operation": "set", "value": 2 },
+              { "field": "damage.armor_penetration.1", "operation": "set", "value": 2 }
+            ]
+          },
+          {
+            "id": "API", "name": "API",
+            "description": "Load armor-piercing rounds that trade damage to durable parts for stronger direct hits.",
+            "sample_cost": -1,
+            "edits": [
+              { "field": "damage.standard_damage", "operation": "set", "value": 450 },
+              { "field": "damage.durable_damage", "operation": "set", "value": 225 },
+              { "field": "damage.armor_penetration.0", "operation": "set", "value": 4 },
+              { "field": "damage.armor_penetration.1", "operation": "set", "value": 4 }
+            ]
+          }
+        ]
+      }]
+    },
+    {
+      "primary": 2246547985, "name": "SG-8S Slugger",
+      "targets": { "damage": "176", "entity": "0x4F749E2EE26F532D" },
+      "tiers": [{
+        "id": "super",
+        "options": [
+          {
+            "id": "Bolt rounds", "name": "HE",
+            "description": "High-explosive slugs. Fire more slowly and carry fewer rounds without reducing feed capacity.",
+            "sample_cost": -1,
+            "edits": [
+              { "field": "rounds.primary_projectile", "operation": "set", "value": 202 },
+              { "field": "rounds.alternate_projectile", "operation": "set", "value": 202 },
+              { "field": "weapon.fire_rate.1", "operation": "percent", "value": -15 },
+              { "field": "rounds.starting_rounds", "operation": "percent", "value": -20 },
+              { "field": "rounds.spare_rounds", "operation": "percent", "value": -20 }
+            ]
+          },
+          {
+            "id": "AP rounds", "name": "AP", "description": "Smaller armor-piercing slugs.", "sample_cost": -1,
+            "edits": [
+              { "field": "damage.durable_damage", "operation": "percent", "value": -25 },
+              { "field": "damage.armor_penetration.0", "operation": "set", "value": 4 },
+              { "field": "damage.armor_penetration.1", "operation": "cap", "value": 4 },
+              { "field": "damage.armor_penetration.2", "operation": "cap", "value": 4 },
+              { "field": "damage.armor_penetration.3", "operation": "cap", "value": 4 }
+            ]
+          },
+          {
+            "id": "HP rounds", "name": "HP", "description": "Durable defeating, ripper slugs.", "sample_cost": -1,
+            "edits": [
+              { "field": "damage.durable_damage", "operation": "percent", "value": 50 },
+              { "field": "damage.armor_penetration.0", "operation": "set", "value": 2 },
+              { "field": "damage.armor_penetration.1", "operation": "cap", "value": 2 },
+              { "field": "damage.armor_penetration.2", "operation": "cap", "value": 2 },
+              { "field": "damage.armor_penetration.3", "operation": "cap", "value": 2 }
+            ]
+          }
+        ]
+      }]
     }
-  },
-  "SG-8S Slugger": {
-    "super": {
-      "super_samples": 5,
-      "Bolt rounds": {
-        "sample_cost": -1,
-        "weapon.fire_rate_percent": -15,
-        "rounds.capacity_percent": -20
-      },
-      "AP rounds": {
-        "sample_cost": -1,
-        "damage.ap_direct": 4,
-        "damage.durable_damage_percent": -25
-      },
-      "HP rounds": {
-        "sample_cost": -1,
-        "damage.ap_direct": 2,
-        "damage.durable_damage_percent": 50
-      }
-    }
-  }
+  ]
 }
