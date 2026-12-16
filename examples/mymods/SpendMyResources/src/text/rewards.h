@@ -7,4 +7,5 @@
 #define SMR_TEXT_KILL_REWARD_SHARE "Your share (%u player%s): %llu Req"
 #define SMR_TEXT_KILL_REWARD_BONUS "Contribution bonus: %llu Req"
 #define SMR_TEXT_KILL_REWARD_ABANDONED "Mission abandoned: %u%% paid"
+#define SMR_TEXT_KILL_REWARD_FAILED "Mission failed: %u%% paid"
 #define SMR_TEXT_KILL_REWARD_BEFORE_CAP "Earned reward before the wallet cap."

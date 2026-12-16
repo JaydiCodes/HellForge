@@ -336,6 +336,9 @@ static int PickerShowsImage(const unsigned char* element, uint64_t expected, flo
     return !memcmp(element + 0x150, &expected, sizeof expected) &&
         !memcmp(element + 0x44, &opacity, sizeof opacity);
 }
+static HfFn_SendMissionEndTelemetry telemetry_detour;
+static int telemetry_sent;
+static void SendTelemetry(uint64_t player, const uint8_t* outcome, uint8_t r8, uint8_t r9) { ++telemetry_sent; }
 static int Hook(HfMod* unused, uintptr_t target, void* detour, void** original)
 {
     if (target == (uintptr_t)image + EAGLE_TARGET_PLAN && detour == (void*)EagleObserveTargets) return 1;
@@ -344,21 +347,18 @@ static int Hook(HfMod* unused, uintptr_t target, void* detour, void** original)
         *original = (void*)OriginalPickerFrame;
         return 0;
     }
+    if (target == (uintptr_t)image + MISSION_END_TELEMETRY)
+    {
+        telemetry_detour = (HfFn_SendMissionEndTelemetry)detour;
+        *original = (void*)SendTelemetry;
+        return 0;
+    }
     CHECK(target == (uintptr_t)image + READY_INPUT && detour == (void*)ReadyInput);
     if (hook_refused) return 1;
     *original = (void*)OriginalInput;
     return 0;
 }
-static HfFn_SendMissionEndTelemetry telemetry_detour;
-static int telemetry_sent;
-static void SendTelemetry(uint64_t player, const uint8_t* outcome, uint8_t r8, uint8_t r9) { ++telemetry_sent; }
-static int HookFunction(HfMod* unused, const char* name, void* detour, void** original, int32_t priority)
-{
-    if (strcmp(name, "SendMissionEndTelemetry")) return 1;
-    telemetry_detour = (HfFn_SendMissionEndTelemetry)detour;
-    *original = (void*)SendTelemetry;
-    return 0;
-}
+static int HookFunction(HfMod* unused, const char* name, void* detour, void** original, int32_t priority) { return 1; }
 static void MissionOutcome(const char* outcome) { telemetry_detour(0, (const uint8_t*)outcome, 0, 0); }
 static const char* Logs(HfMod* unused) { return "fixture"; }
 static void Log(HfMod* unused, const char* format, ...)
@@ -2840,7 +2840,7 @@ static void TestKillRewards(void)
     const uint64_t stalker = kEnemies[EnemyNamed("Stalker")].resource;
     size_t plain = 0;
     while (enemy_value[plain] != SMR_KILL_DEFAULT_VALUE) ++plain;
-    CHECK(kill_rewards_ready && EnemyIndex(0x1234) < 0);
+    CHECK(kill_rewards_ready && telemetry_detour && EnemyIndex(0x1234) < 0);
     SmrKillSummary summary;
 
     game_state = HF_STATE_MISSION;
@@ -2874,13 +2874,15 @@ static void TestKillRewards(void)
     CHECK(summary.sequence == previous_summary);
     Kill(15, local.peer);  /* not in a mission */
     CHECK(!kill_count);
+    MissionOutcome("partial");
     game_state = HF_STATE_SHIP;
     Tick();
     CHECK(!kill_reward_due && Amount(REQUISITION) == 10327 && saved_wallet == 10327 && wallet_writes == 1);
     SmrLastKillSummary(&summary);
     CHECK(summary.sequence && summary.sequence != previous_summary && summary.team_kills == 3 &&
         summary.own_kills == 2 && summary.players == 2 && summary.team == 601 && summary.mine == 501 &&
-        summary.share == 301 && summary.bonus == 26 && summary.earned == 327 && !summary.abandoned);
+        summary.share == 301 && summary.bonus == 26 && summary.earned == 327 &&
+        summary.outcome == SMR_KILL_OUTCOME_NORMAL);
     previous_summary = summary.sequence;
 
     /* An outcome sent after the mission state ends still applies: abandoning pays 20% of 500. */
@@ -2892,7 +2894,7 @@ static void TestKillRewards(void)
     MissionEnd(&mod, NULL, NULL);
     game_state = HF_STATE_PREPARE_SHIP;
     MissionOutcome("abandoned");
-    CHECK(telemetry_sent == 1);
+    CHECK(telemetry_sent == 2);
     SetAmount(REQUISITION, 49990);
     game_state = HF_STATE_SHIP;
     Tick();
@@ -2900,7 +2902,7 @@ static void TestKillRewards(void)
     SmrLastKillSummary(&summary);
     CHECK(summary.sequence != previous_summary && summary.team_kills == 1 && summary.own_kills == 1 &&
         summary.players == 1 && summary.share == 500 && summary.bonus == 0 && summary.earned == 100 &&
-        summary.abandoned);
+        summary.outcome == SMR_KILL_OUTCOME_ABANDONED);
     previous_summary = summary.sequence;
 
     /* An outcome during the mission counts too; a mission that skips the ship settles when the next one starts. */
@@ -2916,8 +2918,8 @@ static void TestKillRewards(void)
     game_state = HF_STATE_MISSION;
     MissionStart(&mod, NULL, NULL);
     SmrLastKillSummary(&summary);
-    CHECK(kill_reward_due == 100 && !mission_abandoned && summary.sequence != previous_summary &&
-        summary.earned == 100 && summary.abandoned);
+    CHECK(kill_reward_due == 100 && summary.sequence != previous_summary &&
+        summary.earned == 100 && summary.outcome == SMR_KILL_OUTCOME_ABANDONED);
     previous_summary = summary.sequence;
     MissionOutcome("disconnected");
     MissionEnd(&mod, NULL, NULL);
@@ -2926,7 +2928,33 @@ static void TestKillRewards(void)
     SmrLastKillSummary(&summary);
     CHECK(summary.sequence != previous_summary && !summary.team_kills && !summary.own_kills &&
         !summary.team && !summary.mine && !summary.share && !summary.bonus && !summary.earned &&
-        !summary.abandoned && !kill_reward_due);
+        summary.outcome == SMR_KILL_OUTCOME_NORMAL && !kill_reward_due);
+
+    const struct { const char* name; SmrKillOutcome outcome; } reduced[] = {
+        {"failed", SMR_KILL_OUTCOME_FAILED}, {"left", SMR_KILL_OUTCOME_ABANDONED}
+    };
+    for (size_t i = 0; i < sizeof reduced / sizeof reduced[0]; ++i)
+    {
+        ResetExchange();
+        game_state = HF_STATE_MISSION;
+        MissionStart(&mod, NULL, NULL);
+        EnemySpawned(&mod, &(HfSpawnEvent){.entity = 10, .resource = titan}, NULL);
+        EnemySpawned(&mod, &(HfSpawnEvent){.entity = 12, .resource = kEnemies[plain].resource}, NULL);
+        Kill(10, local.peer);
+        Kill(12, local.peer);
+        MissionEnd(&mod, NULL, NULL);
+        game_state = HF_STATE_PREPARE_SHIP;
+        MissionOutcome(reduced[i].name);
+        Tick();
+        CHECK(Amount(REQUISITION) == 10000 && wallet_writes == 0);
+        game_state = HF_STATE_SHIP;
+        Tick();
+        SmrLastKillSummary(&summary);
+        CHECK(summary.share == 501 && summary.earned == 100 && summary.outcome == reduced[i].outcome &&
+            Amount(REQUISITION) == 10100 && saved_wallet == 10100 && wallet_writes == 1);
+        Tick();
+        CHECK(Amount(REQUISITION) == 10100 && wallet_writes == 1);
+    }
 
     entity_descriptor = NULL;
     slot_players = old_players;
@@ -2935,7 +2963,7 @@ static void TestKillRewards(void)
     Tick();
     wallet_writes = 0;
     puts("PASS kill rewards: unique enemy kills split across the team with a 5% contribution bonus, 20% when "
-        "abandoned, paid on the ship");
+        "abandoned or failed, paid on the ship");
 }
 
 static void TestInventoryLayouts(void)
@@ -3905,6 +3933,11 @@ int main(int argc, char** argv)
     if (argc == 2 && !strcmp(argv[1], "--exchange"))
     {
         TestExchanges();
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--kill-rewards"))
+    {
+        TestKillRewards();
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--public-api"))

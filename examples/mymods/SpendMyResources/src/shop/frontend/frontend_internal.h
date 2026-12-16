@@ -12,9 +12,9 @@ namespace editorapp
 {
 extern const HfApi* api;
 extern HfMod* mod;
-extern bool shopOpen, exchangeOpen;
-enum class SettingsScreen { Closed, Config, Layout };
-extern SettingsScreen settingsScreen;
+extern bool shopOpen;
+enum class MenuScreen { Closed, Home, Exchange, Config, Layout };
+extern MenuScreen menuScreen;
 
 struct ConfigReadGuard
 {
@@ -22,14 +22,20 @@ struct ConfigReadGuard
     ~ConfigReadGuard() { SmrUnlockConfigRead(); }
 };
 
-void SetScreens(bool shop, SettingsScreen settings);
-void CloseExchange();
+void SetScreens(bool shop, MenuScreen screen);
+void CloseMenu();
+void BackMenu();
 void CloseCheckout(bool ready = false);
-void ToggleSettings();
 void ResetConfigDrafts();
+bool ConfigHasUnsavedChanges();
+bool ConfigExitPending();
+void ConfirmConfigExit();
+void CancelConfigExit();
+void PrepareMenuWindow(float width, float height);
 void ConfigFrame(float width, float height);
+void ExchangeFrame(float width, float height);
 
-enum class PositionPanel { Checkout, Exchange, LoadoutCost, KillReward, AutoStim, Count };
+enum class PositionPanel { Checkout, LoadoutCost, KillReward, AutoStim, Count };
 constexpr size_t kPanelCount = static_cast<size_t>(PositionPanel::Count);
 struct PanelPosition
 {
@@ -40,10 +46,7 @@ struct PanelPosition
 extern PanelPosition panelPositions[kPanelCount];
 extern std::wstring panelPositionsPath;
 extern bool panelPositionsLoaded;
-extern bool (*layoutKeyDown)(unsigned key);
-extern unsigned layoutHotkey;
-const char* LayoutKeyLabel();
-bool SetShortcut(bool exchange, unsigned key);
+bool SetShortcut(unsigned key);
 
 inline size_t PositionIndex(PositionPanel panel) { return static_cast<size_t>(panel); }
 void InitPanelPositions();
@@ -55,7 +58,6 @@ void PreparePanel(PositionPanel panel, float width, float height);
 void TrackPanel(PositionPanel panel);
 void OpenLayout();
 void CloseLayout();
-void FollowLayoutKey();
 void LayoutFrame(float width, float height);
 void LayoutShortcuts();
 void LayoutSaveStatus();
@@ -74,6 +76,7 @@ size_t UiFontIndex();
 bool UiFontAvailable(size_t index);
 constexpr int kMinFontPixels = 8, kMaxFontPixels = 30;
 int UiFontPixels(float scale);
+ImFont* UiMenuTitleFont();
 
 constexpr ImU32 kText = IM_COL32(238, 240, 238, 255);
 constexpr ImU32 kAccent = IM_COL32(250, 219, 67, 255);
@@ -103,8 +106,16 @@ private:
 };
 void HoverHighlight(const char* label, bool enabled = true);
 bool ShopButton(const char* label, bool enabled, bool primary = false);
+std::string WrapLabel(std::string text, float width);
 bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter);
-bool UpgradeTile(const char* label, float side, bool selected);
+struct TileIcon
+{
+    const icons::Icon* mask = nullptr;
+    const icons::Icon* white = nullptr;
+};
+TileIcon FindGameStratagemIcon(const char* sprite);
+void DrawGameIcon(TileIcon icon, ImU32 tint, ImVec2 center, float size);
+bool UpgradeTile(const char* label, float side, bool selected, TileIcon icon = {});
 bool UpgradeStatsToggle(bool& showStats);
 std::string Amount(unsigned amount, const char* name);
 void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float size);

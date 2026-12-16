@@ -46,6 +46,8 @@ static SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT] = {
 static constexpr uint32_t kCustomExtra = 150;
 static constexpr char kCustomIcon[] = "fixture/icons/custom";
 static constexpr char kHellbombIcon[] = "B-100 Portable Hellbomb";
+static constexpr char kEquipmentIcon[] = "R-4 Hyena";
+static constexpr char kStratagemIcon[] = "Eagle Airstrike";
 static char customModFolder[MAX_PATH * 4];
 static constexpr SmrExtraChoice extraChoices[] = {
     {HF_STRATAGEM_EAGLE_500KG_BOMB, "Eagle 500kg Bomb", HF_CATEGORY_OFFENSIVE, 0, 0, nullptr},
@@ -90,7 +92,7 @@ static int CustomStratagemContent(HfMod*, uint32_t index, HfContent* entry)
     return 1;
 }
 
-static void RegisterStratagemIcons(const std::wstring& folder)
+static void RegisterCheckoutIcons(const std::wstring& folder)
 {
     CHECK(WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), -1, customModFolder, sizeof customModFolder, nullptr, nullptr));
     const auto spec = folder + L"\\hellforge-data.json", image = folder + L"\\fixture.bmp";
@@ -113,6 +115,8 @@ static void RegisterStratagemIcons(const std::wstring& folder)
     editorapp::AddModContent();
     CHECK(icons::Find(icons::STRATAGEM, kCustomIcon) && icons::Find(icons::STRATAGEM_WHITE, kCustomIcon));
     CHECK(icons::AddStratagem(kHellbombIcon, image, true));
+    CHECK(icons::AddImage(icons::WEAPON, kEquipmentIcon, image));
+    CHECK(icons::AddStratagem(kStratagemIcon, image, true));
     CHECK(DeleteFileW(spec.c_str()) && DeleteFileW(image.c_str()));
 }
 
@@ -338,8 +342,12 @@ extern "C" int SmrCurrencyItem(size_t i, SmrCurrency* item)
 }
 extern "C" int SmrExchangeQuote(size_t from, size_t to, unsigned batches, unsigned* debit, unsigned* credit)
 {
-    *debit = 50 * batches; *credit = batches;
-    return from != to && batches;
+    *debit = 0;
+    *credit = 0;
+    if (from == to || !batches || batches > UINT32_MAX / 50) return 0;
+    *debit = 50 * batches;
+    *credit = batches;
+    return 1;
 }
 extern "C" int SmrExchange(HfMod*, size_t from, size_t to, unsigned batches)
 {
@@ -460,7 +468,7 @@ static void CheckKillBlips()
     audioTick(&fixtureMod, 0, nullptr);
     CHECK(playedKillBlips.size() == 7);
 
-    killSummary = {1, 1, 1, 1000, 1000, 1, 1000, 0, 1000, 0};
+    killSummary = {1, 1, 1, 1000, 1000, 1, 1000, 0, 1000, SMR_KILL_OUTCOME_NORMAL};
     fixtureState = HF_STATE_SHIP;
     editorapp::Tick();
     fixtureNow += 3250;
@@ -576,7 +584,7 @@ static void CheckKillSummary()
     CHECK(editorapp::NoticeShown());
     RecordKill(10000, 10327, 10500);
     editorapp::Tick();
-    killSummary = {1, 3, 2, 2, 601, 501, 301, 26, 327, 0};
+    killSummary = {1, 3, 2, 2, 601, 501, 301, 26, 327, SMR_KILL_OUTCOME_NORMAL};
     editorapp::Tick();
     fixtureState = HF_STATE_PREPARE_MISSION;
     editorapp::Tick();
@@ -646,14 +654,19 @@ static void CheckKillSummary()
     CHECK(!editorapp::NoticeShown());
 
     /* Settlement can arrive after the ship transition; its delay still starts on returning to the ship. */
-    killSummary = {3, 1, 1, 1, 500, 500, 500, 0, 100, 1};
+    killSummary = {3, 1, 1, 1, 500, 500, 500, 0, 100, SMR_KILL_OUTCOME_ABANDONED};
     editorapp::Tick();
     CHECK(editorapp::KillSummaryShowing(fixtureNow) && editorapp::KillCardAmount(fixtureNow) == 100);
     fixtureNow += 250;
     CHECK(DrawKillCard().find("Mission abandoned: 20% paid") != std::string::npos);
+    killSummary = {4, 1, 1, 1, 500, 500, 500, 0, 100, SMR_KILL_OUTCOME_FAILED};
+    editorapp::Tick();
+    fixtureNow += 250;
+    CHECK(editorapp::KillCardAmount(fixtureNow) == 100 &&
+        DrawKillCard().find("Mission failed: 20% paid") != std::string::npos);
     fixtureState = HF_STATE_MISSION;
     editorapp::Tick();
-    killSummary = {4, 1, 1, 1, 100, 100, 100, 0, 100, 0};
+    killSummary = {5, 1, 1, 1, 100, 100, 100, 0, 100, SMR_KILL_OUTCOME_NORMAL};
     editorapp::Tick();
     fixtureState = HF_STATE_SHIP;
     editorapp::Tick();
@@ -669,22 +682,11 @@ static void CheckKillSummary()
     CHECK(!editorapp::NoticeShown());
 }
 
-static bool f3Down;
-static unsigned polledLayoutKey;
-static bool FixtureF3(unsigned key) { polledLayoutKey = key; return f3Down; }
-
-static void PressF3()
-{
-    f3Down = true;
-    editorapp::Tick();
-    f3Down = false;
-    editorapp::Tick();
-}
-
 static void DrawLayout()
 {
     BeginFrontendFrame();
-    editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Modal(nullptr, size.x, size.y, 1.0f / 60);
     ImGui::Render();
 }
 
@@ -696,7 +698,8 @@ static void ActivateSettingsId(ImGuiWindow* window, ImGuiID id)
     GImGui->NavId = GImGui->NavActivateId = GImGui->NavActivateDownId = GImGui->NavActivatePressedId = id;
     GImGui->NavActivateFlags = ImGuiActivateFlags_PreferInput;
     GImGui->NavInputSource = ImGuiInputSource_Keyboard;
-    editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Modal(nullptr, size.x, size.y, 1.0f / 60);
     ImGui::Render();
 }
 
@@ -706,19 +709,59 @@ static void ActivateLayoutItem(ImGuiWindow* window, const char* label)
     ActivateSettingsId(window, window->GetID(label));
 }
 
-static ImGuiID SettingsTabId(ImGuiWindow* window, const char* tab)
+static void OpenMenuPage(const char* label)
 {
-    CHECK(window);
-    return ImHashStr((std::string("###") + tab).c_str(), 0, window->GetID("Configuration files"));
+    CHECK(editorapp::menuScreen == editorapp::MenuScreen::Closed);
+    editorapp::Opened();
+    CHECK(editorapp::menuScreen == editorapp::MenuScreen::Home);
+    DrawLayout();
+    ActivateLayoutItem(ImGui::FindWindowByName("Spend My Resources - Main Menu"), label);
 }
 
-static void CheckSettingsTabNames(ImGuiWindow* window)
+static void ToggleSettingsFixture()
+{
+    using namespace editorapp;
+    if (menuScreen == MenuScreen::Closed)
+        OpenMenuPage("Settings");
+    else if (menuScreen == MenuScreen::Layout)
+        BackMenu();
+    else
+        Closed();
+    Tick();
+}
+
+static ImGuiWindow* SettingsPane(ImGuiWindow* window, const char* name)
 {
     CHECK(window);
-    auto* tabBar = GImGui->TabBars.GetByKey(window->GetID("Configuration files"));
-    CHECK(tabBar);
+    const ImGuiID childId = window->GetID(name);
+    for (auto* candidate : GImGui->Windows)
+        if (candidate->Active && candidate->ParentWindow == window && candidate->ChildId == childId)
+            return candidate;
+    CHECK(false && "Missing settings pane.");
+    return nullptr;
+}
+
+static ImGuiWindow* SettingsContent(ImGuiWindow* window) { return SettingsPane(window, "Settings content"); }
+
+static ImGuiID SettingsTabId(ImGuiWindow* window, const char* tab)
+{
+    return SettingsContent(window)->GetID(tab);
+}
+
+static void SelectSettingsSection(ImGuiWindow* window, const char* section)
+{
+    auto* navigation = SettingsPane(window, "Settings navigation");
+    ActivateSettingsId(navigation, navigation->GetID((std::string("###") + section).c_str()));
+}
+
+static std::string DrawSettingsText();
+
+static void CheckSettingsSectionNames()
+{
     const struct { const char* file; const char* title; } expected[] = {
+        {"display", "Display and layout"},
         {"ui-layout.json", "Shortcuts"},
+        {"hosting", "Host sharing"},
         {"destroyer-upgrades.json", "Destroyer Upgrades"},
         {"equipment-upgrades.json", "Equipment Upgrades"},
         {"exchange-rates.json", "Exchange Rates"},
@@ -728,20 +771,16 @@ static void CheckSettingsTabNames(ImGuiWindow* window)
         {"prices.json", "Prices"},
         {"stratagem-upgrades.json", "Stratagem Upgrades"},
     };
+    const auto text = DrawSettingsText();
     for (const auto& entry : expected)
-    {
-        auto* tab = ImGui::TabBarFindTabByID(tabBar, SettingsTabId(window, entry.file));
-        CHECK(tab);
-        const char* label = ImGui::TabBarGetTabName(tabBar, tab);
-        CHECK(std::string(label, ImGui::FindRenderedTextEnd(label)) == entry.title);
-    }
+        CHECK(text.find(entry.title) != std::string::npos);
 }
 
 static ImGuiWindow* SettingsChild(ImGuiWindow* window, ImGuiID tab, const char* name)
 {
     const ImGuiID childId = ImHashStr(name, 0, tab);
     for (auto* candidate : GImGui->Windows)
-        if (candidate->Active && candidate->ParentWindow == window && candidate->ChildId == childId)
+        if (candidate->Active && candidate->ParentWindow == SettingsContent(window) && candidate->ChildId == childId)
             return candidate;
     CHECK(false && "Missing settings child for this tab.");
     return nullptr;
@@ -751,7 +790,8 @@ static std::string DrawSettingsText()
 {
     BeginFrontendFrame();
     ImGui::LogToBuffer(0);
-    editorapp::Modal(nullptr, 1280, 720, 1.0f / 60);
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Modal(nullptr, size.x, size.y, 1.0f / 60);
     const std::string text = GImGui->LogBuffer.c_str();
     ImGui::LogFinish();
     ImGui::Render();
@@ -760,22 +800,41 @@ static std::string DrawSettingsText()
 
 static void AdjustPanels()
 {
-    CHECK(editorapp::settingsScreen == editorapp::SettingsScreen::Config && modalShown);
+    CHECK(editorapp::menuScreen == editorapp::MenuScreen::Config && modalShown);
     DrawLayout();
-    ActivateLayoutItem(ImGui::FindWindowByName("Spend My Resources - Settings"), "Adjust panel positions");
-    CHECK(editorapp::settingsScreen == editorapp::SettingsScreen::Layout && modalShown);
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    SelectSettingsSection(window, "display");
+    ActivateLayoutItem(SettingsContent(window), "Adjust panel positions");
+    CHECK(editorapp::menuScreen == editorapp::MenuScreen::Layout && modalShown);
 }
 
-static void PressSettingsEscape()
+static void PressEscape()
 {
     auto& io = ImGui::GetIO();
-    if (editorinput::RouteMessage(WM_KEYDOWN, VK_ESCAPE, 0, modalShown).toOverlay)
+    const bool routed = editorinput::RouteMessage(WM_KEYDOWN, VK_ESCAPE, 0, modalShown).toOverlay;
+    if (routed)
         io.AddKeyEvent(ImGuiKey_Escape, true);
     DrawLayout();
     const auto release = editorinput::RouteMessage(WM_KEYUP, VK_ESCAPE, 0, modalShown);
     CHECK(release.blockGame == modalShown);
-    if (release.toOverlay) io.AddKeyEvent(ImGuiKey_Escape, false);
-    if (modalShown) DrawLayout();
+    if (routed) io.AddKeyEvent(ImGuiKey_Escape, false);
+    DrawLayout();
+}
+
+static void PressSettingsEscape()
+{
+    const auto previous = editorapp::menuScreen;
+    PressEscape();
+    if (previous == editorapp::MenuScreen::Config)
+    {
+        if (editorapp::ConfigExitPending())
+        {
+            DrawLayout();
+            ActivateLayoutItem(ImGui::FindWindowByName("Discard unsaved changes?"), "Discard changes");
+        }
+        CHECK(editorapp::menuScreen == editorapp::MenuScreen::Home);
+        PressEscape();
+    }
 }
 
 static void ClickField(ImVec2 point, ImGuiID field, void (*draw)())
@@ -793,16 +852,31 @@ static void ClickField(ImVec2 point, ImGuiID field, void (*draw)())
     CHECK(ImGui::GetActiveID() == field);
 }
 
+static void ActivateScrolledInput(ImGuiWindow* window, ImGuiID id)
+{
+    const float step = std::max(1.0f, window->InnerRect.GetHeight() * 0.5f);
+    for (float scroll = 0;; scroll += step)
+    {
+        const float target = std::min(scroll, window->ScrollMax.y);
+        ImGui::SetScrollY(window, target);
+        DrawLayout();
+        ActivateSettingsId(window, id);
+        if (ImGui::GetActiveID() == id) return;
+        if (target >= window->ScrollMax.y) break;
+    }
+    CHECK(false && "Could not reach settings input.");
+}
+
 static void CheckDefaultUiSettings()
 {
     using namespace editorapp;
-    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(hf_overlay_hotkey == VK_F2);
     CHECK(UiScale() == 1.2f && strcmp(kUiFonts[UiFontIndex()].label, "Verdana") == 0);
     const ImFont* font = ImGui::GetIO().FontDefault;
     CHECK(font && font->FontSize == 23.0f);
     if (UiFontAvailable(UiFontIndex())) CHECK(strcmp(font->GetDebugName(), "Verdana") == 0);
 
-    const ImVec2 expected[] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}, {936, 933}};
+    const ImVec2 expected[] = {{479, 189}, {577, 88}, {1221, 27}, {936, 933}};
     static_assert(IM_ARRAYSIZE(expected) == kPanelCount);
     for (size_t i = 0; i < kPanelCount; ++i)
     {
@@ -815,54 +889,46 @@ static void CheckDefaultUiSettings()
 static void CheckShortcuts()
 {
     using namespace editorapp;
-    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
-    CHECK(SetShortcut(true, VK_F4) && SetShortcut(false, VK_F5));
-    CHECK(hf_overlay_hotkey == VK_F4 && layoutHotkey == VK_F5);
-    CHECK(!SetShortcut(true, VK_F5) && !SetShortcut(false, VK_F4));
-    CHECK(!SetShortcut(true, VK_F10));
+    CHECK(hf_overlay_hotkey == VK_F2);
+    CHECK(SetShortcut(VK_F4) && hf_overlay_hotkey == VK_F4);
+    CHECK(!SetShortcut(VK_F10));
     panelPositionsLoaded = false;
     hf_overlay_hotkey = VK_F2;
-    layoutHotkey = VK_F3;
     LoadPanelPositions();
-    CHECK(hf_overlay_hotkey == VK_F4 && layoutHotkey == VK_F5);
-    CHECK(strcmp(hf_overlay_key_label, "F4") == 0 && strcmp(LayoutKeyLabel(), "F5") == 0);
-    layoutKeyDown = FixtureF3;
-    PressF3();
-    CHECK(settingsScreen == SettingsScreen::Config && polledLayoutKey == VK_F5);
+    CHECK(hf_overlay_hotkey == VK_F4 && strcmp(hf_overlay_key_label, "F4") == 0);
+    ToggleSettingsFixture();
+    CHECK(menuScreen == MenuScreen::Config);
     DrawLayout();
     ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
-    CheckSettingsTabNames(settings);
+    CheckSettingsSectionNames();
     const ImGuiID layoutTab = SettingsTabId(settings, "ui-layout.json");
-    ActivateSettingsId(settings, ImHashStr("Exchange key", 0, layoutTab));
+    SelectSettingsSection(settings, "ui-layout.json");
+    ActivateSettingsId(SettingsContent(settings), ImHashStr("Menu key", 0, layoutTab));
     ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), "F6");
     CHECK(hf_overlay_hotkey == VK_F6);
-    ActivateSettingsId(settings, ImHashStr("Settings key", 0, layoutTab));
-    ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), "F7");
-    CHECK(layoutHotkey == VK_F7);
-    PressF3();
-    CHECK(settingsScreen == SettingsScreen::Closed && polledLayoutKey == VK_F7);
+    ToggleSettingsFixture();
+    CHECK(menuScreen == MenuScreen::Closed);
     hf_overlay_hotkey = VK_F2;
-    layoutHotkey = VK_F3;
     panelPositionsLoaded = false;
     LoadPanelPositions();
-    CHECK(hf_overlay_hotkey == VK_F6 && layoutHotkey == VK_F7);
+    CHECK(hf_overlay_hotkey == VK_F6);
 
     const std::wstring path = panelPositionsPath;
     panelPositionsPath.clear();
-    CHECK(!SetShortcut(true, VK_F4) && hf_overlay_hotkey == VK_F6);
+    CHECK(!SetShortcut(VK_F4) && hf_overlay_hotkey == VK_F6);
     panelPositionsPath = path;
     CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"exchange_key\":\"F4\",\"layout_key\":\"F4\"}"));
     panelPositionsLoaded = false;
     LoadPanelPositions();
-    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(hf_overlay_hotkey == VK_F4);
     CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"exchange_key\":\"F10\",\"layout_key\":42}"));
     panelPositionsLoaded = false;
     LoadPanelPositions();
-    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(hf_overlay_hotkey == VK_F2);
     CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"checkout\":{\"x\":20,\"y\":30}}"));
     panelPositionsLoaded = false;
     LoadPanelPositions();
-    CHECK(hf_overlay_hotkey == VK_F2 && layoutHotkey == VK_F3);
+    CHECK(hf_overlay_hotkey == VK_F2);
     CHECK(panelPositions[PositionIndex(PositionPanel::Checkout)].position.x == 20);
     panelPositions[PositionIndex(PositionPanel::Checkout)] = {};
     CHECK(DeleteFileW(path.c_str()));
@@ -871,40 +937,39 @@ static void CheckShortcuts()
 
 static void CheckConfigSearch()
 {
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     DrawLayout();
     auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
     const ImGuiID destroyer = SettingsTabId(window, "destroyer-upgrades.json");
-    const ImGuiID exchange = SettingsTabId(window, "exchange-rates.json");
-    ActivateSettingsId(window, destroyer);
+    SelectSettingsSection(window, "destroyer-upgrades.json");
     DrawLayout();
     auto* fields = SettingsChild(window, destroyer, "Settings fields");
     const ImGuiID eagle = ImHashStr("section", 0, fields->GetID("eagle"));
     const ImGuiID search = ImHashStr("##settings-search", 0, destroyer);
     const ImGuiID clear = ImHashStr("Clear##settings-search", 0, destroyer);
     const auto typeSearch = [&](const char* query) {
-        ActivateSettingsId(window, search);
+        ActivateSettingsId(SettingsContent(window), search);
         CHECK(ImGui::GetActiveID() == search);
         ImGui::GetIO().AddInputCharactersUTF8(query);
         return DrawSettingsText();
     };
     auto text = typeSearch(" ReARM SeConds ");
-    CHECK(text.find("rearm_seconds") != std::string::npos && text.find("cooldown_seconds") == std::string::npos);
+    CHECK(text.find("Rearm seconds") != std::string::npos && text.find("Cooldown seconds") == std::string::npos);
     CHECK(text.find("Unsaved changes") == std::string::npos);
 
-    ActivateSettingsId(window, exchange);
-    CHECK(DrawSettingsText().find("forge_credits") != std::string::npos);
-    ActivateSettingsId(window, destroyer);
-    CHECK(DrawSettingsText().find("rearm_seconds") != std::string::npos);
+    SelectSettingsSection(window, "exchange-rates.json");
+    CHECK(DrawSettingsText().find("Forge credits") != std::string::npos);
+    SelectSettingsSection(window, "destroyer-upgrades.json");
+    CHECK(DrawSettingsText().find("Rearm seconds") != std::string::npos);
 
-    ActivateSettingsId(window, clear);
+    ActivateSettingsId(SettingsContent(window), clear);
     text = DrawSettingsText();
-    CHECK(text.find("orbital") != std::string::npos && text.find("rearm_seconds") == std::string::npos);
+    CHECK(text.find("Orbital") != std::string::npos && text.find("Rearm seconds") == std::string::npos);
     CHECK(fields->StateStorage.GetInt(eagle, 0) == 0);
     text = typeSearch("EAGLE");
-    CHECK(text.find("rearm_seconds") != std::string::npos && text.find("cooldown_seconds") != std::string::npos);
-    CHECK(text.find("orbital") == std::string::npos);
+    CHECK(text.find("Rearm seconds") != std::string::npos && text.find("Cooldown seconds") != std::string::npos);
+    CHECK(text.find("Orbital") == std::string::npos);
     ImGui::GetIO().AddInputCharactersUTF8("zz");
     CHECK(DrawSettingsText().find("No settings match your search.") != std::string::npos);
     PressSettingsEscape();
@@ -920,16 +985,16 @@ static void CheckConfigEditing()
     CHECK(ReadEditableConfig(name, config, error));
     config.At("orbital").At("other_cooldown_percent") = hfjson::Value::MakeNumber(49, true);
     CHECK(SaveEditableConfig(name, config, error));
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
-    PressF3();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+    ToggleSettingsFixture();
     DrawLayout();
     DrawLayout();
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
     const ImGuiID tab = SettingsTabId(window, name);
-    ActivateSettingsId(window, tab);
+    SelectSettingsSection(window, name);
     DrawLayout();
     ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
     ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
@@ -937,22 +1002,21 @@ static void CheckConfigEditing()
     ActivateSettingsId(fields, section);
     const ImGuiID fieldRow = ImHashStr("cooldown_percent", 0, section);
     const ImGuiID field = ImHashStr("##value", 0, fieldRow);
-    const ImGuiID reset = ImHashStr("##reset-setting", 0, fieldRow);
+    const ImGuiID reset = ImHashStr("###reset-setting", 0, fieldRow);
     const ImGuiID resetFile = toolbar->GetID("Reset file to defaults");
     const ImGuiID save = toolbar->GetID("Save this file");
     std::string text = DrawSettingsText();
-    CHECK(text.find("other_cooldown_percent (modified)") != std::string::npos);
+    CHECK(text.find("Other cooldown percent (modified)") != std::string::npos);
     CHECK(text.find("Unsaved changes") == std::string::npos);
     const ImVec2 fieldPos = fields->Pos, fieldSize = fields->Size, toolbarPos = toolbar->Pos;
     CHECK(toolbar->Pos.y + toolbar->Size.y <= fieldPos.y);
-    auto* tabBar = GImGui->TabBars.GetByKey(window->GetID("Configuration files"));
-    CHECK(tabBar && ImGui::TabBarFindTabByID(tabBar, tab));
-    const float tabWidth = ImGui::TabBarFindTabByID(tabBar, tab)->Width;
+    auto* navigation = SettingsPane(window, "Settings navigation");
+    const ImVec2 navigationSize = navigation->Size;
     const auto checkLayout = [&] {
         CHECK(fields->Pos.x == fieldPos.x && fields->Pos.y == fieldPos.y &&
             fields->Size.x == fieldSize.x && fields->Size.y == fieldSize.y);
         CHECK(toolbar->Pos.x == toolbarPos.x && toolbar->Pos.y == toolbarPos.y);
-        CHECK(ImGui::TabBarFindTabByID(tabBar, tab)->Width == tabWidth);
+        CHECK(navigation->Size.x == navigationSize.x && navigation->Size.y == navigationSize.y);
     };
 
     ActivateSettingsId(fields, field);
@@ -982,8 +1046,9 @@ static void CheckConfigEditing()
     ImGui::GetIO().AddInputCharactersUTF8("-62.5");
     DrawLayout();
     AdjustPanels();
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
+    SelectSettingsSection(window, name);
     ActivateSettingsId(toolbar, save);
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -62.5);
     CHECK(values[SMR_UPGRADE_EAGLE].rearm_seconds == 30);
@@ -991,17 +1056,17 @@ static void CheckConfigEditing()
     checkLayout();
 
     PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
-    PressF3();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+    ToggleSettingsFixture();
     DrawLayout();
-    ActivateSettingsId(window, tab);
+    SelectSettingsSection(window, name);
     text = DrawSettingsText();
-    CHECK(text.find(" cooldown_percent (modified)") != std::string::npos);
+    CHECK(text.find("Cooldown percent (modified)") != std::string::npos);
     CHECK(text.find("Unsaved changes") == std::string::npos);
     ActivateSettingsId(fields, reset);
     text = DrawSettingsText();
     CHECK(text.find("Unsaved changes") != std::string::npos);
-    CHECK(text.find(" cooldown_percent (modified)") == std::string::npos);
+    CHECK(text.find("Cooldown percent (modified)") == std::string::npos);
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -62.5);
     ActivateSettingsId(toolbar, save);
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -66 &&
@@ -1009,22 +1074,113 @@ static void CheckConfigEditing()
 
     ActivateSettingsId(toolbar, resetFile);
     text = DrawSettingsText();
-    CHECK(text.find("other_cooldown_percent (modified)") == std::string::npos);
+    CHECK(text.find("Other cooldown percent (modified)") == std::string::npos);
     CHECK(text.find("Unsaved changes") != std::string::npos);
     PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].other_cooldown_percent == 49);
 
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
-    ActivateSettingsId(window, tab);
+    SelectSettingsSection(window, name);
     ActivateSettingsId(toolbar, resetFile);
     appliedConfig.clear();
     ActivateSettingsId(toolbar, save);
     CHECK(appliedConfig == name && SmrLoadUpgradeConfig(values, detail, sizeof detail) &&
         values[SMR_UPGRADE_ORBITAL].other_cooldown_percent == 50);
     PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+}
+
+static void CheckSettingsDiscard()
+{
+    using namespace editorapp;
+    constexpr const char* ratesName = "exchange-rates.json";
+    constexpr const char* upgradesName = "destroyer-upgrades.json";
+    hfjson::Value rates, upgrades, saved;
+    std::string error;
+    CHECK(ReadEditableConfig(ratesName, rates, error) && ReadEditableConfig(upgradesName, upgrades, error));
+
+    ToggleSettingsFixture();
+    DrawLayout();
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID ratesPage = SettingsTabId(window, ratesName);
+    SelectSettingsSection(window, ratesName);
+    DrawLayout();
+    auto* ratesFields = SettingsChild(window, ratesPage, "Settings fields");
+    const ImGuiID rate = ImHashStr("##value", 0, ratesFields->GetID("common_samples"));
+    ActivateSettingsId(ratesFields, rate);
+    ImGui::GetIO().AddInputCharactersUTF8("125");
+    DrawLayout();
+
+    const ImGuiID upgradesPage = SettingsTabId(window, upgradesName);
+    SelectSettingsSection(window, upgradesName);
+    DrawLayout();
+    auto* upgradeFields = SettingsChild(window, upgradesPage, "Settings fields");
+    const ImGuiID orbital = ImHashStr("section", 0, upgradeFields->GetID("orbital"));
+    if (!upgradeFields->StateStorage.GetInt(orbital, 0)) ActivateSettingsId(upgradeFields, orbital);
+    const ImGuiID cooldown = ImHashStr("##value", 0, ImHashStr("cooldown_percent", 0, orbital));
+    ActivateSettingsId(upgradeFields, cooldown);
+    CHECK(ImGui::GetActiveID() == cooldown);
+    ImGui::GetIO().AddInputCharactersUTF8("-42");
+    DrawLayout();
+    CHECK(ConfigHasUnsavedChanges());
+
+    ActivateLayoutItem(window, "Back");
+    CHECK(menuScreen == MenuScreen::Config && ConfigExitPending() && modalShown);
+    const auto prompt = DrawSettingsText();
+    const auto list = prompt.find("Unsaved changes in:");
+    CHECK(list != std::string::npos && prompt.find("Destroyer Upgrades", list) != std::string::npos &&
+        prompt.find("Exchange Rates", list) != std::string::npos);
+    ActivateLayoutItem(ImGui::FindWindowByName("Discard unsaved changes?"), "Keep editing");
+    CHECK(menuScreen == MenuScreen::Config && !ConfigExitPending() && ConfigHasUnsavedChanges());
+
+    SelectSettingsSection(window, ratesName);
+    DrawLayout();
+    auto* toolbar = SettingsChild(window, ratesPage, "Settings toolbar");
+    ActivateLayoutItem(toolbar, "Save this file");
+    CHECK(ReadEditableConfig(ratesName, saved, error) && saved.GetNumber("common_samples") == 125);
+    CHECK(ConfigHasUnsavedChanges());
+
+    Closed();
+    CHECK(menuScreen == MenuScreen::Config && ConfigExitPending() && modalShown);
+    DrawLayout();
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Config && !ConfigExitPending() && ConfigHasUnsavedChanges() && modalShown);
+    Opened();
+    CHECK(ConfigExitPending() && menuScreen == MenuScreen::Config);
+    DrawLayout();
+    ActivateLayoutItem(ImGui::FindWindowByName("Discard unsaved changes?"), "Discard changes");
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown && !ConfigHasUnsavedChanges());
+    CHECK(ReadEditableConfig(upgradesName, saved, error) && hfjson::Write(saved) == hfjson::Write(upgrades));
+    CHECK(ReadEditableConfig(ratesName, saved, error) && saved.GetNumber("common_samples") == 125);
+    CHECK(SaveEditableConfig(ratesName, rates, error));
+
+    ToggleSettingsFixture();
+    DrawLayout();
+    SelectSettingsSection(window, upgradesName);
+    DrawLayout();
+    upgradeFields = SettingsChild(window, upgradesPage, "Settings fields");
+    if (!upgradeFields->StateStorage.GetInt(orbital, 0)) ActivateSettingsId(upgradeFields, orbital);
+    ActivateSettingsId(upgradeFields, cooldown);
+    CHECK(ImGui::GetActiveID() == cooldown);
+    ImGui::GetIO().AddInputCharactersUTF8("-42");
+    DrawLayout();
+    CHECK(ConfigHasUnsavedChanges());
+    AdjustPanels();
+    Closed();
+    CHECK(menuScreen == MenuScreen::Config && ConfigExitPending() && modalShown);
+    DrawLayout();
+    ActivateLayoutItem(ImGui::FindWindowByName("Discard unsaved changes?"), "Keep editing");
+    CHECK(menuScreen == MenuScreen::Config && !ConfigExitPending() && ConfigHasUnsavedChanges());
+    PressEscape();
+    CHECK(ConfigExitPending());
+    DrawLayout();
+    ActivateLayoutItem(ImGui::FindWindowByName("Discard unsaved changes?"), "Discard changes");
+    CHECK(menuScreen == MenuScreen::Home && modalShown);
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+    CHECK(ReadEditableConfig(upgradesName, saved, error) && hfjson::Write(saved) == hfjson::Write(upgrades));
 }
 
 static void CheckPricePicker()
@@ -1067,15 +1223,15 @@ static void CheckPricePicker()
     for (size_t i = SMR_BUILTIN_PRICE_COUNT; i < count; ++i)
         priceChoices.push_back({keys[i], items[i].name, items[i].category});
     appliedConfig.clear();
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
     const ImGuiID tab = SettingsTabId(window, name);
-    ActivateSettingsId(window, tab);
+    SelectSettingsSection(window, name);
     DrawLayout();
     auto* toolbar = SettingsChild(window, tab, "Settings toolbar");
     const auto find = [&](const char* text) {
-        ActivateSettingsId(window, ImHashStr("Add item", 0, tab));
+        ActivateSettingsId(SettingsContent(window), ImHashStr("Add item", 0, tab));
         CHECK(!GImGui->OpenPopupStack.empty());
         auto* picker = GImGui->OpenPopupStack.back().Window;
         const auto search = picker->GetID("Find item");
@@ -1189,11 +1345,11 @@ static void CheckEquipmentConfigEditing()
     const auto previousLive = fixtureApi.get_live;
     fixtureApi.content = EquipmentCopyContent;
     fixtureApi.get_live = EquipmentSettingsLive;
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
     const ImGuiID tab = SettingsTabId(window, name);
-    ActivateSettingsId(window, tab);
+    SelectSettingsSection(window, name);
     DrawLayout();
     auto* fields = SettingsChild(window, tab, "Settings fields");
     auto* toolbar = SettingsChild(window, tab, "Settings toolbar");
@@ -1206,16 +1362,16 @@ static void CheckEquipmentConfigEditing()
     const ImGuiID plus = ImHashStr("plus", 0, tiers);
     fields->StateStorage.SetInt(plus, 1);
     DrawLayout();
-    const ImGuiID price = ImHashStr("common_samples", 0, plus);
+    const ImGuiID price = ImHashStr("###Common samples", 0, plus);
     ActivateSettingsId(fields, price);
     CHECK(ImGui::GetActiveID() == price);
     ImGui::GetIO().AddInputCharactersUTF8("7");
     DrawLayout();
     const auto plusText = DrawSettingsText();
     CHECK(plusText.find("Add tier") == std::string::npos && plusText.find("Field mappings") == std::string::npos &&
-        plusText.find("common_samples") != std::string::npos && plusText.find("rare_samples") == std::string::npos &&
-        plusText.find("super_samples") == std::string::npos && plusText.find("requisition") == std::string::npos &&
-        plusText.find("forge_credits") == std::string::npos);
+        plusText.find("Common samples") != std::string::npos && plusText.find("Rare samples") == std::string::npos &&
+        plusText.find("Super samples") == std::string::npos && plusText.find("Requisition") == std::string::npos &&
+        plusText.find("Forge Credits") == std::string::npos);
     fields->StateStorage.SetInt(tiers, 0);
     const ImGuiID weapon = rowId(weapons), tier = ImHashStr("super", 0, weapon), option = rowId(tier);
     fields->StateStorage.SetInt(weapons, 1);
@@ -1256,14 +1412,14 @@ static void CheckEquipmentConfigEditing()
     const ImGuiID overridePrice = ImHashStr("Price", 0, tier);
     fields->StateStorage.SetInt(overridePrice, 1);
     const auto superText = DrawSettingsText();
-    CHECK(superText.find("super_samples") != std::string::npos && superText.find("common_samples") == std::string::npos &&
-        superText.find("rare_samples") == std::string::npos && superText.find("requisition") == std::string::npos &&
-        superText.find("forge_credits") == std::string::npos);
+    CHECK(superText.find("Super samples") != std::string::npos && superText.find("Common samples") == std::string::npos &&
+        superText.find("Rare samples") == std::string::npos && superText.find("Requisition") == std::string::npos &&
+        superText.find("Forge Credits") == std::string::npos);
     fields->StateStorage.SetInt(overridePrice, 0);
     fields->StateStorage.SetInt(option, 1);
     DrawLayout();
     const ImGuiID description = ImHashStr("##description", 0, option);
-    ActivateSettingsId(fields, description);
+    ActivateScrolledInput(fields, description);
     CHECK(ImGui::GetActiveID() == description);
     ImGui::GetIO().AddInputCharactersUTF8("Editable upgrade description.");
     DrawLayout();
@@ -1290,19 +1446,19 @@ static void CheckEquipmentConfigEditing()
     fields->StateStorage.SetInt(targets, 0);
     const ImGuiID pistolEdit = rowId(pistolOption);
     fields->StateStorage.SetInt(pistolEdit, 1);
-    CHECK(DrawSettingsText().find("Value Current: 277") != std::string::npos);
+    CHECK(DrawSettingsText().find("Current: 277") != std::string::npos);
     DrawLayout();
     ImGui::SetScrollY(fields, fields->ScrollMax.y);
     const auto selectField = [&](const char* path) {
-        ActivateSettingsId(fields, ImHashStr("Field path", 0, pistolEdit));
+        ActivateSettingsId(fields, ImHashStr("###Field path", 0, pistolEdit));
         CHECK(!GImGui->OpenPopupStack.empty());
         ActivateLayoutItem(GImGui->OpenPopupStack.back().Window, path);
         CHECK(GImGui->OpenPopupStack.empty());
     };
     selectField("damage.durable_damage");
-    CHECK(DrawSettingsText().find("Value Current: 0") != std::string::npos);
+    CHECK(DrawSettingsText().find("Current: 0") != std::string::npos);
     selectField("damage.armor_penetration.0");
-    CHECK(DrawSettingsText().find("Value Current: unavailable") != std::string::npos);
+    CHECK(DrawSettingsText().find("Current: unavailable") != std::string::npos);
 
     ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
     CHECK(ReadEditableConfig(name, fixture, error) &&
@@ -1344,11 +1500,11 @@ static void CheckInheritedEffectEditing()
     };
     followUp().At("delay_ms") = hfjson::Value{};
     CHECK(SaveEditableConfig(name, config, error));
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
     const ImGuiID tab = SettingsTabId(window, name);
-    ActivateSettingsId(window, tab);
+    SelectSettingsSection(window, name);
     DrawLayout();
     ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
     ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
@@ -1368,7 +1524,7 @@ static void CheckInheritedEffectEditing()
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error));
     CHECK(followUp().GetNumber("delay_ms") == 3250);
-    ActivateSettingsId(fields, ImHashStr("##reset-setting", 0, row));
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, row));
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) && followUp().GetNumber("delay_ms") == 2000);
     PressSettingsEscape();
@@ -1382,11 +1538,11 @@ static void CheckCustomConfigReset()
     std::string error;
     CHECK(hfjson::Parse(R"({"test-mod":{"weapons":{"rifle":12,"pistol":30}}})", &config, &error));
     CHECK(SaveEditableConfig(name, config, error));
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
     const ImGuiID tab = SettingsTabId(window, name);
-    ActivateSettingsId(window, tab);
+    SelectSettingsSection(window, name);
     DrawLayout();
     ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
     ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
@@ -1394,8 +1550,8 @@ static void CheckCustomConfigReset()
     const ImGuiID weapons = ImHashStr("section", 0, ImHashStr("weapons", 0, mod));
     ActivateSettingsId(fields, mod);
     ActivateSettingsId(fields, weapons);
-    CHECK(DrawSettingsText().find("rifle (custom)") != std::string::npos);
-    ActivateSettingsId(fields, ImHashStr("##reset-setting", 0, ImHashStr("rifle", 0, weapons)));
+    CHECK(DrawSettingsText().find("Rifle (custom)") != std::string::npos);
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, ImHashStr("rifle", 0, weapons)));
     const ImGuiID save = toolbar->GetID("Save this file");
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error));
@@ -1406,7 +1562,7 @@ static void CheckCustomConfigReset()
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) && config.members.empty());
     PressSettingsEscape();
-    CHECK(editorapp::settingsScreen == editorapp::SettingsScreen::Closed && !modalShown);
+    CHECK(editorapp::menuScreen == editorapp::MenuScreen::Closed && !modalShown);
 }
 
 static unsigned DrawOverlayVertices(ImU32* firstColor = nullptr)
@@ -1453,12 +1609,11 @@ static void CheckAutoStimOverlay()
     editorapp::shopOpen = true;
     CHECK(!editorapp::NoticeShown());
     editorapp::shopOpen = false;
-    editorapp::exchangeOpen = true;
+    editorapp::menuScreen = editorapp::MenuScreen::Exchange;
     CHECK(!editorapp::NoticeShown());
-    editorapp::exchangeOpen = false;
-    editorapp::settingsScreen = editorapp::SettingsScreen::Config;
+    editorapp::menuScreen = editorapp::MenuScreen::Config;
     CHECK(!editorapp::NoticeShown());
-    editorapp::settingsScreen = editorapp::SettingsScreen::Closed;
+    editorapp::menuScreen = editorapp::MenuScreen::Closed;
     fixtureState = HF_STATE_SHIP;
     editorapp::Tick();
     CHECK(!editorapp::NoticeShown() && DrawOverlayVertices() == hiddenVertices);
@@ -1474,17 +1629,16 @@ static void CheckLayoutScreen()
 {
     using editorapp::PositionIndex;
     using editorapp::PositionPanel;
-    using editorapp::SettingsScreen;
-    using editorapp::settingsScreen;
+    using editorapp::MenuScreen;
+    using editorapp::menuScreen;
     auto& positions = editorapp::panelPositions;
-    editorapp::layoutKeyDown = FixtureF3;
     /* Checkout stays hidden while either settings screen holds input. */
     pickerOpen = requested = true;
     editorapp::Tick();
     CHECK(editorapp::shopOpen && modalShown);
     const int heldSince = modalChanges;
-    PressF3();
-    CHECK(settingsScreen == SettingsScreen::Config && editorapp::shopOpen && modalShown);
+    ToggleSettingsFixture();
+    CHECK(menuScreen == MenuScreen::Config && editorapp::shopOpen && modalShown);
     AdjustPanels();
     DrawLayout();
     CHECK(ImGui::FindWindowByName("###layout-checkout")->Active &&
@@ -1492,36 +1646,34 @@ static void CheckLayoutScreen()
     checkoutComplete = true; /* a purchase finishing under the screen readies only after it closes */
     editorapp::Tick();
     CHECK(editorapp::shopOpen && !automaticReady);
-    PressF3();
-    CHECK(settingsScreen == SettingsScreen::Config && editorapp::shopOpen && !automaticReady && modalChanges == heldSince);
-    PressF3();
-    CHECK(settingsScreen == SettingsScreen::Closed && !editorapp::shopOpen && !modalShown && automaticReady);
+    ToggleSettingsFixture();
+    CHECK(menuScreen == MenuScreen::Config && editorapp::shopOpen && !automaticReady && modalChanges == heldSince);
+    ToggleSettingsFixture();
+    CHECK(menuScreen == MenuScreen::Closed && !editorapp::shopOpen && !modalShown && automaticReady);
     requested = true;
     editorapp::Tick();
-    PressF3();
+    ToggleSettingsFixture();
     AdjustPanels();
     DrawLayout();
     PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Config && editorapp::shopOpen && modalShown);
+    CHECK(menuScreen == MenuScreen::Config && editorapp::shopOpen && modalShown);
     PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Closed && modalShown);
+    CHECK(menuScreen == MenuScreen::Closed && modalShown);
     CHECK(editorapp::shopOpen && ImGui::FindWindowByName("Spend My Resources")->Active);
     pickerOpen = false;
     editorapp::Tick();
     CHECK(!editorapp::shopOpen && !modalShown);
     const ImVec2 cost = positions[PositionIndex(PositionPanel::LoadoutCost)].position;
     CHECK(!positions[PositionIndex(PositionPanel::Checkout)].hasPosition &&
-        !positions[PositionIndex(PositionPanel::Exchange)].hasPosition &&
         !positions[PositionIndex(PositionPanel::KillReward)].hasPosition && cost.x == 180 && cost.y == 90);
 
-    PressF3();
-    CHECK(settingsScreen == SettingsScreen::Config && modalShown && !editorapp::NoticeShown());
+    ToggleSettingsFixture();
+    CHECK(menuScreen == MenuScreen::Config && modalShown && !editorapp::NoticeShown());
     AdjustPanels();
     DrawLayout();
     DrawLayout();
     const char* previews[] = {
-        "###layout-checkout", "###layout-exchange", "###layout-loadout-cost", "###layout-kill-reward",
-        "###layout-auto-stim"
+        "###layout-checkout", "###layout-loadout-cost", "###layout-kill-reward", "###layout-auto-stim"
     };
     for (const char* name : previews)
     {
@@ -1548,29 +1700,11 @@ static void CheckLayoutScreen()
     DrawLayout();
     CHECK(stimPreview->Pos.x == stimFrom.x - 100 && stimPreview->Pos.y == stimFrom.y - 60);
 
-    /* Drag the exchange preview by its body. */
-    ImGuiWindow* exchange = ImGui::FindWindowByName("###layout-exchange");
-    const ImVec2 from = exchange->Pos;
-    const ImVec2 grab(from.x + 24, from.y + exchange->Size.y - 12);
-    io.AddMousePosEvent(grab.x, grab.y);
-    DrawLayout();
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    DrawLayout();
-    io.AddMousePosEvent(grab.x - 200, grab.y + 60);
-    DrawLayout();
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    DrawLayout();
-    CHECK(exchange->Pos.x == from.x - 200 && exchange->Pos.y == from.y + 60);
-
-    PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Config && modalShown);
-    PressSettingsEscape();
-    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+    editorapp::Closed();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
     for (auto& position : positions) position = {};
     editorapp::panelPositionsLoaded = false;
     editorapp::LoadPanelPositions();
-    const auto& saved = positions[PositionIndex(PositionPanel::Exchange)];
-    CHECK(saved.hasPosition && saved.position.x == from.x - 200 && saved.position.y == from.y + 60);
     const auto& stimSaved = positions[PositionIndex(PositionPanel::AutoStim)];
     CHECK(stimSaved.hasPosition && stimSaved.position.x == stimFrom.x - 100 &&
         stimSaved.position.y == stimFrom.y - 60);
@@ -1579,22 +1713,11 @@ static void CheckLayoutScreen()
         !positions[PositionIndex(PositionPanel::KillReward)].hasPosition &&
         positions[PositionIndex(PositionPanel::LoadoutCost)].position.x == 180);
 
-    /* The real exchange opens where its preview was left, and settings can cover it. */
+    /* Reopening after layout editing returns to the menu home. */
     editorapp::Opened();
-    for (int i = 0; i < 2; ++i)
-    {
-        ImGui::NewFrame();
-        editorapp::Frame(nullptr, 1280, 720, 1.0f / 60);
-        ImGui::Render();
-    }
-    const ImGuiWindow* real = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
-    CHECK(real->Pos.x == saved.position.x && real->Pos.y == saved.position.y);
-    windowClosed = false;
-    PressF3();
-    CHECK(windowClosed && !editorapp::exchangeOpen && settingsScreen == SettingsScreen::Config && modalShown);
-    DrawLayout();
-    PressF3();
-    CHECK(settingsScreen == SettingsScreen::Closed && !modalShown);
+    CHECK(menuScreen == MenuScreen::Home && modalShown);
+    editorapp::Closed();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
 }
 
 static void STDMETHODCALLTYPE ExecuteTestLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists)
@@ -1735,7 +1858,8 @@ static int CurrencyIndexForUv(const ImVec2& uv)
 
 static ImGuiWindow* PanelWindow();
 
-static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool exchange = false)
+static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool exchange = false,
+    bool settings = false, bool completeExchangeIcons = true)
 {
     const UINT width = static_cast<UINT>(ImGui::GetIO().DisplaySize.x);
     const UINT height = static_cast<UINT>(ImGui::GetIO().DisplaySize.y);
@@ -1769,7 +1893,7 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     context->OMSetRenderTargets(1, &view, nullptr);
     context->ClearRenderTargetView(view, background);
     ImGui_ImplDX11_NewFrame();
-    if (exchange)
+    if (exchange || settings)
     {
         ImGui::NewFrame();
         editorapp::Frame(nullptr, static_cast<float>(width), static_cast<float>(height), 1.0f / 60);
@@ -1777,18 +1901,20 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     }
     else Draw();
     CHECK(ImGui::GetDrawData()->TotalVtxCount > 0);
-    const bool purchase = !exchange && editorapp::checkoutPanel == editorapp::CheckoutPanel::Purchase;
+    const bool purchase = !exchange && !settings && editorapp::checkoutPanel == editorapp::CheckoutPanel::Purchase;
     const ImGuiTable* invoice = purchase ? ImGui::TableFindByID(PanelWindow()->GetID("Invoice")) : nullptr;
     CHECK(!purchase || invoice);
     const icons::Icon* requisitionIcon = icons::Find(icons::MOD, editorapp::kCurrencyIcons[REQUISITION_SLIPS]);
     unsigned invoiceRequisitionIndices = 0;
     float invoiceIconMinX = FLT_MAX, invoiceIconMaxX = -FLT_MAX;
     unsigned atlasIndices = 0, currencyIndices = 0, currencyByType[CURRENCY_COUNT] = {};
-    const icons::Icon* stratagemLayers[] = {
+    const icons::Icon* checkedSprites[] = {
         icons::Find(icons::STRATAGEM, kCustomIcon), icons::Find(icons::STRATAGEM_WHITE, kCustomIcon),
         icons::Find(icons::STRATAGEM, kHellbombIcon), icons::Find(icons::STRATAGEM_WHITE, kHellbombIcon),
+        icons::Find(icons::STRATAGEM, kStratagemIcon), icons::Find(icons::STRATAGEM_WHITE, kStratagemIcon),
+        icons::Find(icons::WEAPON, kEquipmentIcon),
     };
-    unsigned stratagemIndices[IM_ARRAYSIZE(stratagemLayers)] = {};
+    unsigned spriteIndices[IM_ARRAYSIZE(checkedSprites)] = {};
     const ImDrawData& data = *ImGui::GetDrawData();
     for (const ImDrawList* list : data.CmdLists)
         for (const ImDrawCmd& command : list->CmdBuffer)
@@ -1813,35 +1939,49 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
                             invoiceIconMaxX = std::max(invoiceIconMaxX, point.pos.x);
                         }
                     }
-                    for (size_t layer = 0; layer < IM_ARRAYSIZE(stratagemLayers); ++layer)
-                        if (const auto* icon = stratagemLayers[layer]; icon &&
+                    for (size_t sprite = 0; sprite < IM_ARRAYSIZE(checkedSprites); ++sprite)
+                        if (const auto* icon = checkedSprites[sprite]; icon &&
                             uv.x >= icon->uv0.x && uv.x <= icon->uv1.x && uv.y >= icon->uv0.y && uv.y <= icon->uv1.y)
-                            ++stratagemIndices[layer];
+                            ++spriteIndices[sprite];
                 }
             }
     if (purchase && requisitionIcon)
         CHECK(invoiceRequisitionIndices == 18 && std::abs(invoiceIconMaxX - invoiceIconMinX) < 0.5f);
-    if (exchange)
+    if (settings)
+        CHECK(atlasIndices == 0);
+    else if (exchange)
     {
         /* Each currency draws in the wallet row and the give and receive tiles: 3 quads of 6 indices. */
         for (size_t i = 0; i < CURRENCY_COUNT; ++i)
-            if (icons::Find(icons::MOD, editorapp::kCurrencyIcons[i])) CHECK(currencyByType[i] >= 18);
+            if (completeExchangeIcons && icons::Find(icons::MOD, editorapp::kCurrencyIcons[i]))
+                CHECK(currencyByType[i] >= 18);
     }
     else
     {
-        const bool destroyer = editorapp::checkoutPanel == editorapp::CheckoutPanel::Destroyer;
-        const unsigned expectedIcons = destroyer ? (4 + 4 + 1) * 2 :
-            editorapp::checkoutPanel == editorapp::CheckoutPanel::Helldiver ? 7 : 0;
-        const unsigned expectedGameIndices = (expectGameIcons ? expectedIcons * 6u : 0) + (destroyer ? 24u : 0);
-        CHECK(stratagemIndices[0] == (destroyer ? 6u : 0) && stratagemIndices[1] == stratagemIndices[0]);
-        CHECK(stratagemIndices[2] == (destroyer ? 6u : 0) && stratagemIndices[3] == stratagemIndices[2]);
+        using editorapp::CheckoutPanel;
+        const auto panel = editorapp::checkoutPanel;
+        const bool destroyer = panel == CheckoutPanel::Destroyer;
+        const bool stratagemsTab = panel == CheckoutPanel::Stratagems;
+        const bool equipmentTab = panel == CheckoutPanel::Equipment;
+        unsigned expectedIcons = 0;
+        if (destroyer) expectedIcons = expectGameIcons ? (4 + 4 + 1) * 2 + 4 : 10;
+        if (panel == CheckoutPanel::Helldiver)
+            for (const auto& perk : editorapp::kPerkIcons)
+                if (perk.sprite && icons::Find(perk.kind, perk.sprite)) ++expectedIcons;
+        if (stratagemsTab) expectedIcons = expectGameIcons ? 12 : 4;
+        if (equipmentTab) expectedIcons = 2;
+        const unsigned expectedGameIndices = expectedIcons * 6;
+        CHECK(spriteIndices[0] == (destroyer ? 6u : 0) && spriteIndices[1] == spriteIndices[0]);
+        CHECK(spriteIndices[2] == (destroyer ? 6u : 0) && spriteIndices[3] == spriteIndices[2]);
+        CHECK(spriteIndices[4] == (destroyer ? 18u : stratagemsTab ? 12u : 0) && spriteIndices[5] == spriteIndices[4]);
+        CHECK(spriteIndices[6] == (equipmentTab ? 12u : 0));
         if (atlasIndices - currencyIndices != expectedGameIndices)
             printf("Game icon atlas indices: %u (expected %u)\n", atlasIndices - currencyIndices, expectedGameIndices);
         CHECK(atlasIndices - currencyIndices == expectedGameIndices);
-        if (editorapp::checkoutPanel == editorapp::CheckoutPanel::Destroyer)
+        if (destroyer)
             for (size_t i : editorapp::kUpgradeCurrencies)
                 if (icons::Find(icons::MOD, editorapp::kCurrencyIcons[i])) CHECK(currencyByType[i] >= 6);
-        if (editorapp::checkoutPanel == editorapp::CheckoutPanel::Helldiver &&
+        if (panel == CheckoutPanel::Helldiver &&
             icons::Find(icons::MOD, editorapp::kCurrencyIcons[SUPER_SAMPLES]))
             CHECK(currencyByType[SUPER_SAMPLES] >= 6);
     }
@@ -1879,6 +2019,157 @@ static void SaveFrontendScreenshot(const char* path, bool expectGameIcons, bool 
     view->Release();
     target->Release();
     ImGui_ImplDX11_Shutdown();
+}
+
+static void CheckSettingsLayout(const char* screenshot)
+{
+    using namespace editorapp;
+    const std::wstring path = panelPositionsPath;
+    std::string oldSettings, error;
+    CHECK(hfjson::ReadFile(path, &oldSettings, &error));
+    CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"scale_percent\":150,\"font\":\"Verdana\",\"font_size_px\":30}"));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    auto& io = ImGui::GetIO();
+    const ImVec2 original = io.DisplaySize;
+    const ImVec2 sizes[] = {{1280, 720}, {800, 600}, {1920, 1080}};
+    for (const ImVec2 size : sizes)
+    {
+        io.DisplaySize = size;
+        ToggleSettingsFixture();
+        DrawLayout();
+        DrawLayout();
+        DrawLayout();
+        auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+        auto* navigation = SettingsPane(window, "Settings navigation");
+        auto* content = SettingsContent(window);
+        CHECK(window->Pos.x >= 0 && window->Pos.y >= 0 &&
+            window->Pos.x + window->Size.x <= size.x && window->Pos.y + window->Size.y <= size.y);
+        CHECK(navigation->Pos.x + navigation->Size.x <= content->Pos.x && content->Size.x > 0 && content->Size.y > 0);
+        CHECK(navigation->ContentSize.x <= navigation->InnerRect.GetWidth() + 1);
+        if (content->ContentSize.x > content->InnerRect.GetWidth() + 1)
+            printf("Display overflow at %.0fx%.0f: content %.1f, inner %.1f, layout button text %.1f\n",
+                size.x, size.y, content->ContentSize.x, content->InnerRect.GetWidth(),
+                ImGui::CalcTextSize("Adjust panel positions").x);
+        CHECK(content->ContentSize.x <= content->InnerRect.GetWidth() + 1);
+        if (screenshot && size.x == 1280)
+        {
+            const auto file = std::string(screenshot) + ".settings-display.bmp";
+            SaveFrontendScreenshot(file.c_str(), false, false, true);
+        }
+
+        for (const char* section : {"ui-layout.json", "hosting"})
+        {
+            SelectSettingsSection(window, section);
+            DrawLayout();
+            DrawLayout();
+            if (content->ContentSize.x > content->InnerRect.GetWidth() + 1)
+                printf("%s overflow at %.0fx%.0f: content %.1f, inner %.1f\n",
+                    section, size.x, size.y, content->ContentSize.x, content->InnerRect.GetWidth());
+            CHECK(content->ContentSize.x <= content->InnerRect.GetWidth() + 1);
+        }
+        constexpr const char* name = "destroyer-upgrades.json";
+        const ImGuiID page = SettingsTabId(window, name);
+        SelectSettingsSection(window, name);
+        CHECK(navigation->NavRectRel[ImGuiNavLayer_Main].GetHeight() >= 24);
+        DrawLayout();
+        auto* fields = SettingsChild(window, page, "Settings fields");
+        const ImGuiID orbital = ImHashStr("section", 0, fields->GetID("orbital"));
+        if (!fields->StateStorage.GetInt(orbital, 0)) ActivateSettingsId(fields, orbital);
+        DrawLayout();
+        auto* toolbar = SettingsChild(window, page, "Settings toolbar");
+        CHECK(toolbar->ContentSize.x <= toolbar->InnerRect.GetWidth() + 1);
+        CHECK(fields->ContentSize.x <= fields->InnerRect.GetWidth() + 1);
+        if (screenshot && size.x == 1280)
+        {
+            const auto file = std::string(screenshot) + ".settings-config.bmp";
+            SaveFrontendScreenshot(file.c_str(), false, false, true);
+        }
+        const float navigationHeight = navigation->ContentSize.y;
+        const ImGuiID cooldown = ImHashStr("##value", 0, ImHashStr("cooldown_percent", 0, orbital));
+        ActivateScrolledInput(fields, cooldown);
+        ImGui::GetIO().AddInputCharactersUTF8("-42");
+        DrawLayout();
+        DrawLayout();
+        CHECK(ConfigHasUnsavedChanges() && navigation->ContentSize.y == navigationHeight);
+        if (size.x == 800)
+        {
+            const auto dirtyText = DrawSettingsText();
+            const auto start = dirtyText.find("Destroyer");
+            const auto marker = dirtyText.find('*', start);
+            const auto next = dirtyText.find("Equipment", start);
+            CHECK(start != std::string::npos && marker != std::string::npos && next != std::string::npos && marker < next);
+            const auto last = dirtyText.find_last_not_of(" \t", marker - 1);
+            CHECK(last != std::string::npos && dirtyText[last] != '\r' && dirtyText[last] != '\n');
+        }
+
+        for (const char* section : {"equipment-upgrades.json", "exchange-rates.json", "helldiver-upgrades.json",
+                 "kill-rewards.json", "modded-content.json", "prices.json", "stratagem-upgrades.json"})
+        {
+            const ImGuiID sectionPage = SettingsTabId(window, section);
+            SelectSettingsSection(window, section);
+            DrawLayout();
+            CHECK(content->Scroll.y == 0);
+            DrawLayout();
+            auto* sectionFields = SettingsChild(window, sectionPage, "Settings fields");
+            auto* sectionToolbar = SettingsChild(window, sectionPage, "Settings toolbar");
+            ImGuiID equipmentDescription = 0;
+            if (!strcmp(section, "equipment-upgrades.json"))
+            {
+                const auto row = [](ImGuiID parent) {
+                    constexpr int index = 0;
+                    return ImHashStr("row", 0, ImHashData(&index, sizeof index, parent));
+                };
+                const ImGuiID weapons = sectionFields->GetID("Weapon upgrades");
+                const ImGuiID weapon = row(weapons);
+                const ImGuiID tier = ImHashStr("super", 0, weapon);
+                const ImGuiID option = row(tier);
+                equipmentDescription = ImHashStr("##description", 0, option);
+                for (const ImGuiID id : {weapons, weapon, tier, option, row(option)})
+                    sectionFields->StateStorage.SetInt(id, 1);
+                DrawLayout();
+                DrawLayout();
+            }
+            if (!strcmp(section, "stratagem-upgrades.json"))
+            {
+                ImGuiID node = sectionFields->ID;
+                for (const char* key : {"elite", "effects", "EXO-49 Emancipator Exosuit", "up_armored"})
+                {
+                    node = ImHashStr("section", 0, ImHashStr(key, 0, node));
+                    sectionFields->StateStorage.SetInt(node, 1);
+                }
+                DrawLayout();
+                DrawLayout();
+            }
+            ImGui::SetScrollY(content, content->ScrollMax.y);
+            DrawLayout();
+            DrawLayout();
+            CHECK(!sectionFields->SkipItems && sectionFields->Size.y >= UiPixels(140) - 1);
+            if (equipmentDescription && size.x == 800)
+            {
+                ActivateScrolledInput(sectionFields, equipmentDescription);
+                if (screenshot)
+                {
+                    const auto file = std::string(screenshot) + ".settings-equipment.bmp";
+                    SaveFrontendScreenshot(file.c_str(), false, false, true);
+                }
+            }
+            if (content->ContentSize.x > content->InnerRect.GetWidth() + 1 ||
+                sectionFields->ContentSize.x > sectionFields->InnerRect.GetWidth() + 1)
+                printf("%s overflow at %.0fx%.0f: content %.1f/%.1f, fields %.1f/%.1f\n",
+                    section, size.x, size.y, content->ContentSize.x, content->InnerRect.GetWidth(),
+                    sectionFields->ContentSize.x, sectionFields->InnerRect.GetWidth());
+            CHECK(content->ContentSize.x <= content->InnerRect.GetWidth() + 1);
+            CHECK(sectionToolbar->ContentSize.x <= sectionToolbar->InnerRect.GetWidth() + 1);
+            CHECK(sectionFields->ContentSize.x <= sectionFields->InnerRect.GetWidth() + 1);
+        }
+        PressSettingsEscape();
+        CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+    }
+    io.DisplaySize = original;
+    CHECK(hfjson::WriteAtomically(path, oldSettings));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
 }
 
 static void SaveCheckoutTabScreenshot(const char* base, const char* suffix, bool expectGameIcons)
@@ -1930,55 +2221,132 @@ static void ToggleUpgradeStats(int equipmentTier = -1)
 
 static ImRect PressExchangeButton(const char* label, const char* scope = nullptr)
 {
-    ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
-    CHECK(window);
-    ImGui::NewFrame();
+    ImGuiWindow* root = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
+    ImGuiWindow* window = SettingsPane(root, "Exchange trade");
+    BeginFrontendFrame();
     const ImGuiID id = scope ? ImHashStr(label, 0, window->GetID(scope)) : window->GetID(label);
     GImGui->NavWindow = window;
     GImGui->NavId = GImGui->NavActivateId = GImGui->NavActivateDownId = id;
     GImGui->NavInputSource = ImGuiInputSource_Keyboard;
-    editorapp::Frame(nullptr, 1280, 720, 1.0f / 60);
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Frame(nullptr, size.x, size.y, 1.0f / 60);
     ImGui::Render();
     return window->NavRectRel[ImGuiNavLayer_Main];
 }
 
+static std::string ExchangeText()
+{
+    BeginFrontendFrame();
+    ImGui::LogToBuffer();
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Frame(nullptr, size.x, size.y, 1.0f / 60);
+    const std::string text = GImGui->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::Render();
+    return text;
+}
+
 static void CheckExchangeText(const char* first, const char* second = nullptr, const char* third = nullptr)
 {
-    ImGui::NewFrame();
-    ImGui::LogToBuffer();
-    editorapp::Frame(nullptr, 1280, 720, 1.0f / 60);
+    const std::string text = ExchangeText();
     for (const char* expected : {first, second, third})
     {
         if (!expected) continue;
-        if (!strstr(GImGui->LogBuffer.c_str(), expected))
-            printf("Missing exchange text: %s\nDisplayed:\n%s\n", expected, GImGui->LogBuffer.c_str());
-        CHECK(strstr(GImGui->LogBuffer.c_str(), expected));
+        if (text.find(expected) == std::string::npos)
+            printf("Missing exchange text: %s\nDisplayed:\n%s\n", expected, text.c_str());
+        CHECK(text.find(expected) != std::string::npos);
     }
-    ImGui::LogFinish();
-    ImGui::Render();
 }
 
 static void DrawExchange()
 {
     BeginFrontendFrame();
-    editorapp::Frame(nullptr, 1280, 720, 1.0f / 60);
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Frame(nullptr, size.x, size.y, 1.0f / 60);
     ImGui::Render();
+}
+
+static void ReplaceExchangeBatches(const char* value)
+{
+    auto* root = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
+    auto* trade = SettingsPane(root, "Exchange trade");
+    const ImGuiID input = ImHashStr("", 0, trade->GetID("###exchange-batches"));
+    ActivateSettingsId(trade, input);
+    CHECK(ImGui::GetActiveID() == input);
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    DrawExchange();
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    DrawExchange();
+    io.AddInputCharactersUTF8(value);
+    DrawExchange();
+}
+
+static void CheckMenuNavigation()
+{
+    using namespace editorapp;
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+    Opened();
+    CHECK(menuScreen == MenuScreen::Home && modalShown && !NoticeShown());
+    DrawLayout();
+    ImGuiWindow* home = ImGui::FindWindowByName("Spend My Resources - Main Menu");
+    CHECK(home && home->Active);
+    const ImVec2 menuSize = home->Size, menuPos = home->Pos;
+    ActivateLayoutItem(home, "Currency Exchange");
+    const ImRect exchangeOption = home->NavRectRel[ImGuiNavLayer_Main];
+    CHECK(menuScreen == MenuScreen::Exchange && modalShown);
+    DrawExchange();
+    ImGuiWindow* exchange = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
+    CHECK(exchange && exchange->Active && exchange->Size.x == menuSize.x && exchange->Size.y == menuSize.y &&
+        exchange->Pos.x == menuPos.x && exchange->Pos.y == menuPos.y);
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Home && modalShown);
+    DrawLayout();
+    ActivateLayoutItem(home, "Settings");
+    const ImRect settingsOption = home->NavRectRel[ImGuiNavLayer_Main];
+    CHECK(settingsOption.Min.y > exchangeOption.Max.y && menuScreen == MenuScreen::Config);
+    DrawLayout();
+    ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
+    CHECK(settings && settings->Active && settings->Size.x == menuSize.x && settings->Size.y == menuSize.y);
+    ActivateLayoutItem(settings, "Back");
+    CHECK(menuScreen == MenuScreen::Home && modalShown);
+    DrawLayout();
+    ActivateLayoutItem(home, "Settings");
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Home && modalShown);
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+
+    fixtureState = HF_STATE_MISSION;
+    CHECK(CanOpenOverlay(&fixtureApi, nullptr));
+    OpenMenuPage("Currency Exchange");
+    DrawExchange();
+    const int trades = exchangeCalls;
+    PressExchangeButton("Exchange");
+    CHECK(exchangeCalls == trades);
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Home && modalShown);
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+    fixtureState = HF_STATE_SHIP;
 }
 
 static void CheckHostSharing()
 {
     using namespace editorapp;
-    layoutKeyDown = FixtureF3;
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
     CHECK(settings && settings->Active && !sharingEnabled);
-    ActivateLayoutItem(settings, "Share gameplay settings when hosting");
+    SelectSettingsSection(settings, "hosting");
+    ActivateLayoutItem(SettingsContent(settings), "###host-sharing");
     CHECK(sharingEnabled);
     panelPositionsLoaded = false;
     LoadPanelPositions();
     CHECK(sharingEnabled);
-    ActivateLayoutItem(settings, "Share gameplay settings when hosting");
+    ActivateLayoutItem(SettingsContent(settings), "###host-sharing");
     CHECK(!sharingEnabled);
     panelPositionsLoaded = false;
     LoadPanelPositions();
@@ -1989,17 +2357,18 @@ static void CheckHostSharing()
 static void CheckUiScale()
 {
     using namespace editorapp;
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
     CHECK(settings && settings->Active);
     const ImFont* baseFont = ImGui::GetIO().FontDefault;
     CHECK(baseFont && settings->FontRefSize == 14.0f);
     const float baseSpacing = ImGui::GetStyle().ItemSpacing.x;
-    CHECK(std::any_of(settings->DrawList->VtxBuffer.begin(), settings->DrawList->VtxBuffer.end(),
+    auto* content = SettingsContent(settings);
+    CHECK(std::any_of(content->DrawList->VtxBuffer.begin(), content->DrawList->VtxBuffer.end(),
         [](const ImDrawVert& vertex) { return vertex.col == kAccentText; }));
 
-    ActivateLayoutItem(settings, "+5%##UiSize");
+    ActivateLayoutItem(content, "+5%##UiSize");
     DrawLayout();
     CHECK(ImGui::GetIO().FontDefault == baseFont && settings->FontRefSize == 14.0f);
     AdjustPanels();
@@ -2026,36 +2395,36 @@ static void CheckUiScale()
     std::string text, why;
     hfjson::Value saved;
     CHECK(hfjson::ReadFile(path, &text, &why) && hfjson::Parse(text, &saved, &why));
-    CHECK(saved.GetNumber("scale_percent", 0) == 150 && saved.Find("exchange") && saved.Find("auto_stim"));
+    CHECK(saved.GetNumber("scale_percent", 0) == 150 && !saved.Find("exchange") && saved.Find("auto_stim"));
     panelPositionsLoaded = false;
     LoadPanelPositions();
-    Opened();
+    OpenMenuPage("Currency Exchange");
     for (int i = 0; i < 3; ++i) DrawExchange();
     const ImGuiWindow* exchange = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
     CHECK(exchange && exchange->Active && exchange->FontRefSize == 20.0f);
     CHECK(exchange->Pos.x + exchange->Size.x <= 1280 && exchange->Pos.y + exchange->Size.y <= 720);
     Closed();
 
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
-    ActivateLayoutItem(settings, "Reset##UiSize");
+    ActivateLayoutItem(SettingsContent(settings), "Reset##UiSize");
     DrawLayout();
     CHECK(UiScale() == 1.2f && settings->FontRefSize == 16.0f);
-    ActivateLayoutItem(settings, "-5%##UiSize");
+    ActivateLayoutItem(SettingsContent(settings), "-5%##UiSize");
     DrawLayout();
     CHECK(UiScale() == 1.15f && settings->FontRefSize == 15.0f);
-    for (int i = 0; i < 7; ++i) ActivateLayoutItem(settings, "-5%##UiSize");
+    for (int i = 0; i < 7; ++i) ActivateLayoutItem(SettingsContent(settings), "-5%##UiSize");
     DrawLayout();
     CHECK(UiScale() == 0.8f && settings->FontRefSize == 11.0f);
 
     panelPositionsPath.clear();
     fixtureLog.clear();
-    ActivateLayoutItem(settings, "+5%##UiSize");
+    ActivateLayoutItem(SettingsContent(settings), "+5%##UiSize");
     DrawLayout();
     CHECK(UiScale() == 0.8f && settings->FontRefSize == 11.0f &&
         fixtureLog.find("LOCALAPPDATA is unavailable") != std::string::npos);
     panelPositionsPath = path;
-    PressF3();
+    ToggleSettingsFixture();
 
     saved.At("scale_percent") = hfjson::Value::MakeNumber(103, true);
     CHECK(hfjson::WriteAtomically(path, hfjson::Write(saved)));
@@ -2066,8 +2435,9 @@ static void CheckUiScale()
 
 static void EnterFontSize(ImGuiWindow* settings, const char* text)
 {
-    ActivateLayoutItem(settings, "Font size (px)");
-    CHECK(ImGui::GetActiveID() == settings->GetID("Font size (px)"));
+    auto* content = SettingsContent(settings);
+    ActivateLayoutItem(content, "Font size (px)");
+    CHECK(ImGui::GetActiveID() == content->GetID("Font size (px)"));
     ImGuiIO& io = ImGui::GetIO();
     const ImFont* before = io.FontDefault;
     io.AddInputCharactersUTF8(text);
@@ -2082,7 +2452,7 @@ static void EnterFontSize(ImGuiWindow* settings, const char* text)
 static void CheckUiFontSize(ImGuiWindow* settings)
 {
     using namespace editorapp;
-    ActivateLayoutItem(settings, "Match UI size");
+    ActivateLayoutItem(SettingsContent(settings), "Match UI size");
     const ImVec2 windowSize = settings->Size;
     const float scale = UiScale();
     EnterFontSize(settings, "8");
@@ -2105,7 +2475,7 @@ static void CheckUiFontSize(ImGuiWindow* settings)
 static void CheckUiFont()
 {
     using namespace editorapp;
-    PressF3();
+    ToggleSettingsFixture();
     DrawLayout();
     ImGuiWindow* settings = ImGui::FindWindowByName("Spend My Resources - Settings");
     CHECK(settings->FontRefSize == 16.0f);
@@ -2120,7 +2490,7 @@ static void CheckUiFont()
     {
         const auto& option = kUiFonts[i];
         if (GetFileAttributesW((fonts + option.file).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-        ActivateLayoutItem(settings, "Font");
+        ActivateLayoutItem(SettingsContent(settings), "Font");
         ActivateLayoutItem(ImGui::FindWindowByName("##Combo_00"), option.label);
         DrawLayout();
         const ImFont* font = ImGui::GetIO().FontDefault;
@@ -2128,7 +2498,7 @@ static void CheckUiFont()
         chosen = option.label;
     }
 
-    ActivateLayoutItem(settings, "+5%##UiSize");
+    ActivateLayoutItem(SettingsContent(settings), "+5%##UiSize");
     DrawLayout();
     CHECK(UiScale() == 1.25f && settings->FontRefSize == 30.0f);
     const std::wstring path = panelPositionsPath;
@@ -2136,7 +2506,7 @@ static void CheckUiFont()
     hfjson::Value saved;
     CHECK(hfjson::ReadFile(path, &text, &why) && hfjson::Parse(text, &saved, &why));
     CHECK(saved.GetString("font", "") == chosen && saved.GetNumber("scale_percent", 0) == 125 &&
-        saved.GetNumber("font_size_px", 0) == 30 && saved.Find("exchange_key") && saved.Find("exchange"));
+        saved.GetNumber("font_size_px", 0) == 30 && saved.Find("exchange_key") && !saved.Find("exchange"));
 
     panelPositionsLoaded = false;
     LoadPanelPositions();
@@ -2145,7 +2515,7 @@ static void CheckUiFont()
     if (strcmp(chosen, "ProggyClean") != 0)
         CHECK(strcmp(ImGui::GetIO().FontDefault->GetDebugName(), chosen) == 0);
 
-    ActivateLayoutItem(settings, "Match UI size");
+    ActivateLayoutItem(SettingsContent(settings), "Match UI size");
     DrawLayout();
     CHECK(UiScale() == 1.25f && settings->FontRefSize == 17.0f);
     CHECK(hfjson::ReadFile(path, &text, &why) && hfjson::Parse(text, &saved, &why));
@@ -2161,17 +2531,19 @@ static void CheckUiFont()
     CHECK(strcmp(kUiFonts[UiFontIndex()].label, "Verdana") == 0 && UiScale() == 1.25f &&
         fixtureLog.find("UI font is invalid") != std::string::npos);
     CHECK(settings->FontRefSize == 23.0f && fixtureLog.find("font size is invalid") != std::string::npos);
-    PressF3();
+    ToggleSettingsFixture();
 }
 
 static void CheckExchangeControls(const char* screenshot)
 {
-    ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
-    CHECK(window);
-    CheckExchangeText("Give: Requisition slips", "Receive: Common samples", "Exchange rate (one batch):");
-    const ImGuiID batches = ImHashStr("", 0, window->GetID("Batches"));
-    // The batch input sits below the currency rows in this fixed-size fixture.
-    ClickField(ImVec2(window->Pos.x + 24, window->Pos.y + 336), batches, DrawExchange);
+    ImGuiWindow* root = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
+    ImGuiWindow* window = SettingsPane(root, "Exchange trade");
+    CheckExchangeText("Give: Requisition slips", "Receive: Common samples", "Rate per batch:");
+    CheckExchangeText("Rate per batch: 50 Requisition slips = 1 Common sample", "You receive: 1 Common sample");
+    CheckExchangeText("Wallet balances:", "Requisition slips", "Forge Credits");
+    const ImGuiID batches = ImHashStr("", 0, window->GetID("###exchange-batches"));
+    ActivateSettingsId(window, batches);
+    CHECK(ImGui::GetActiveID() == batches);
     auto& io = ImGui::GetIO();
     for (ImGuiKey key : {ImGuiKey_End, ImGuiKey_Backspace})
     {
@@ -2182,7 +2554,7 @@ static void CheckExchangeControls(const char* screenshot)
     }
     io.AddInputCharacter('2');
     DrawExchange();
-    CheckExchangeText("Give 100 Receive 2");
+    CheckExchangeText("You give: 100 Requisition slips", "You receive: 2 Common samples");
     io.AddKeyEvent(ImGuiKey_Backspace, true);
     DrawExchange();
     io.AddKeyEvent(ImGuiKey_Backspace, false);
@@ -2229,21 +2601,22 @@ static void CheckExchangeControls(const char* screenshot)
             vertex.pos.y > arrowTop && vertex.pos.y < arrowBottom)
             arrowDrawn = true;
     CHECK(arrowDrawn);
-    CheckExchangeText("Give: Forge Credits", "Receive: Forge Credits", "Choose different currencies");
+    CheckExchangeText("Give: Forge Credits", "Receive: Forge Credits", "Choose different currencies.");
     PressExchangeButton("Exchange");
     CHECK(exchangeCalls == 1);
 
     exchangeAmounts[COMMON_SAMPLES] = 100;
     PressExchangeButton("##exchange-give-1");
-    CheckExchangeText("Give: Common samples", "Receive: Forge Credits", "Exchange rate (one batch):");
-    PressExchangeButton("+", "Batches");
-    CheckExchangeText("Give 100 Receive 2");
+    CheckExchangeText("Give: Common samples", "Receive: Forge Credits", "Rate per batch:");
+    PressExchangeButton("+", "###exchange-batches");
+    CheckExchangeText("You give: 100 Common samples", "You receive: 2 Forge Credits");
     PressExchangeButton("Exchange");
     CHECK(exchangeCalls == 2 && exchangeFrom == COMMON_SAMPLES && exchangeTo == FORGE_CREDITS && exchangeBatches == 2);
 
     exchangePending = true;
     PressExchangeButton("##exchange-give-0");
     PressExchangeButton("##exchange-receive-3");
+    CheckExchangeText("An exchange is being processed.");
     PressExchangeButton("Processing...");
     CHECK(exchangeCalls == 2);
     exchangePending = false;
@@ -2252,28 +2625,220 @@ static void CheckExchangeControls(const char* screenshot)
     CHECK(exchangeCalls == 3 && exchangeFrom == COMMON_SAMPLES && exchangeTo == FORGE_CREDITS && exchangeBatches == 2);
 
     exchangeAmounts[COMMON_SAMPLES] = 49;
-    CheckExchangeText("Insufficient source currency.");
+    CheckExchangeText("Not enough currency.");
     PressExchangeButton("Exchange");
     CHECK(exchangeCalls == 3);
     exchangeAmounts[COMMON_SAMPLES] = 100;
     exchangeAmounts[FORGE_CREDITS] = exchangeCaps[FORGE_CREDITS];
-    CheckExchangeText("This exchange would exceed the destination cap.");
+    CheckExchangeText("This exceeds the destination cap.");
     PressExchangeButton("Exchange");
     CHECK(exchangeCalls == 3);
     exchangeAmounts[FORGE_CREDITS] = 10;
     exchangeReady = false;
-    CheckExchangeText("unavailable");
+    CheckExchangeText("Currency balances are unavailable.");
     PressExchangeButton("Exchange");
     CHECK(exchangeCalls == 3);
     exchangeReady = true;
-    PressExchangeButton("-", "Batches");
-    PressExchangeButton("-", "Batches");
-    CheckExchangeText("Choose different currencies and a positive, valid batch count.");
+    PressExchangeButton("-", "###exchange-batches");
+    PressExchangeButton("-", "###exchange-batches");
+    CheckExchangeText("Enter a positive number of batches.");
     PressExchangeButton("Exchange");
     CHECK(exchangeCalls == 3);
-    PressExchangeButton("+", "Batches");
+    PressExchangeButton("+", "###exchange-batches");
+    ReplaceExchangeBatches("2147483647");
+    CheckExchangeText("Too many batches.");
+    PressExchangeButton("Exchange");
+    CHECK(exchangeCalls == 3);
+    ReplaceExchangeBatches("1");
+    CheckExchangeText("You give: 50 Common samples");
     editorapp::Closed();
-    editorapp::Opened();
+    OpenMenuPage("Currency Exchange");
+    CheckExchangeText("Give: Common samples", "Receive: Forge Credits");
+}
+
+static ImRect ExchangeItemRect(ImGuiWindow* trade, ImGuiID id)
+{
+    BeginFrontendFrame();
+    GImGui->NavWindow = trade;
+    GImGui->NavId = id;
+    GImGui->NavActivateId = GImGui->NavActivateDownId = GImGui->NavActivatePressedId = 0;
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Frame(nullptr, size.x, size.y, 1.0f / 60);
+    CHECK(GImGui->NavIdIsAlive);
+    const ImRect local = trade->NavRectRel[ImGuiNavLayer_Main];
+    ImGui::Render();
+    const ImVec2 origin = trade->DC.CursorStartPos;
+    return ImRect(ImVec2(local.Min.x + origin.x, local.Min.y + origin.y),
+        ImVec2(local.Max.x + origin.x, local.Max.y + origin.y));
+}
+
+static ImRect ScrollExchangeItemIntoView(ImGuiWindow* trade, ImGuiID id)
+{
+    ImRect item = ExchangeItemRect(trade, id);
+    const ImRect clip = trade->InnerClipRect;
+    if (item.Min.y < clip.Min.y || item.Max.y > clip.Max.y)
+    {
+        const float delta = item.Min.y < clip.Min.y ? item.Min.y - clip.Min.y - 2 :
+            item.Max.y - clip.Max.y + 2;
+        ImGui::SetScrollY(trade, trade->Scroll.y + delta);
+        item = ExchangeItemRect(trade, id);
+    }
+    if (item.Min.x < clip.Min.x || item.Max.x > clip.Max.x ||
+        item.Min.y < clip.Min.y || item.Max.y > clip.Max.y)
+        printf("Exchange item %08X: (%.1f, %.1f)-(%.1f, %.1f), clip (%.1f, %.1f)-(%.1f, %.1f), scroll %.1f/%.1f\n",
+            id, item.Min.x, item.Min.y, item.Max.x, item.Max.y, clip.Min.x, clip.Min.y, clip.Max.x, clip.Max.y,
+            trade->Scroll.y, trade->ScrollMax.y);
+    CHECK(item.Min.x >= clip.Min.x && item.Max.x <= clip.Max.x &&
+        item.Min.y >= clip.Min.y && item.Max.y <= clip.Max.y);
+    return item;
+}
+
+static void ClickExchangeButton(const char* label, const char* scope = nullptr)
+{
+    auto* root = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
+    auto* trade = SettingsPane(root, "Exchange trade");
+    const ImGuiID id = scope ? ImHashStr(label, 0, trade->GetID(scope)) : trade->GetID(label);
+    const ImRect item = ScrollExchangeItemIntoView(trade, id);
+    ImGui::ClearActiveID();
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(item.GetCenter().x, item.GetCenter().y);
+    DrawExchange();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    DrawExchange();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    DrawExchange();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    DrawExchange();
+}
+
+static void CheckExchangeScrollWheel(ImGuiWindow* child)
+{
+    CHECK(child->ScrollMax.y > 0);
+    ImGui::SetScrollY(child, 0);
+    DrawExchange();
+    const ImVec2 point = child->InnerClipRect.GetCenter();
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    DrawExchange();
+    io.AddMouseWheelEvent(0, -1);
+    DrawExchange();
+    DrawExchange();
+    CHECK(child->Scroll.y > 0);
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    DrawExchange();
+}
+
+static void CheckExchangeResponsiveLayout(const char* screenshot)
+{
+    using namespace editorapp;
+    const std::wstring path = panelPositionsPath;
+    std::string savedSettings, error;
+    CHECK(hfjson::ReadFile(path, &savedSettings, &error));
+    CHECK(hfjson::WriteAtomically(path, "{\"version\":1,\"scale_percent\":150,\"font\":\"Verdana\",\"font_size_px\":30}"));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    auto& io = ImGui::GetIO();
+    const ImVec2 savedDisplaySize = io.DisplaySize;
+    unsigned savedAmounts[CURRENCY_COUNT], savedCaps[CURRENCY_COUNT];
+    std::copy_n(exchangeAmounts, CURRENCY_COUNT, savedAmounts);
+    std::copy_n(exchangeCaps, CURRENCY_COUNT, savedCaps);
+    exchangeAmounts[REQUISITION_SLIPS] = UINT32_MAX;
+    exchangeCaps[REQUISITION_SLIPS] = UINT32_MAX;
+    exchangeAmounts[SUPER_SAMPLES] = UINT32_MAX - 1;
+    exchangeCaps[SUPER_SAMPLES] = UINT32_MAX;
+
+    const ImVec2 sizes[] = {{480, 600}, {640, 480}, {800, 600}, {1280, 720}, {1920, 1080}};
+    for (const ImVec2 size : sizes)
+    {
+        io.DisplaySize = size;
+        DrawExchange();
+        auto* root = ImGui::FindWindowByName("Spend My Resources - Currency Exchange");
+        auto* trade = SettingsPane(root, "Exchange trade");
+        ImGui::SetScrollY(trade, 0);
+        DrawExchange();
+        DrawExchange();
+        ImGuiWindow* wallet = nullptr;
+        const ImGuiID walletId = root->GetID("Exchange wallet");
+        for (auto* candidate : GImGui->Windows)
+            if (candidate->Active && candidate->ParentWindow == root && candidate->ChildId == walletId)
+                wallet = candidate;
+        CHECK(root->Pos.x >= 0 && root->Pos.y >= 0 &&
+            root->Pos.x + root->Size.x <= size.x && root->Pos.y + root->Size.y <= size.y);
+        CHECK(root->ContentSize.x <= root->InnerRect.GetWidth() + 1);
+        CHECK(trade->ContentSize.x <= trade->InnerRect.GetWidth() + 1 && trade->ScrollMax.x == 0);
+        if (wallet)
+        {
+            CHECK(wallet->Pos.x + wallet->Size.x <= trade->Pos.x);
+            CHECK(wallet->ContentSize.x <= wallet->InnerRect.GetWidth() + 1 && wallet->ScrollMax.x == 0);
+        }
+        if (size.x <= 800)
+        {
+            CHECK(!wallet && trade->ScrollMax.y > 0);
+            CheckExchangeScrollWheel(trade);
+            ImGui::SetScrollY(trade, 0);
+            DrawExchange();
+        }
+        if (size.x == 1920) CHECK(wallet);
+        if (size.x == 480)
+        {
+            const ImRect first = ExchangeItemRect(trade, trade->GetID("##exchange-give-0"));
+            const ImRect last = ExchangeItemRect(trade, trade->GetID("##exchange-give-4"));
+            CHECK(last.Min.y > first.Max.y);
+        }
+        if (screenshot)
+        {
+            char suffix[64];
+            snprintf(suffix, sizeof suffix, ".exchange-%.0f-large-top.bmp", size.x);
+            const std::string file = std::string(screenshot) + suffix;
+            SaveFrontendScreenshot(file.c_str(), false, true, false, false);
+        }
+
+        ClickExchangeButton("##exchange-give-0");
+        CheckExchangeText("Give: Requisition slips", "Available: 4294967295");
+        ClickExchangeButton("##exchange-receive-4");
+        ClickExchangeButton("##exchange-receive-2");
+        CheckExchangeText("Receive: Rare samples", "Current balance: 10 / 500");
+        ClickExchangeButton("+", "###exchange-batches");
+
+        const int before = exchangeCalls;
+        ScrollExchangeItemIntoView(trade, trade->GetID("Exchange"));
+        if (size.x <= 800) CHECK(trade->Scroll.y > 0);
+        if (screenshot && size.x <= 800)
+        {
+            char suffix[64];
+            snprintf(suffix, sizeof suffix, ".exchange-%.0f-large-review.bmp", size.x);
+            const std::string file = std::string(screenshot) + suffix;
+            SaveFrontendScreenshot(file.c_str(), false, true, false, false);
+        }
+        ClickExchangeButton("Exchange");
+        CHECK(exchangeCalls == before + 1 && exchangeFrom == REQUISITION_SLIPS &&
+            exchangeTo == RARE_SAMPLES && exchangeBatches == 2);
+        CheckExchangeText("You give: 100 Requisition slips", "You receive: 2 Rare samples");
+        ClickExchangeButton("-", "###exchange-batches");
+        if (wallet && wallet->ScrollMax.y > 0)
+            CheckExchangeScrollWheel(wallet);
+        else if (!wallet)
+        {
+            ImGui::SetScrollY(trade, trade->ScrollMax.y);
+            DrawExchange();
+            CHECK(trade->Scroll.y > 0);
+            if (screenshot && size.x == 800)
+            {
+                const std::string file = std::string(screenshot) + ".exchange-800-large-wallet.bmp";
+                SaveFrontendScreenshot(file.c_str(), false, true, false, false);
+            }
+        }
+    }
+
+    std::copy_n(savedAmounts, CURRENCY_COUNT, exchangeAmounts);
+    std::copy_n(savedCaps, CURRENCY_COUNT, exchangeCaps);
+    io.DisplaySize = savedDisplaySize;
+    CHECK(hfjson::WriteAtomically(path, savedSettings));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    DrawExchange();
+    ClickExchangeButton("##exchange-give-1");
+    ClickExchangeButton("##exchange-receive-4");
     CheckExchangeText("Give: Common samples", "Receive: Forge Credits");
 }
 
@@ -2765,15 +3330,15 @@ static void CheckCheckoutExchange()
     transactionPending = 1;
     windowClosed = false;
     Opened();
-    CHECK(windowClosed && !exchangeOpen && shopOpen && modalChanges == heldSince);
+    CHECK(windowClosed && menuScreen == MenuScreen::Closed && shopOpen && modalChanges == heldSince);
     transactionPending = 0;
 
     const unsigned savedBalance = upgrade.balance[REQUISITION_SLIPS];
     upgrade.balance[REQUISITION_SLIPS] = 4749;
     CheckModalText("Not enough requisition for this purchase.");
-    Opened();
-    CHECK(exchangeOpen && shopOpen && modalShown);
-    CheckExchangeText("or Esc returns to checkout");
+    OpenMenuPage("Currency Exchange");
+    CHECK(menuScreen == MenuScreen::Exchange && shopOpen && modalShown);
+    CheckExchangeText("Currency exchange (ship only)");
     CHECK(!CheckoutWindow()->Active);
     PressExchangeButton("##exchange-receive-0");
     const int trades = exchangeCalls;
@@ -2782,25 +3347,27 @@ static void CheckCheckoutExchange()
     ++upgrade.balance[REQUISITION_SLIPS];
     Closed();
     CheckModalText("Total due:", "4750", nullptr, "Not enough requisition for this purchase.");
-    CHECK(!exchangeOpen && shopOpen && upgrade.selected == SMR_UPGRADE_ORBITAL &&
+    CHECK(menuScreen == MenuScreen::Closed && shopOpen && upgrade.selected == SMR_UPGRADE_ORBITAL &&
         checkoutPanel == CheckoutPanel::Purchase && modalChanges == heldSince);
     upgrade.balance[REQUISITION_SLIPS] = savedBalance;
 
-    Opened();
+    OpenMenuPage("Currency Exchange");
     windowClosed = false;
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
-    DrawExchange();
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Home && shopOpen && modalShown);
+    PressEscape();
     Draw();
-    CHECK(windowClosed && !exchangeOpen && shopOpen && CheckoutWindow()->Active && modalChanges == heldSince);
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
-    Draw();
+    CHECK(windowClosed && menuScreen == MenuScreen::Closed && shopOpen &&
+        CheckoutWindow()->Active && modalChanges == heldSince);
 
-    Opened();
-    CHECK(exchangeOpen);
+    OpenMenuPage("Currency Exchange");
+    CHECK(menuScreen == MenuScreen::Exchange);
     pickerOpen = false;
     windowClosed = false;
     Tick();
-    CHECK(windowClosed && !exchangeOpen && !shopOpen && !modalShown && !automaticReady);
+    CHECK(!windowClosed && menuScreen == MenuScreen::Exchange && !shopOpen && modalShown && !automaticReady);
+    Closed();
+    CHECK(!modalShown);
     pickerOpen = true;
     upgrade.purchased = purchased;
 }
@@ -2842,12 +3409,11 @@ int main(int argc, char** argv)
     if (argc == 4) host.modFolder = argv[3];
     if (killAudioOnly) host.modFolder = argv[2];
     editorapp::Init(host);
-    RegisterStratagemIcons(fixtureData);
+    RegisterCheckoutIcons(fixtureData);
     ImGui::CreateContext();
     for (auto& position : editorapp::panelPositions) position = {};
     hf_overlay_hotkey = VK_F2;
     hf_overlay_key_label = "F2";
-    editorapp::layoutHotkey = VK_F3;
     editorapp::panelPositionsLoaded = false;
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -2864,20 +3430,20 @@ int main(int argc, char** argv)
     {
         CheckKillBlips();
         fixtureState = HF_STATE_SHIP;
-        editorapp::ToggleSettings();
+        ToggleSettingsFixture();
         const auto text = DrawSettingsText();
         CHECK(text.find("Adjust panel positions") != std::string::npos && text.find("Test reward sound") == std::string::npos);
-        editorapp::ToggleSettings();
+        ToggleSettingsFixture();
         editorapp::SavePanelPositions();
         RemoveSettingsFixture(fixtureData);
-        puts("PASS frontend: the counter posts the stock UI click; F3 has no reward sound test button.");
+        puts("PASS frontend: the counter posts the stock UI click; settings have no reward sound test button.");
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--host-config"))
     {
         CheckHostSharing();
         RemoveSettingsFixture(fixtureData);
-        puts("PASS frontend: F3 host sharing is off initially and persists when toggled.");
+        puts("PASS frontend: host sharing is off initially and persists when toggled.");
         return 0;
     }
     const auto ratesPath = SmrUserDataFolder() + L"\\exchange-rates.json";
@@ -2899,14 +3465,18 @@ int main(int argc, char** argv)
     CHECK(hfjson::WriteAtomically(editorapp::panelPositionsPath,
         "{\"version\":1,\"scale_percent\":100,\"font\":\"ProggyClean\"}"));
     editorapp::LoadPanelPositions();
+    CheckMenuNavigation();
     CheckConfigSearch();
     CheckConfigEditing();
+    CheckSettingsDiscard();
     CheckPricePicker();
     CheckEquipmentConfigEditing();
     CheckInheritedEffectEditing();
     CheckCustomConfigReset();
+    const char* screenshot = argc >= 2 ? argv[1] : nullptr;
+    CheckSettingsLayout(screenshot);
     fixtureState = HF_STATE_MISSION;
-    CHECK(!CanOpenOverlay(&fixtureApi, nullptr));
+    CHECK(CanOpenOverlay(&fixtureApi, nullptr));
     editorapp::Tick();
     CHECK(!editorapp::NoticeShown());
     fixtureState = HF_STATE_SHIP;
@@ -2930,7 +3500,6 @@ int main(int argc, char** argv)
     const float destroyerSide = PressModalButton("##Orbital Upgrade", true).GetWidth();
     CHECK(destroyerSide > 0);
     PressModalButton(" X ##Clear destroyer", true);
-    const char* screenshot = argc >= 2 ? argv[1] : nullptr;
     CheckHelldiverTab(screenshot, expectGameIcons, destroyerSide);
     CheckEquipmentTab(screenshot, expectGameIcons, destroyerSide);
     CheckStratagemTab(screenshot, expectGameIcons, destroyerSide);
@@ -3092,8 +3661,9 @@ int main(int argc, char** argv)
     automaticReady = false;
     due = 2750;
     pickerOpen = true;
-    editorapp::Opened();
-    CHECK(editorapp::exchangeOpen && !editorapp::shopOpen && !modalShown && !editorapp::NoticeShown());
+    OpenMenuPage("Currency Exchange");
+    CHECK(editorapp::menuScreen == editorapp::MenuScreen::Exchange &&
+        !editorapp::shopOpen && modalShown && !editorapp::NoticeShown());
     for (int i = 0; i < 2; ++i)
     {
         ImGui::NewFrame();
@@ -3103,22 +3673,26 @@ int main(int argc, char** argv)
     CHECK(ImGui::FindWindowByName("Spend My Resources - Currency Exchange"));
     CHECK(!automaticReady && !editorapp::shopOpen);
     CheckExchangeControls(screenshot);
+    CheckExchangeResponsiveLayout(screenshot);
     CHECK(ImGui::FindWindowByName("Spend My Resources - Currency Exchange")->Flags & ImGuiWindowFlags_NoMove);
     CHECK(!automaticReady && !editorapp::shopOpen);
     requested = true;
     windowClosed = false;
     editorapp::Tick();
-    CHECK(windowClosed && !editorapp::exchangeOpen && editorapp::shopOpen && modalShown);
+    CHECK(windowClosed && editorapp::menuScreen == editorapp::MenuScreen::Closed && editorapp::shopOpen && modalShown);
     Draw();
     PressModalButton("##Orbital Upgrade", true);
     PressModalButton(" X ##Clear destroyer", true);
     CHECK(upgrade.purchased == SMR_UPGRADE_SUPPORT && !upgrade.selected);
     CheckCheckoutExchange();
-    editorapp::Opened();
+    OpenMenuPage("Currency Exchange");
     fixtureState = HF_STATE_MISSION;
     windowClosed = false;
     editorapp::Tick();
-    CHECK(windowClosed && !editorapp::exchangeOpen && !editorapp::shopOpen);
+    CHECK(!windowClosed && editorapp::menuScreen == editorapp::MenuScreen::Exchange &&
+        !editorapp::shopOpen && modalShown);
+    editorapp::Closed();
+    CHECK(!modalShown);
     fixtureState = HF_STATE_SHIP;
     io.AddKeyEvent(ImGuiKey_Escape, false);
     requested = true;
@@ -3146,5 +3720,5 @@ int main(int argc, char** argv)
     CheckUiScale();
     CheckUiFont();
     RemoveSettingsFixture(fixtureData);
-    puts("PASS frontend: F3 layout, UI scale and font, config warnings, controls, Auto-Stim, checkout, F2 exchange.");
+    puts("PASS frontend: F2 menu, settings, exchange, UI layout, config warnings, Auto-Stim and checkout.");
 }

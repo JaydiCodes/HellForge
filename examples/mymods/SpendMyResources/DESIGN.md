@@ -1,12 +1,11 @@
 TODO:
-- Use icons for upgrade buttons
 - Improve F3 menu UI
-- New UI in F2 menu:
+- Use icons for upgrade buttons
+- New UI in F2 - F3 menu combination:
   - Pre select upgrade paths as a tab
   - Medal buff purchase and info screen as a tab
   - General information on mod as a tab
-  - Move F3 menu into F2 menu as a tab
-- Medals (Needs new UI above)
+  - Medals (Needs new UI above)
   - If you die, you lose 5 medals
   - If you "fail" mission, you lose 10 medals
   - Give (medal amount / 10)% discount on final purchase amounts

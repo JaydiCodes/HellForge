@@ -9,6 +9,9 @@
 #define UNIT_RESOURCE_TYPE UINT64_C(0xE0A48D0BE9A7453F)
 #define LOCAL_NETWORK_ID 0x7FFFu
 #define MAX_TOWERS 64
+#define PULSE_INTERVAL_MS 1000u
+#define BLOCKER_MIN_RADIUS 50.0f
+#define TOWER_BASE_RANGE 300.0f
 
 static const uint64_t scrambler_package = UINT64_C(0xA2A2EB28BC511575);
 
@@ -40,7 +43,7 @@ typedef struct Pair
     /* The game can retain the spawn context until this particular mount is gone. */
     _Alignas(16) uint8_t context[0x8A0];
     uint32_t tower, mount, unit;
-    int removing, refused, waiting_position;
+    int confirmed, removing, refused, waiting_position, waiting_descriptor;
 } Pair;
 
 typedef struct Manager
@@ -63,9 +66,12 @@ static struct
 
 static Pair pairs[MAX_TOWERS];
 static uint64_t tower_mount;
-static uintptr_t tracked_world, held_system;
-static uint64_t next_poll, requested_at;
-static const char *last_scan, *last_wait;
+static uintptr_t tracked_world, held_system, mount_radius_address;
+static uint64_t next_poll, next_pulse, requested_at;
+static uint32_t pulse_rng;
+static unsigned pulse_towers;
+static float mount_radius;
+static const char *last_scan, *last_range, *last_wait;
 static int bind_failed, capacity_reported;
 
 static int Pin(HfMod* mod, uintptr_t address, const char* name, const char* pattern)
@@ -157,6 +163,53 @@ static const char* ScanTowers(const HfApi* api, EntityDescriptor* towers, unsign
     return NULL;
 }
 
+static float TowerRange(unsigned count)
+{
+    const unsigned additional = count > 1 ? count - 1 : 0;
+    return TOWER_BASE_RANGE + (TOWER_BASE_RANGE / 5.0f) * additional;
+}
+
+static float PulseRadius(float cap, uint32_t roll)
+{
+    const float sample = (float)(roll >> 8) * (1.0f / (1u << 24));
+    /* A triangular draw with its peak at the minimum makes longer pulses rarer. */
+    return BLOCKER_MIN_RADIUS + (cap - BLOCKER_MIN_RADIUS) * (1.0f - sqrtf(1.0f - sample));
+}
+
+static void PulseBlocker(HfMod* mod, uint64_t now, unsigned count)
+{
+    if (!count)
+    {
+        if (next_pulse)
+        {
+            const HfField radius = HF_FIELD(StratagemBlocker, radius);
+            HF_API(mod)->set_live(mod, JAMMER_TOWER, &radius, NULL, 0);
+            next_pulse = 0;
+        }
+        pulse_towers = 0;
+        return;
+    }
+    if (now >= next_pulse)
+    {
+        const uint64_t late = next_pulse ? (now - next_pulse) % PULSE_INTERVAL_MS : 0;
+        next_pulse = now + PULSE_INTERVAL_MS - late;
+        if (!pulse_rng)
+        {
+            pulse_rng = (uint32_t)now ^ GetCurrentProcessId();
+            if (!pulse_rng) pulse_rng = 1;
+        }
+        pulse_rng ^= pulse_rng << 13;
+        pulse_rng ^= pulse_rng >> 17;
+        pulse_rng ^= pulse_rng << 5;
+    }
+    else if (count == pulse_towers) return;
+
+    /* A count change rescales the same roll without restarting the pulse. */
+    pulse_towers = count;
+    const float radius = PulseRadius(TowerRange(count), pulse_rng);
+    hf_live(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(radius), 0);
+}
+
 static int RegisteredMount(const HfApi* api, uintptr_t world)
 {
     uintptr_t types;
@@ -173,8 +226,9 @@ static int RegisteredMount(const HfApi* api, uintptr_t world)
     return 0;
 }
 
-static const char* MountRadius(const HfApi* api, uintptr_t world)
+static const char* MountRadius(HfMod* mod, uintptr_t world, unsigned count)
 {
+    const HfApi* api = HF_API(mod);
     uintptr_t table;
     AreaIndex index[8];
     uint32_t record = UINT32_MAX;
@@ -194,11 +248,17 @@ static const char* MountRadius(const HfApi* api, uintptr_t world)
 
     const uintptr_t address = table + sizeof index + (size_t)record * 28 + 12;
     float radius;
-    const float wanted = 250.0f;
+    const float wanted = TowerRange(count);
     if (api->read(address, &radius, sizeof radius)) return "tower mount radius unreadable.";
-    if (radius != wanted &&
-        (radius != 150.0f || api->write(address, &wanted, sizeof wanted)))
-        return "tower mount radius was not set to 250 m.";
+    if (radius != wanted)
+    {
+        if (radius != 150.0f && (address != mount_radius_address || radius != mount_radius))
+            return "tower mount radius has an unexpected value.";
+        if (api->write(address, &wanted, sizeof wanted)) return "tower mount radius could not be updated.";
+        api->log(mod, "Jammer: %u active towers; tower scramble radius %.0f m.", count, wanted);
+    }
+    mount_radius_address = address;
+    mount_radius = wanted;
     return NULL;
 }
 
@@ -250,8 +310,10 @@ static int Describe(const HfApi* api, uint32_t entity, EntityDescriptor* out)
 
 static int Matches(const EntityDescriptor* descriptor, const Pair* pair)
 {
-    return descriptor->resource == tower_mount && descriptor->unit == pair->unit && descriptor->network == LOCAL_NETWORK_ID;
+    return descriptor->resource == tower_mount && descriptor->unit == pair->unit;
 }
+
+static int AreaActive(const HfApi* api, uint32_t mount);
 
 static void Retire(HfMod* mod, uintptr_t world, Pair* pair, int active)
 {
@@ -259,15 +321,47 @@ static void Retire(HfMod* mod, uintptr_t world, Pair* pair, int active)
     if (!pair->mount) return;
     EntityDescriptor descriptor;
     const int found = Describe(api, pair->mount, &descriptor);
-    if (found == 0 || (found == 1 && !Matches(&descriptor, pair)))
+    if (found < 0)
+    {
+        if (pair->waiting_descriptor != 1)
+            api->log(mod, "Jammer: mount %u's descriptor is unreadable; retaining its pair.", pair->mount);
+        pair->waiting_descriptor = 1;
+        return;
+    }
+    if (!pair->confirmed)
+    {
+        if (!found || descriptor.resource != tower_mount || !descriptor.unit || descriptor.unit == UINT32_MAX)
+        {
+            const int why = found && descriptor.resource != tower_mount ? 2 : 1;
+            if (pair->waiting_descriptor != why)
+            {
+                if (why == 2)
+                    api->log(mod, "Jammer: mount %u currently names entity type %016llX; waiting to confirm it.",
+                        pair->mount, (unsigned long long)descriptor.resource);
+                else api->log(mod, "Jammer: waiting for tower %u mount %u's descriptor and unit.", pair->tower, pair->mount);
+            }
+            pair->waiting_descriptor = why;
+            return;
+        }
+        pair->unit = descriptor.unit;
+        pair->confirmed = 1;
+        if (descriptor.network != LOCAL_NETWORK_ID)
+            api->log(mod, "Jammer: mount %u has network ID %u; removal requires local authority.",
+                pair->mount, descriptor.network);
+        api->log(mod, "Jammer: tower %u paired with mount %u; %s.", pair->tower, pair->mount,
+            AreaActive(api, pair->mount) ? "scramble area active" : "area not confirmed active");
+    }
+    else if (!found || !Matches(&descriptor, pair))
     {
         api->log(mod, "Jammer: tower %u mount %u is gone.", pair->tower, pair->mount);
         pair->mount = pair->unit = 0;
-        pair->removing = 0;
+        pair->confirmed = pair->removing = pair->waiting_descriptor = 0;
+        return;
     }
-    else if (!active && pair->removing != 1)
+    pair->waiting_descriptor = 0;
+    if (!active && pair->removing != 1)
     {
-        if (found != 1 || api->is_authority(mod, pair->mount) != 1)
+        if (api->is_authority(mod, pair->mount) != 1)
         {
             if (!pair->removing) api->log(mod, "Jammer: waiting to confirm ownership of mount %u.", pair->mount);
             pair->removing = -1;
@@ -319,25 +413,23 @@ static void Spawn(HfMod* mod, const EntityDescriptor* tower, Pair* pair)
     memset(pair->context, 0, sizeof pair->context);
     uint32_t entity = 0;
     native.spawn(&entity, tower_mount, &request);
-    EntityDescriptor spawned;
-    if (Describe(api, entity, &spawned) != 1 || spawned.resource != tower_mount || spawned.network != LOCAL_NETWORK_ID)
+    if (!entity || entity == UINT32_MAX || entity == tower->entity)
     {
         pair->refused = 1;
-        api->log(mod, "Jammer: tower %u spawn returned %u, not a local tower mount.", tower->entity, entity);
+        api->log(mod, "Jammer: tower %u spawn returned invalid mount ID %u.", tower->entity, entity);
         return;
     }
     pair->mount = entity;
-    pair->unit = spawned.unit;
-    api->log(mod, "Jammer: tower %u paired with mount %u at (%.2f, %.2f, %.2f); %s.", tower->entity, entity,
-        p[0], p[1], p[2], AreaActive(api, entity) ? "250 m area active" : "area not confirmed active");
+    pair->unit = 0;
+    pair->confirmed = pair->removing = pair->waiting_descriptor = 0;
+    api->log(mod, "Jammer: tower %u requested mount %u at (%.2f, %.2f, %.2f).", tower->entity, entity,
+        p[0], p[1], p[2]);
 }
 
 static const char* SpawnReady(HfMod* mod, uintptr_t world, uint64_t now)
 {
     const HfApi* api = HF_API(mod);
     if (!RegisteredMount(api, world)) return "tower mount is not registered in this world.";
-    const char* why = MountRadius(api, world);
-    if (why) return why;
     static const uint8_t zero[0x8A0];
     uint8_t defaults[sizeof zero];
     if (api->read(world + 0xF3EF28, defaults, sizeof defaults) || memcmp(defaults, zero, sizeof defaults))
@@ -357,9 +449,10 @@ static void Tick(HfMod* mod, float dt, void* user)
     const uintptr_t world = (uintptr_t)hf_global_EntityManager(mod);
     if (world != tracked_world)
     {
+        PulseBlocker(mod, now, 0);
         memset(pairs, 0, sizeof pairs);
         capacity_reported = 0;
-        last_scan = last_wait = NULL;
+        last_scan = last_range = last_wait = NULL;
         tracked_world = world;
     }
     if (!world) return;
@@ -374,6 +467,10 @@ static void Tick(HfMod* mod, float dt, void* user)
         if (why) return;
     }
 
+    PulseBlocker(mod, now, count);
+    if (next_pulse && next_pulse < next_poll) next_poll = next_pulse;
+    const char* range_error = count || mount_radius > TOWER_BASE_RANGE ? MountRadius(mod, world, count) : NULL;
+    Report(mod, &last_range, range_error);
     for (unsigned i = 0; i < MAX_TOWERS; ++i)
     {
         Pair* pair = &pairs[i];
@@ -382,6 +479,8 @@ static void Tick(HfMod* mod, float dt, void* user)
         Retire(mod, world, pair, active);
         if (!active && !pair->mount) pair->tower = 0;
     }
+    if (range_error) return;
+
     int checked = 0, ready = 0;
     for (unsigned i = 0; i < count; ++i)
     {
@@ -426,11 +525,11 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi* api, HfMod* mod)
         .name = "jedsdead/jammer_overhaul/tower_scrambler", .own_all = 1};
     tower_mount = api->add_entity(mod, &mount);
     if (!tower_mount || hf_on_game_thread(mod, Tick, NULL) ||
-        hf_set(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(50.0f)))
+        hf_set(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(BLOCKER_MIN_RADIUS)))
     {
         api->log(mod, "Jammer: could not register the tower mount, game-thread callback, or 50 m blocker edit.");
         return 1;
     }
-    api->log(mod, "Jammer: 50 m hard block; local tower mounts use a private 250 m scramble record.");
+    api->log(mod, "Jammer: 50-300 m hard-block pulse and 300 m scramble; both caps gain 60 m per additional active tower.");
     return 0;
 }

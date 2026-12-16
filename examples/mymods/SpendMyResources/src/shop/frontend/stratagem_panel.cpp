@@ -89,8 +89,8 @@ static const char* StratagemUnavailable(const SmrStratagemStatus& status, const 
     return nullptr;
 }
 
-static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row, SmrHelldiverTier tier, bool pending, float side,
-    StratagemPreview& preview, StratagemPreview& hovered)
+static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row, SmrHelldiverTier tier, bool pending,
+    float side, TileIcon icon, StratagemPreview& preview, StratagemPreview& hovered)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float tileOffset = ImGui::CalcTextSize(SMR_TEXT_TIER_SUPER).x + 2 * style.ItemSpacing.x;
@@ -115,13 +115,14 @@ static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row
         const bool enabled = status.available && !pending && !purchased &&
             (!pick || !StratagemUnavailable(status, row, effect));
         ImGui::BeginDisabled(!enabled);
-        const bool pressed = UpgradeTile(kEffects[effect].label, side, purchased == effect || selected == effect);
+        const bool pressed = UpgradeTile(kEffects[effect].label, side, purchased == effect || selected == effect, icon);
         if (pressed && enabled && SmrSelectStratagem(mod, row.type, tier, pick)) selected = pick;
         ImGui::EndDisabled();
         if (pressed || (ImGui::GetIO().NavVisible && ImGui::IsItemFocused()))
             preview = {row.type, tier, effect};
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_NoNavOverride))
             hovered = {row.type, tier, effect};
+        if (icon.mask) ImGui::SetItemTooltip("%s", kEffects[effect].name);
     }
     ImGui::PopID();
 }
@@ -198,10 +199,12 @@ void StratagemPanel(SmrStratagemStatus& status, bool pending, float tileSide)
             auto& row = status.rows[i];
             ImGui::PushID(static_cast<int>(row.type));
             if (i) ImGui::Separator();
-            ImGui::TextWrapped("%s", SmrExtraName(row.type));
+            const char* name = SmrExtraName(row.type);
+            ImGui::TextWrapped("%s", name);
+            const auto icon = FindGameStratagemIcon(name);
             for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
                 if (row.first[tier])
-                    StratagemTier(status, row, static_cast<SmrHelldiverTier>(tier), pending, tileSide, preview, hovered);
+                    StratagemTier(status, row, static_cast<SmrHelldiverTier>(tier), pending, tileSide, icon, preview, hovered);
             ImGui::PopID();
         }
     }

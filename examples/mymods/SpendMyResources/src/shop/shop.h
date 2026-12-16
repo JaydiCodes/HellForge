@@ -331,20 +331,23 @@ int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, 
 /* Kill rewards: an enemy missing from kill-rewards.json is worth the default; 0 excludes it. */
 enum {
     SMR_KILL_DEFAULT_VALUE = 1, SMR_KILL_MAX_VALUE = 1000000, SMR_KILL_BONUS_PERCENT = 5,
-    SMR_KILL_ABANDON_PERCENT = 20
+    SMR_KILL_REDUCED_PERCENT = 20
 };
 int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size, SMR_CONFIG_INPUT);
 /* The last counted kill: Requisition with this mission's projected reward before and after it, capped. base is the
  * amount without this mission's kills. sequence changes with each kill and is 0 before the first. */
 typedef struct SmrKillNotice { uint32_t sequence; unsigned base, before, after; uint64_t recorded_at; } SmrKillNotice;
 void SmrLastKill(SmrKillNotice* out);
+typedef enum SmrKillOutcome {
+    SMR_KILL_OUTCOME_UNKNOWN, SMR_KILL_OUTCOME_NORMAL, SMR_KILL_OUTCOME_ABANDONED, SMR_KILL_OUTCOME_FAILED
+} SmrKillOutcome;
 /* Completed mission rewards, before the wallet cap, retained after the live tally resets. earned is share + bonus,
- * or SMR_KILL_ABANDON_PERCENT of it when the mission was abandoned. */
+ * or SMR_KILL_REDUCED_PERCENT of it when the mission was abandoned or failed. */
 typedef struct SmrKillSummary {
     uint32_t sequence;
     unsigned team_kills, own_kills, players;
     uint64_t team, mine, share, bonus, earned;
-    int abandoned;
+    SmrKillOutcome outcome;
 } SmrKillSummary;
 void SmrLastKillSummary(SmrKillSummary* out);
 int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size, SMR_CONFIG_INPUT);

@@ -2,8 +2,8 @@
   "format": 1,
   "id": "jedsdead.jammer-overhaul",
   "name": "JedsDead's Strategem Jammer Overhaul",
-  "version": "0.2.0",
-  "description": "Active Automaton jammer towers block within 50 m and scramble codes within 250 m.",
+  "version": "1.0.0",
+  "description": "Automaton towers pulse from 50 m to a 300 m cap, favoring short ranges. The cap and scramble range gain 60 m per extra active tower.",
   "gameplay": true,
   "code": { "dll": "jammer_overhaul.dll", "sdk": 16 }
 }

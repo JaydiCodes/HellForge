@@ -166,9 +166,11 @@ void KillRewardFrame(float width, float height)
                 missionSummary.players == 1 ? "" : SMR_TEXT_PLURAL_S,
                 static_cast<unsigned long long>(missionSummary.share));
             ImGui::Text(SMR_TEXT_KILL_REWARD_BONUS, static_cast<unsigned long long>(missionSummary.bonus));
-            if (missionSummary.abandoned)
-                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_KILL_REWARD_ABANDONED,
-                    static_cast<unsigned>(SMR_KILL_ABANDON_PERCENT));
+            const char* reduced = missionSummary.outcome == SMR_KILL_OUTCOME_ABANDONED ? SMR_TEXT_KILL_REWARD_ABANDONED :
+                missionSummary.outcome == SMR_KILL_OUTCOME_FAILED ? SMR_TEXT_KILL_REWARD_FAILED : nullptr;
+            if (reduced)
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), reduced,
+                    static_cast<unsigned>(SMR_KILL_REDUCED_PERCENT));
             ImGui::TextDisabled(SMR_TEXT_KILL_REWARD_BEFORE_CAP);
         }
     }

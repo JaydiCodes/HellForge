@@ -24,7 +24,7 @@ const PerkIcon kPerkIcons[SMR_PERK_COUNT] = {
     {icons::WEAPON, nullptr, ""},
     {icons::WEAPON, "P-2 Peacemaker", SMR_TEXT_PRIMARY_AMMO_TILE},
     {icons::WEAPON, "AR-23 Liberator", SMR_TEXT_SECONDARY_AMMO_TILE},
-    {icons::WEAPON, "G-6 Frag", SMR_TEXT_GRENADE_KIT_TILE},
+    {icons::THROWABLE, "G-6 Frag", SMR_TEXT_GRENADE_KIT_TILE},
     {icons::PASSIVE, "EXTRA PADDING", SMR_TEXT_ARMORED_TILE},
     {icons::BOOSTER, "Dead Sprint", SMR_TEXT_SPRINTER_TILE},
     {icons::BOOSTER, "Stamina Enhancement", SMR_TEXT_ENDURANCE_TILE},

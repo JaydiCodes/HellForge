@@ -13,7 +13,7 @@ namespace editorapp
 struct ConfigDraft
 {
     const char* name;
-    std::string tabLabel;
+    const char* title;
     hfjson::Value values, defaults;
     std::string error, savedText, defaultText, search;
     bool loaded = false;
@@ -23,10 +23,15 @@ struct ConfigDraft
 };
 
 static std::vector<ConfigDraft> drafts;
+static size_t selectedSection;
 
-void ResetConfigDrafts() { drafts.clear(); }
+void ResetConfigDrafts() { drafts.clear(); selectedSection = 0; }
+bool ConfigHasUnsavedChanges()
+{
+    return std::any_of(drafts.begin(), drafts.end(), [](const auto& draft) { return draft.dirty; });
+}
 
-static std::string ConfigTabLabel(const char* name)
+static const char* ConfigSectionTitle(const char* name)
 {
     static constexpr struct { const char* file; const char* title; } tabs[] = {
         {"destroyer-upgrades.json", SMR_TEXT_TAB_DESTROYER_UPGRADES},
@@ -39,25 +44,20 @@ static std::string ConfigTabLabel(const char* name)
         {"stratagem-upgrades.json", SMR_TEXT_TAB_STRATAGEM_UPGRADES},
     };
     for (const auto& tab : tabs)
-        if (strcmp(tab.file, name) == 0) return std::string(tab.title) + "###" + name;
+        if (strcmp(tab.file, name) == 0) return tab.title;
     return name;
 }
 
 static bool ResetSettingButton(const hfjson::Value* original, bool modified)
 {
-    const auto cursor = ImGui::GetCursorScreenPos();
-    const float padding = ImGui::GetStyle().FramePadding.y;
-    const float side = ImGui::GetFrameHeight();
-    ImGui::ItemSize(ImVec2(side, side), padding);
-    ImGui::BeginDisabled(!modified);
-    const bool pressed = ImGui::CloseButton(ImGui::GetID("##reset-setting"), ImVec2(cursor.x + padding, cursor.y + padding))
-        && !(GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled);
+    const char* label = original ? SMR_TEXT_SETTING_RESET "###reset-setting" : SMR_TEXT_SETTING_REMOVE "###reset-setting";
+    const bool pressed = ShopButton(label, modified);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
     {
-        if (original) ImGui::SetTooltip(SMR_TEXT_SETTING_RESET_TO_DEFAULT, original->text.c_str());
+        if (original) ImGui::SetTooltip(SMR_TEXT_SETTING_RESET_TO_DEFAULT,
+            original->IsNull() ? SMR_TEXT_SETTING_INHERIT : original->text.c_str());
         else ImGui::SetTooltip(SMR_TEXT_SETTING_REMOVE_CUSTOM);
     }
-    ImGui::EndDisabled();
     return pressed;
 }
 
@@ -81,6 +81,14 @@ static bool HasSettingMatch(const hfjson::Value& object, std::string_view query)
     });
 }
 
+static std::string SettingName(const std::string& key)
+{
+    std::string name = key;
+    std::replace(name.begin(), name.end(), '_', ' ');
+    if (!name.empty() && name[0] >= 'a' && name[0] <= 'z') name[0] = static_cast<char>(name[0] - 'a' + 'A');
+    return name;
+}
+
 static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
     std::string_view query, bool includeAll, bool& hasMatches)
 {
@@ -99,12 +107,17 @@ static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
         ImGui::PushID(member.first.c_str());
         const auto* original = defaults ? defaults->Find(member.first) : nullptr;
         const bool canInherit = original && (original->IsNull() || member.first == "delay_ms");
+        const auto name = SettingName(member.first);
         bool remove = false;
         if (value.kind == hfjson::Value::Object)
         {
             // Show matching branches without changing their normal expansion state.
             const auto flags = query.empty() ? ImGuiTreeNodeFlags_None : ImGuiTreeNodeFlags_Leaf;
-            if (ImGui::TreeNodeEx("section", flags, "%s", member.first.c_str()))
+            const float arrowWidth = ImGui::GetFontSize() + 2 * ImGui::GetStyle().FramePadding.x;
+            const auto label = WrapLabel(name, std::max(1.0f, ImGui::GetContentRegionAvail().x - arrowWidth));
+            const bool open = ImGui::TreeNodeEx("section", flags, "%s", label.c_str());
+            if (name != member.first) ImGui::SetItemTooltip(SMR_TEXT_SETTING_KEY, member.first.c_str());
+            if (open)
             {
                 const bool childChanged = DrawSettings(value, original, query, matches, hasMatches);
                 changed |= childChanged;
@@ -115,7 +128,25 @@ static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
         else if (value.kind == hfjson::Value::Number || (canInherit && value.IsNull()))
         {
             constexpr ImGuiInputTextFlags flags = ImGuiInputTextFlags_CharsScientific | ImGuiInputTextFlags_AutoSelectAll;
-            ImGui::SetNextItemWidth(UiPixels(125));
+            const auto& style = ImGui::GetStyle();
+            const float available = ImGui::GetContentRegionAvail().x;
+            const float resetWidth = std::max(ImGui::CalcTextSize(SMR_TEXT_SETTING_RESET).x,
+                ImGui::CalcTextSize(SMR_TEXT_SETTING_REMOVE).x) + 2 * style.FramePadding.x;
+            const float inputWidth = std::min(UiPixels(125), std::max(UiPixels(50), available - resetWidth - style.ItemSpacing.x));
+            const float labelWidth = available - inputWidth - resetWidth - 2 * style.ItemSpacing.x;
+            const bool inlineField = labelWidth >= UiPixels(100);
+            const float labelX = ImGui::GetCursorPosX();
+            bool modified = !original || original->kind != value.kind || original->text != value.text;
+            if (modified) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+            if (inlineField) ImGui::PushTextWrapPos(labelX + labelWidth);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextWrapped("%s%s", name.c_str(),
+                modified ? (original ? SMR_TEXT_SETTING_MODIFIED_SUFFIX : SMR_TEXT_SETTING_CUSTOM_SUFFIX) : "");
+            if (inlineField) ImGui::PopTextWrapPos();
+            if (modified) ImGui::PopStyleColor();
+            if (name != member.first) ImGui::SetItemTooltip(SMR_TEXT_SETTING_KEY, member.first.c_str());
+            if (inlineField) ImGui::SameLine(labelX + labelWidth + style.ItemSpacing.x);
+            ImGui::SetNextItemWidth(inputWidth);
             if (canInherit)
             {
                 if (ImGui::InputTextWithHint("##value", SMR_TEXT_SETTING_INHERIT, &value.text, flags))
@@ -125,24 +156,18 @@ static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
                 }
             }
             else changed |= ImGui::InputText("##value", &value.text, flags);
-            bool modified = !original || original->kind != value.kind || original->text != value.text;
-            ImGui::SameLine();
+            modified = !original || original->kind != value.kind || original->text != value.text;
+            if (available >= inputWidth + resetWidth + style.ItemSpacing.x) ImGui::SameLine();
             if (ResetSettingButton(original, modified))
             {
                 DiscardDeactivatedInput();
                 if (original) value = *original;
                 else remove = true;
                 changed = true;
-                modified = false;
             }
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            if (modified) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
-            ImGui::Text("%s%s", member.first.c_str(), modified ? (original ? SMR_TEXT_SETTING_MODIFIED_SUFFIX : SMR_TEXT_SETTING_CUSTOM_SUFFIX) : "");
-            if (modified) ImGui::PopStyleColor();
         }
         else
-            ImGui::Text(SMR_TEXT_SETTING_UNSUPPORTED_VALUE, member.first.c_str());
+            ImGui::TextWrapped(SMR_TEXT_SETTING_UNSUPPORTED_VALUE, member.first.c_str());
         ImGui::PopID();
         if (remove) it = object.members.erase(it);
         else ++it;
@@ -157,7 +182,15 @@ static void LogConfigError(const ConfigDraft& draft)
 
 static bool DrawFileToolbar(ConfigDraft& draft, bool onShip)
 {
-    const float height = ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().WindowPadding.y;
+    const auto& style = ImGui::GetStyle();
+    const float saveWidth = ImGui::CalcTextSize(SMR_TEXT_SETTINGS_SAVE_FILE).x + 2 * style.FramePadding.x;
+    const float resetWidth = ImGui::CalcTextSize(SMR_TEXT_SETTINGS_RESET_FILE).x + 2 * style.FramePadding.x;
+    const float statusWidth = ImGui::CalcTextSize(SMR_TEXT_SETTINGS_UNSAVED).x;
+    const float available = ImGui::GetContentRegionAvail().x - 2 * style.WindowPadding.x;
+    const bool inlineActions = available >= saveWidth + resetWidth + style.ItemSpacing.x;
+    const bool inlineStatus = inlineActions && available >= saveWidth + resetWidth + statusWidth + 2 * style.ItemSpacing.x;
+    const int rows = (inlineActions ? 1 : 2) + (inlineStatus ? 0 : 1);
+    const float height = rows * ImGui::GetFrameHeight() + (rows - 1) * style.ItemSpacing.y + 2 * style.WindowPadding.y;
     bool resetFile = false;
     if (ImGui::BeginChild("Settings toolbar", ImVec2(0, height), ImGuiChildFlags_Borders,
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
@@ -173,12 +206,12 @@ static bool DrawFileToolbar(ConfigDraft& draft, bool onShip)
             }
             else LogConfigError(draft);
         }
-        ImGui::SameLine();
+        if (inlineActions) ImGui::SameLine();
         resetFile = ShopButton(SMR_TEXT_SETTINGS_RESET_FILE, draft.editable && draft.modified && onShip);
         ImGui::SetItemTooltip(SMR_TEXT_SETTINGS_RESET_FILE_HELP);
         if (draft.dirty)
         {
-            ImGui::SameLine();
+            if (inlineStatus) ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), SMR_TEXT_SETTINGS_UNSAVED);
         }
@@ -299,6 +332,10 @@ static void DrawFile(ConfigDraft& draft)
     bool changed = false;
     if (!strcmp(draft.name, "prices.json"))
     {
+        const float helpWidth = ImGui::CalcTextSize(SMR_TEXT_PRICES_ADD_HELP).x;
+        const float buttonWidth = ImGui::CalcTextSize(SMR_TEXT_PRICES_ADD_ITEM).x +
+            2 * ImGui::GetStyle().FramePadding.x;
+        const bool inlineHelp = ImGui::GetContentRegionAvail().x >= helpWidth + buttonWidth + ImGui::GetStyle().ItemSpacing.x;
         ImGui::BeginDisabled(!onShip);
         if (const char* key = PickPrice(draft.values))
         {
@@ -307,21 +344,24 @@ static void DrawFile(ConfigDraft& draft)
             changed = true;
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        if (inlineHelp) ImGui::SameLine();
         ImGui::TextWrapped("%s", SMR_TEXT_PRICES_ADD_HELP);
     }
     if (!equipment && (DrawSettingsSearch(draft.search) || changed)) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
     std::string_view query = draft.search;
     while (!query.empty() && ImCharIsBlankA(query.front())) query.remove_prefix(1);
     while (!query.empty() && ImCharIsBlankA(query.back())) query.remove_suffix(1);
-    if (ImGui::BeginChild("Settings fields"))
+    const float remaining = ImGui::GetWindowHeight() - ImGui::GetCursorPosY() - ImGui::GetStyle().WindowPadding.y;
+    if (ImGui::BeginChild("Settings fields", ImVec2(0, std::max(UiPixels(140), remaining))))
     {
         if (draft.values.members.empty())
             ImGui::TextWrapped(SMR_TEXT_SETTINGS_EMPTY_FILE);
         ImGui::BeginDisabled(!onShip);
         bool hasMatches = false;
+        ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, std::min(ImGui::GetStyle().IndentSpacing, UiPixels(10)));
         changed |= equipment ? DrawEquipmentSettings(draft.values) :
             DrawSettings(draft.values, &draft.defaults, query, query.empty(), hasMatches);
+        ImGui::PopStyleVar();
         ImGui::EndDisabled();
         if (!equipment && !query.empty() && !hasMatches && !draft.values.members.empty())
             ImGui::TextUnformatted(SMR_TEXT_SETTINGS_SEARCH_NO_MATCH);
@@ -341,45 +381,141 @@ static void DrawFile(ConfigDraft& draft)
     }
 }
 
+static std::string NavigationLabel(const char* title, const char* id, bool dirty, float width)
+{
+    const float markerWidth = ImGui::CalcTextSize(" *").x;
+    std::string label = WrapLabel(title, std::max(1.0f, width - markerWidth));
+    if (dirty) label += " *";
+    return label + "###" + id;
+}
+
+static void NavigationItem(const char* title, const char* id, size_t section, bool dirty = false)
+{
+    const auto& style = ImGui::GetStyle();
+    const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - 2 * style.FramePadding.x);
+    const auto label = NavigationLabel(title, id, dirty, width);
+    const float height = std::max(UiPixels(30), ImGui::CalcTextSize(label.c_str(), nullptr, true).y + 2 * style.FramePadding.y);
+    const bool selected = selectedSection == section;
+    if (selected) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+    if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_None, ImVec2(0, height)))
+        selectedSection = section;
+    if (selected) ImGui::PopStyleColor();
+    if (dirty) ImGui::SetItemTooltip("%s", SMR_TEXT_SETTINGS_UNSAVED);
+}
+
+static void DrawDiscardPrompt(float width)
+{
+    if (!ConfigExitPending()) return;
+    if (!ImGui::IsPopupOpen(SMR_TEXT_SETTINGS_DISCARD_TITLE))
+        ImGui::OpenPopup(SMR_TEXT_SETTINGS_DISCARD_TITLE);
+    ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(520), width), 0), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal(SMR_TEXT_SETTINGS_DISCARD_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted(SMR_TEXT_SETTINGS_DISCARD_LIST);
+    for (const auto& draft : drafts)
+        if (draft.dirty) ImGui::BulletText("%s", draft.title);
+    ImGui::TextWrapped("%s", SMR_TEXT_SETTINGS_DISCARD_HELP);
+    const bool keep = ShopButton(SMR_TEXT_SETTINGS_KEEP_EDITING, true, true);
+    ImGui::SetItemDefaultFocus();
+    ImGui::SameLine();
+    const bool discard = ShopButton(SMR_TEXT_SETTINGS_DISCARD, true);
+    if (keep || discard || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+        ImGui::CloseCurrentPopup();
+        if (discard) ConfirmConfigExit();
+        else CancelConfigExit();
+    }
+    ImGui::EndPopup();
+}
+
 void ConfigFrame(float width, float height)
 {
     if (drafts.empty())
         for (size_t i = 0; const char* name = ConfigFileName(i); ++i)
-            drafts.push_back(ConfigDraft{name, ConfigTabLabel(name), {}, {}, {}, {}, {}, {}});
+            drafts.push_back(ConfigDraft{name, ConfigSectionTitle(name), {}, {}, {}, {}, {}, {}});
     const ShopTheme theme;
-    ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(1020), width), std::min(UiPixels(700), height)), ImGuiCond_Always);
+    PrepareMenuWindow(width, height);
     if (ImGui::Begin(SMR_TEXT_SETTINGS_WINDOW, nullptr,
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
     {
-        UiScaleControls();
-        UiFontControls();
-        HostConfigSharing();
-        if (ShopButton(SMR_TEXT_SETTINGS_LAYOUT_BUTTON, true)) OpenLayout();
-        ImGui::SameLine();
-        ImGui::TextWrapped(SMR_TEXT_SETTINGS_CLOSE_HELP, LayoutKeyLabel());
-        LayoutSaveStatus();
-        ImGui::Separator();
-        if (ImGui::BeginTabBar("Configuration files", ImGuiTabBarFlags_FittingPolicyScroll))
+        if (ShopButton(SMR_TEXT_MENU_BACK, true))
         {
-            if (ImGui::BeginTabItem(SMR_TEXT_SETTINGS_SHORTCUTS_TAB "###ui-layout.json"))
-            {
-                ImGui::TextUnformatted(SMR_TEXT_SETTINGS_SHORTCUTS_HELP);
-                LayoutShortcuts();
-                ImGui::EndTabItem();
-            }
-            for (auto& draft : drafts)
-            {
-                // Reserve the dirty marker's width even when a file has no pending edits.
-                ImGui::SetNextItemWidth(ImGui::TabItemCalcSize(draft.tabLabel.c_str(), true).x);
-                const auto flags = draft.dirty ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None;
-                if (!ImGui::BeginTabItem(draft.tabLabel.c_str(), nullptr, flags)) continue;
-                DrawFile(draft);
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
+            BackMenu();
+            ImGui::End();
+            return;
         }
+        ImGui::SameLine();
+        ImGui::TextWrapped(SMR_TEXT_SETTINGS_CLOSE_HELP, hf_overlay_key_label);
+        ImGui::Separator();
+        const float available = ImGui::GetContentRegionAvail().x;
+        float sidebar = UiPixels(200);
+        for (const auto& draft : drafts)
+            sidebar = std::max(sidebar, ImGui::CalcTextSize(draft.title).x + UiPixels(40));
+        sidebar = std::min(sidebar, available * 0.42f);
+        const size_t previousSection = selectedSection;
+        if (ImGui::BeginChild("Settings navigation", ImVec2(sidebar, 0), ImGuiChildFlags_Borders))
+        {
+            ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_GENERAL);
+            NavigationItem(SMR_TEXT_SETTINGS_DISPLAY, "display", 0);
+            NavigationItem(SMR_TEXT_SETTINGS_SHORTCUTS_TAB, "ui-layout.json", 1);
+            NavigationItem(SMR_TEXT_SETTINGS_HOSTING, "hosting", 2);
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_GAMEPLAY);
+            for (size_t i = 0; i < drafts.size(); ++i)
+                NavigationItem(drafts[i].title, drafts[i].name, i + 3, drafts[i].dirty);
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        if (selectedSection != previousSection) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
+        if (ImGui::BeginChild("Settings content", ImVec2(0, 0), ImGuiChildFlags_Borders))
+        {
+            const auto& style = ImGui::GetStyle();
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, std::max(style.ItemSpacing.y, UiPixels(8))));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                ImVec2(style.FramePadding.x, std::max(style.FramePadding.y, (UiPixels(30) - ImGui::GetFontSize()) * 0.5f)));
+            if (selectedSection == 0)
+            {
+                ImGui::SeparatorText(SMR_TEXT_SETTINGS_DISPLAY);
+                ImGui::PushTextWrapPos(0);
+                ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_IMMEDIATE);
+                ImGui::PopTextWrapPos();
+                UiScaleControls();
+                UiFontControls();
+                ImGui::SeparatorText(SMR_TEXT_SETTINGS_LAYOUT_BUTTON);
+                ImGui::TextWrapped("%s", SMR_TEXT_SETTINGS_PANEL_HELP);
+                if (ShopButton(SMR_TEXT_SETTINGS_LAYOUT_BUTTON, true)) OpenLayout();
+                LayoutSaveStatus();
+            }
+            else if (selectedSection == 1)
+            {
+                ImGui::PushID("ui-layout.json");
+                ImGui::SeparatorText(SMR_TEXT_SETTINGS_SHORTCUTS_TAB);
+                ImGui::TextWrapped("%s", SMR_TEXT_SETTINGS_SHORTCUTS_HELP);
+                LayoutShortcuts();
+                ImGui::PopID();
+            }
+            else if (selectedSection == 2)
+            {
+                ImGui::SeparatorText(SMR_TEXT_SETTINGS_HOSTING);
+                ImGui::PushTextWrapPos(0);
+                ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_IMMEDIATE);
+                ImGui::PopTextWrapPos();
+                HostConfigSharing();
+                ImGui::TextWrapped("%s", SMR_TEXT_HOST_SHARING_HELP);
+            }
+            else if (selectedSection - 3 < drafts.size())
+            {
+                auto& draft = drafts[selectedSection - 3];
+                ImGui::PushID(draft.name);
+                ImGui::SeparatorText(draft.title);
+                ImGui::TextDisabled("%s", draft.name);
+                DrawFile(draft);
+                ImGui::PopID();
+            }
+            ImGui::PopStyleVar(2);
+        }
+        ImGui::EndChild();
+        DrawDiscardPrompt(width);
     }
     ImGui::End();
 }

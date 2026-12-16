@@ -21,7 +21,6 @@ namespace editorapp
 PanelPosition panelPositions[kPanelCount];
 std::wstring panelPositionsPath;
 bool panelPositionsLoaded;
-unsigned layoutHotkey = VK_F3;
 
 struct Shortcut { unsigned key; const char* label; };
 static constexpr Shortcut shortcuts[] = {
@@ -41,6 +40,13 @@ static constexpr int kDefaultFontPixels = 23;
 struct DisplaySettings { int percent = kDefaultScale; size_t font = kVerdanaFontIndex; int fontPixels = kDefaultFontPixels; };
 static DisplaySettings display;
 
+static void WarningText(const char* text)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
 float UiScale() { return static_cast<float>(display.percent) / kBaseScale; }
 size_t UiFontIndex() { return display.font; }
 static int AutoFontPixels(float scale) { return static_cast<int>(13.0f * scale + 1.0f); }
@@ -53,8 +59,6 @@ static const Shortcut* FindShortcut(unsigned key)
     return nullptr;
 }
 
-const char* LayoutKeyLabel() { return FindShortcut(layoutHotkey)->label; }
-
 /* A preview of each panel, dragged into place and saved on leaving. */
 struct LayoutPreview
 {
@@ -62,19 +66,10 @@ struct LayoutPreview
     bool grabbed, moved;
 };
 static LayoutPreview layoutPreviews[IM_ARRAYSIZE(panelPositions)];
-static bool layoutKeyWasDown;
-static bool LayoutKeyDown(unsigned key)
-{
-    DWORD process = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &process);
-    return process == GetCurrentProcessId() && (GetAsyncKeyState(key) & 0x8000);
-}
-// The host forwards new key presses only while it holds input, so the layout shortcut is polled.
-bool (*layoutKeyDown)(unsigned key) = LayoutKeyDown;
 
 static const char* PositionName(PositionPanel panel)
 {
-    static constexpr const char* names[] = {"checkout", "exchange", "loadout_cost", "kill_reward", "auto_stim"};
+    static constexpr const char* names[] = {"checkout", "loadout_cost", "kill_reward", "auto_stim"};
     static_assert(static_cast<size_t>(IM_ARRAYSIZE(names)) == kPanelCount, "Each panel needs a position key.");
     return names[PositionIndex(panel)];
 }
@@ -100,7 +95,6 @@ void InitPanelPositions()
     panelPositionsLoaded = false;
     hf_overlay_hotkey = VK_F2;
     hf_overlay_key_label = "F2";
-    layoutHotkey = VK_F3;
     scaleSaveFailed = fontSaveFailed = false;
     sharingSaveFailed = false;
     fontSizeStatus = FontSizeStatus::Ready;
@@ -176,17 +170,9 @@ void LoadPanelPositions()
         if (api->log) api->log(mod, "Spend My Resources UI settings are invalid; using defaults.");
         return;
     }
-    unsigned exchangeKey = ReadShortcut(document, "exchange_key", VK_F2);
-    unsigned layoutKey = ReadShortcut(document, "layout_key", VK_F3);
-    if (exchangeKey == layoutKey)
-    {
-        if (api->log) api->log(mod, "Spend My Resources shortcuts conflict; using defaults.");
-        exchangeKey = VK_F2;
-        layoutKey = VK_F3;
-    }
-    hf_overlay_hotkey = exchangeKey;
-    hf_overlay_key_label = FindShortcut(exchangeKey)->label;
-    layoutHotkey = layoutKey;
+    const unsigned menuKey = ReadShortcut(document, "exchange_key", VK_F2);
+    hf_overlay_hotkey = menuKey;
+    hf_overlay_key_label = FindShortcut(menuKey)->label;
     display = {ReadUiScale(document), ReadUiFont(document), ReadUiFontPixels(document)};
     if (const auto* share = document.Find("share_host_config"))
     {
@@ -205,8 +191,7 @@ void LoadPanelPositions()
     }
 }
 
-static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettings selected,
-    bool share = shareHostConfig)
+static bool SaveSettings(unsigned menuKey, DisplaySettings selected, bool share = shareHostConfig)
 {
     if (panelPositionsPath.empty())
     {
@@ -222,8 +207,7 @@ static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettin
     hfjson::Value document;
     document.kind = hfjson::Value::Object;
     document.At("version") = hfjson::Value::MakeNumber(1, true);
-    document.At("exchange_key") = hfjson::Value::MakeString(FindShortcut(exchangeKey)->label);
-    document.At("layout_key") = hfjson::Value::MakeString(FindShortcut(layoutKey)->label);
+    document.At("exchange_key") = hfjson::Value::MakeString(FindShortcut(menuKey)->label);
     document.At("scale_percent") = hfjson::Value::MakeNumber(selected.percent, true);
     document.At("font") = hfjson::Value::MakeString(kUiFonts[selected.font].label);
     if (share) document.At("share_host_config") = hfjson::Value::MakeBool(true);
@@ -244,7 +228,7 @@ static bool SaveSettings(unsigned exchangeKey, unsigned layoutKey, DisplaySettin
 
 void SavePanelPositions()
 {
-    positionSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, display);
+    positionSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), display);
 }
 
 void HostConfigSharing()
@@ -252,10 +236,12 @@ void HostConfigSharing()
     bool share = shareHostConfig;
     HfSession session{};
     if (api->session) api->session(mod, &session);
+    const float labelWidth = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x;
+    const auto label = WrapLabel(SMR_TEXT_HOST_SHARING, labelWidth) + "###host-sharing";
     ImGui::BeginDisabled(session.role == HF_SESSION_JOINER);
-    if (ImGui::Checkbox(SMR_TEXT_HOST_SHARING, &share))
+    if (ImGui::Checkbox(label.c_str(), &share))
     {
-        sharingSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, display, share);
+        sharingSaveFailed = !SaveSettings(hf_overlay_hotkey.load(), display, share);
         if (!sharingSaveFailed)
         {
             shareHostConfig = share;
@@ -265,25 +251,26 @@ void HostConfigSharing()
     ImGui::SetItemTooltip(SMR_TEXT_HOST_SHARING_HELP);
     ImGui::EndDisabled();
     if (sharingSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_HOST_SHARING_SAVE_FAILED);
-    if (SmrUsingHostConfig()) ImGui::TextDisabled(SMR_TEXT_HOST_SHARING_ACTIVE);
+        WarningText(SMR_TEXT_HOST_SHARING_SAVE_FAILED);
+    if (SmrUsingHostConfig())
+    {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("%s", SMR_TEXT_HOST_SHARING_ACTIVE);
+        ImGui::PopTextWrapPos();
+    }
 }
 
-bool SetShortcut(bool exchange, unsigned key)
+bool SetShortcut(unsigned key)
 {
     const Shortcut* shortcut = FindShortcut(key);
-    if (!shortcut || key == (exchange ? layoutHotkey : hf_overlay_hotkey.load())) return false;
-    if (!SaveSettings(exchange ? key : hf_overlay_hotkey.load(), exchange ? layoutHotkey : key, display))
+    if (!shortcut) return false;
+    if (!SaveSettings(key, display))
     {
         shortcutSaveFailed = true;
         return false;
     }
-    if (exchange)
-    {
-        hf_overlay_key_label = shortcut->label;
-        hf_overlay_hotkey = key;
-    }
-    else layoutHotkey = key;
+    hf_overlay_key_label = shortcut->label;
+    hf_overlay_hotkey = key;
     shortcutSaveFailed = false;
     positionSaveFailed = false;
     return true;
@@ -295,8 +282,8 @@ static ImVec2 OnScreen(ImVec2 position, float width, float height, ImVec2 size)
         std::clamp(position.y, 0.0f, std::max(0.0f, height - size.y)));
 }
 
-// Checkout, exchange, loadout cost, kill reward and Auto-Stim spots chosen for a 1080p screen.
-static constexpr ImVec2 kDefaultPositions[kPanelCount] = {{479, 189}, {693, 245}, {577, 88}, {1221, 27}, {936, 933}};
+// Checkout, loadout cost, kill reward and Auto-Stim spots chosen for a 1080p screen.
+static constexpr ImVec2 kDefaultPositions[kPanelCount] = {{479, 189}, {577, 88}, {1221, 27}, {936, 933}};
 
 static ImVec2 FitPanel(PositionPanel panel, ImVec2 position, float width, float height, bool placed)
 {
@@ -340,7 +327,7 @@ void TrackPanel(PositionPanel panel)
 void OpenLayout()
 {
     for (LayoutPreview& preview : layoutPreviews) preview = {};
-    SetScreens(shopOpen, SettingsScreen::Layout);
+    SetScreens(shopOpen, MenuScreen::Layout);
 }
 
 // A panel that was not dragged keeps what it had: its saved position, or its default spot.
@@ -353,22 +340,13 @@ void CloseLayout()
         panelPositions[i].hasPosition = true;
     }
     SavePanelPositions();
-    SetScreens(shopOpen, SettingsScreen::Config);
-}
-
-void FollowLayoutKey()
-{
-    const bool down = layoutKeyDown(layoutHotkey);
-    const bool pressed = down && !layoutKeyWasDown;
-    layoutKeyWasDown = down;
-    if (pressed) ToggleSettings();
+    SetScreens(shopOpen, MenuScreen::Config);
 }
 
 static void LayoutPanel(PositionPanel panel, float width, float height)
 {
     static constexpr struct { const char* window; const char* title; const char* about; } kPreviews[] = {
         {SMR_TEXT_CHECKOUT_WINDOW "###layout-checkout", SMR_TEXT_LAYOUT_CHECKOUT, SMR_TEXT_LAYOUT_CHECKOUT_HELP},
-        {SMR_TEXT_EXCHANGE_WINDOW "###layout-exchange", SMR_TEXT_LAYOUT_EXCHANGE, SMR_TEXT_LAYOUT_EXCHANGE_HELP},
         {"###layout-loadout-cost", SMR_TEXT_LOADOUT_COST, SMR_TEXT_LAYOUT_LOADOUT_HELP},
         {"###layout-kill-reward", SMR_TEXT_KILL_REWARD, SMR_TEXT_LAYOUT_KILL_REWARD_HELP},
         {"###layout-auto-stim", SMR_TEXT_LAYOUT_AUTO_STIM, SMR_TEXT_LAYOUT_AUTO_STIM_HELP},
@@ -386,7 +364,6 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
         ImGui::SetNextWindowPos(place, ImGuiCond_Always, pivot);
     }
     const bool checkout = panel == PositionPanel::Checkout;
-    const bool titled = checkout || panel == PositionPanel::Exchange;
     if (checkout) ImGui::SetNextWindowSize(CheckoutSize(width, height), ImGuiCond_Always);
     else if (panel == PositionPanel::AutoStim)
         ImGui::SetNextWindowSizeConstraints(ImVec2(UiPixels(kAutoStimLayoutWidth), UiPixels(kAutoStimLayoutHeight)),
@@ -400,7 +377,7 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
     }
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav |
-        (checkout ? 0 : ImGuiWindowFlags_AlwaysAutoResize) | (titled ? 0 : ImGuiWindowFlags_NoTitleBar);
+        (checkout ? 0 : ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar);
     if (ImGui::Begin(kPreviews[i].window, nullptr, flags))
     {
         if (panel == PositionPanel::AutoStim)
@@ -432,18 +409,15 @@ static void LayoutPanel(PositionPanel panel, float width, float height)
     ImGui::End();
 }
 
-static void ShortcutCombo(const char* label, bool exchange)
+static void ShortcutCombo(const char* label)
 {
-    const unsigned selected = exchange ? hf_overlay_hotkey.load() : layoutHotkey;
-    const unsigned other = exchange ? layoutHotkey : hf_overlay_hotkey.load();
+    const unsigned selected = hf_overlay_hotkey.load();
     ImGui::SetNextItemWidth(UiPixels(100));
     if (ImGui::BeginCombo(label, FindShortcut(selected)->label))
     {
         for (const Shortcut& shortcut : shortcuts)
         {
-            ImGui::BeginDisabled(shortcut.key == other);
-            if (ImGui::Selectable(shortcut.label, selected == shortcut.key)) SetShortcut(exchange, shortcut.key);
-            ImGui::EndDisabled();
+            if (ImGui::Selectable(shortcut.label, selected == shortcut.key)) SetShortcut(shortcut.key);
         }
         ImGui::EndCombo();
     }
@@ -451,25 +425,23 @@ static void ShortcutCombo(const char* label, bool exchange)
 
 void LayoutShortcuts()
 {
-    ShortcutCombo(SMR_TEXT_EXCHANGE_SHORTCUT, true);
-    ShortcutCombo(SMR_TEXT_SETTINGS_SHORTCUT, false);
+    ShortcutCombo(SMR_TEXT_MENU_SHORTCUT);
     if (shortcutSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_SHORTCUT_SAVE_FAILED);
+        WarningText(SMR_TEXT_SHORTCUT_SAVE_FAILED);
 }
 
 void LayoutSaveStatus()
 {
     if (positionSaveFailed)
     {
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_LAYOUT_SAVE_FAILED);
-        ImGui::SameLine();
+        WarningText(SMR_TEXT_LAYOUT_SAVE_FAILED);
         if (ShopButton(SMR_TEXT_LAYOUT_RETRY, true)) SavePanelPositions();
     }
 }
 
 static bool SaveDisplay(DisplaySettings selected)
 {
-    if (!SaveSettings(hf_overlay_hotkey.load(), layoutHotkey, selected)) return false;
+    if (!SaveSettings(hf_overlay_hotkey.load(), selected)) return false;
     display = selected;
     positionSaveFailed = false;
     return true;
@@ -479,9 +451,7 @@ void UiScaleControls()
 {
     const int percent = display.percent;
     int next = percent;
-    ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), SMR_TEXT_UI_SIZE, percent);
-    ImGui::SameLine();
     if (ShopButton(SMR_TEXT_UI_SIZE_DOWN "##UiSize", percent > kMinScale)) next = percent - kScaleStep;
     ImGui::SameLine();
     if (ShopButton(SMR_TEXT_UI_SIZE_UP "##UiSize", percent < kMaxScale, true)) next = percent + kScaleStep;
@@ -489,7 +459,7 @@ void UiScaleControls()
     if (ShopButton(SMR_TEXT_UI_SIZE_RESET "##UiSize", percent != kDefaultScale)) next = kDefaultScale;
     if (next != percent) scaleSaveFailed = !SaveDisplay({next, display.font, display.fontPixels});
     if (scaleSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_UI_SIZE_SAVE_FAILED);
+        WarningText(SMR_TEXT_UI_SIZE_SAVE_FAILED);
 }
 
 static void SetFontPixels(int pixels)
@@ -505,14 +475,19 @@ static void UiFontSizeControls()
     const ImGuiStyle& style = ImGui::GetStyle();
     char text[16];
     snprintf(text, sizeof text, "%d", current);
-    ImGui::SetNextItemWidth(std::max(UiPixels(55), ImGui::CalcTextSize("30").x + 2 * style.FramePadding.x + 2));
+    const float fieldWidth = std::max(UiPixels(55), ImGui::CalcTextSize("30").x + 2 * style.FramePadding.x + 2);
+    const float totalWidth = fieldWidth + ImGui::CalcTextSize(SMR_TEXT_FONT_SIZE).x +
+        ImGui::CalcTextSize(SMR_TEXT_FONT_SIZE_AUTOMATIC).x + ImGui::GetFrameHeight() +
+        2 * style.ItemInnerSpacing.x + style.ItemSpacing.x;
+    const bool inlineAutomatic = ImGui::GetContentRegionAvail().x >= totalWidth;
+    ImGui::SetNextItemWidth(fieldWidth);
     // ImGui holds the draft while editing, so the font only changes on commit.
     ImGui::BeginDisabled(automatic);
     const bool entered = ImGui::InputText(SMR_TEXT_FONT_SIZE, text, sizeof text,
         ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
     const bool commit = entered || ImGui::IsItemDeactivatedAfterEdit();
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    if (inlineAutomatic) ImGui::SameLine();
     if (ImGui::Checkbox(SMR_TEXT_FONT_SIZE_AUTOMATIC, &automatic))
         SetFontPixels(automatic ? 0 : current);
     else if (!automatic && commit)
@@ -529,14 +504,17 @@ static void UiFontSizeControls()
     switch (fontSizeStatus)
     {
     case FontSizeStatus::Invalid:
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning),
-            SMR_TEXT_FONT_SIZE_RANGE, kMinFontPixels, kMaxFontPixels);
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+        ImGui::TextWrapped(SMR_TEXT_FONT_SIZE_RANGE, kMinFontPixels, kMaxFontPixels);
+        ImGui::PopStyleColor();
         break;
     case FontSizeStatus::SaveFailed:
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_FONT_SIZE_SAVE_FAILED);
+        WarningText(SMR_TEXT_FONT_SIZE_SAVE_FAILED);
         break;
     case FontSizeStatus::Ready:
-        ImGui::TextDisabled(SMR_TEXT_FONT_SIZE_FIXED, kMinFontPixels, kMaxFontPixels);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped(SMR_TEXT_FONT_SIZE_FIXED, kMinFontPixels, kMaxFontPixels);
+        ImGui::PopStyleColor();
         break;
     }
 }
@@ -563,10 +541,13 @@ void UiFontControls()
     }
     UiFontSizeControls();
     if (fontSaveFailed)
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_FONT_SAVE_FAILED);
+        WarningText(SMR_TEXT_FONT_SAVE_FAILED);
     else if (!UiFontAvailable(display.font))
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_FONT_FALLBACK,
-            kUiFonts[display.font].label);
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+        ImGui::TextWrapped(SMR_TEXT_FONT_FALLBACK, kUiFonts[display.font].label);
+        ImGui::PopStyleColor();
+    }
 }
 
 void LayoutFrame(float width, float height)
@@ -581,7 +562,8 @@ void LayoutFrame(float width, float height)
     {
         UiScaleControls();
         ImGui::Separator();
-        ImGui::TextWrapped(SMR_TEXT_LAYOUT_CLOSE_HELP, LayoutKeyLabel());
+        if (ShopButton(SMR_TEXT_LAYOUT_DONE, true)) CloseLayout();
+        ImGui::TextWrapped(SMR_TEXT_LAYOUT_CLOSE_HELP, hf_overlay_key_label);
     }
     ImGui::End();
 }

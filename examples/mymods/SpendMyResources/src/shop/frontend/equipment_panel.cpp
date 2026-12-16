@@ -12,6 +12,7 @@ void EquipmentPanel(bool pending, float tileSide)
         return;
     }
     uint32_t item = 0;
+    TileIcon icon;
     for (size_t tier = 0; tier < status.count; ++tier)
     {
         const auto& row = status.tiers[tier];
@@ -22,6 +23,7 @@ void EquipmentPanel(bool pending, float tileSide)
             ImGui::TextUnformatted(group.weapon);
             if (!item) ImGui::TextWrapped(SMR_TEXT_EQUIPMENT_TIER_HELP);
             item = group.item;
+            icon = {icons::Texture() ? icons::Find(icons::WEAPON, group.weapon) : nullptr};
         }
         ImGui::PushID(static_cast<int>(tier));
         ImGui::SeparatorText(group.tier);
@@ -37,7 +39,7 @@ void EquipmentPanel(bool pending, float tileSide)
                     ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
                 ImGui::SameLine();
             ImGui::BeginDisabled(!enabled);
-            if (UpgradeTile(tile.c_str(), tileSide, row.purchased == i || selected == i) && enabled)
+            if (UpgradeTile(tile.c_str(), tileSide, row.purchased == i || selected == i, icon) && enabled)
             {
                 const unsigned pick = selected == i ? 0 : i;
                 if (SmrSelectEquipment(mod, &group, pick)) preview = selected = pick ? pick : 1;
@@ -45,6 +47,7 @@ void EquipmentPanel(bool pending, float tileSide)
             ImGui::EndDisabled();
             if (ImGui::IsItemFocused()) preview = i;
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) hovered = i;
+            if (icon.mask) ImGui::SetItemTooltip("%s", choice.title);
         }
         const auto& choice = group.choices[(hovered ? hovered : preview) - 1];
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", choice.title);

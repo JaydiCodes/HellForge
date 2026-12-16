@@ -38,6 +38,7 @@
 #define SMR_TEXT_EXTRA_GRANT_UNVERIFIED \
     "Extra stratagem grant could not be verified; purchase retained and not retried in this mission."
 #define SMR_TEXT_MISSION_ABANDONED_SUFFIX "; mission abandoned, %u%% paid"
+#define SMR_TEXT_MISSION_FAILED_SUFFIX "; mission failed, %u%% paid"
 #define SMR_TEXT_MISSION_KILL_SUMMARY "Mission kills: %u team kills, %llu Req share + %llu Req bonus%s."
 #define SMR_TEXT_ADDITION_UNVERIFIED "Runtime addition failed verification; ledger unchanged."
 #define SMR_TEXT_KILL_REWARD_STOPPED "Kill reward stopped. %s Shop disabled; do not retry."

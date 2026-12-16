@@ -590,7 +590,8 @@ int main(int argc, char** argv)
                 { puts("FAIL shop did not pass raw input through before capturing"); failures++; }
                 g_testRawPress = false;
             }
-            if (frame == 10 || frame == 50 || frame == 70 || frame == 100 || frame == 115) Key(window, VK_F2);
+            if (frame == 10 || frame == 50 || frame == 70 || frame == 75 || frame == 82 ||
+                frame == 100 || frame == 115) Key(window, VK_F2);
             if (frame == 13)
             {
                 SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(100, 100));
@@ -604,7 +605,8 @@ int main(int argc, char** argv)
                 { puts("FAIL shop must keep only the left release from the raw input buffer"); failures++; }
             }
             if (frame == 12) Key(window, VK_F1);
-            if (frame == 34) Key(window, VK_ESCAPE);
+            if (frame == 14 || frame == 47) Key(window, VK_F3);
+            if (frame == 34 || frame == 36) Key(window, VK_ESCAPE);
             if (frame == 60) g_shopState = HF_STATE_MISSION;
             if (frame == 90) g_shopState = HF_STATE_SHIP;
             const LPARAM button = MAKELPARAM(785, 375);
@@ -761,10 +763,11 @@ int main(int argc, char** argv)
         }
         if (shop)
         {
-            if (frame == 16 || frame == 45 || frame == 55 || frame == 65 || frame == 80 || frame == 110 || frame == 120)
+            if (frame == 16 || frame == 45 || frame == 48 || frame == 55 || frame == 65 || frame == 80 ||
+                frame == 85 || frame == 110 || frame == 120)
             {
                 RECT center = {500, 330, 750, 390};
-                const bool open = frame == 16 || frame == 55 || frame == 110;
+                const bool open = frame == 16 || frame == 55 || frame == 65 || frame == 80 || frame == 110;
                 int drawn = Screenshot(frame == 16 && argc > 2 ? argv[2] : NULL, width, height, &center);
                 if (open ? drawn < 1000 : drawn > 100)
                 { printf("FAIL shop at frame %d: %d changed pixels, expected %s\n", frame, drawn, open ? "open" : "closed"); failures++; }

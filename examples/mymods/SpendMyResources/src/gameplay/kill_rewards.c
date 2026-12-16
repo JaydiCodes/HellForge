@@ -32,9 +32,10 @@ static SmrKillSummary kill_summary;
  * mission's reward therefore waits for the ship, or the next mission, before it is due. */
 static SmrKillSummary kill_settled;
 static int kill_settled_waiting;
-static volatile LONG mission_abandoned;
+static volatile LONG mission_outcome;
 static HfMod* telemetry_mod;
 static HfFn_SendMissionEndTelemetry send_mission_end;
+enum { MISSION_END_TELEMETRY = 0x13462C0 };
 
 typedef struct SmrKillPayout { uint64_t team, mine, share, bonus; unsigned players; } SmrKillPayout;
 
@@ -92,24 +93,27 @@ void SmrLastKillSummary(SmrKillSummary* out)
     ReleaseSRWLockShared(&shop_lock);
 }
 
-/* The player chose to leave ("abandoned"), or the host did ("host_abandoned"). */
-static int AbandonedOutcome(const char* outcome)
-{
-    return !strcmp(outcome, "abandoned") || !strcmp(outcome, "host_abandoned");
-}
-
 static void MissionEndTelemetry(uint64_t player, const uint8_t* outcome, uint8_t r8, uint8_t r9)
 {
     const HfApi* api = HF_API(telemetry_mod);
     char name[32] = "";
     /* Read a byte at a time: a short name can end just before memory that cannot be read. */
     for (size_t i = 0; outcome && i + 1 < sizeof name; ++i)
-        if (api->read((uintptr_t)(outcome + i), &name[i], 1) || !name[i])
+    {
+        if (api->read((uintptr_t)(outcome + i), &name[i], 1))
         {
-            name[i] = '\0';
+            name[0] = '\0';
             break;
         }
-    InterlockedExchange(&mission_abandoned, AbandonedOutcome(name));
+        if (!name[i]) break;
+    }
+    /* The session reports a voluntary departure as "left", not "disconnected". */
+    if (!strcmp(name, "abandoned") || !strcmp(name, "host_abandoned") || !strcmp(name, "left"))
+        InterlockedExchange(&mission_outcome, SMR_KILL_OUTCOME_ABANDONED);
+    else if (!strcmp(name, "failed"))
+        InterlockedExchange(&mission_outcome, SMR_KILL_OUTCOME_FAILED);
+    else if (name[0])
+        InterlockedCompareExchange(&mission_outcome, SMR_KILL_OUTCOME_NORMAL, SMR_KILL_OUTCOME_UNKNOWN);
     api->log(telemetry_mod, "Mission outcome: %s.", name[0] ? name : "(unreadable)");
     if (send_mission_end) send_mission_end(player, outcome, r8, r9);
 }
@@ -127,10 +131,17 @@ static int InitKillRewards(HfMod* mod, const SmrConfigInput* input)
     }
     if (hf_has_functions_(mod) && api->function) entity_descriptor = hf_fn_EntityDescriptor(mod);
     if (!entity_descriptor) api->log(mod, "EntityDescriptor unavailable; kill rewards identify enemies from spawns only.");
+    /* The installed loader may not include this SDK name even on the reviewed game build. */
+    const uintptr_t game = api->module_base("game.dll", NULL);
     telemetry_mod = mod;
-    if (!hf_has_functions_(mod) || !api->hook_function ||
-        hf_hook_SendMissionEndTelemetry(mod, MissionEndTelemetry, &send_mission_end, 0))
-        api->log(mod, "SendMissionEndTelemetry hook refused; abandoned missions pay their full kill reward.");
+    if (!game || !api->hook ||
+        !api->code_matches(game + MISSION_END_TELEMETRY,
+            "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 81 EC 30 02 00 00") ||
+        api->hook(mod, game + MISSION_END_TELEMETRY, (void*)MissionEndTelemetry, (void**)&send_mission_end))
+    {
+        api->log(mod, "Could not install the reviewed SendMissionEndTelemetry hook. Kill rewards disabled.");
+        return 0;
+    }
     api->log(mod, "Loaded kill-rewards.json (%u enemies).", (unsigned)(ENEMY_COUNT + modded_enemy_count));
     return 1;
 }
@@ -231,20 +242,21 @@ static void SettleKills(HfMod* mod)
     if (!players && kill_count) HF_API(mod)->log(mod, "Kill rewards: player count unknown; paying the whole team total.");
     SmrKillPayout payout = KillPayout(kill_team, kill_mine, players);
     kill_settled = (SmrKillSummary){0, (unsigned)kill_count, (unsigned)kill_mine_count, payout.players,
-        payout.team, payout.mine, payout.share, payout.bonus, payout.share + payout.bonus, 0};
+        payout.team, payout.mine, payout.share, payout.bonus, payout.share + payout.bonus, SMR_KILL_OUTCOME_UNKNOWN};
     kill_settled_waiting = 1;
     ResetKills();
 }
 
-/* An abandoned mission pays SMR_KILL_ABANDON_PERCENT of its reward; any other outcome pays it all. */
 static void FinishKills(HfMod* mod)
 {
-    const int abandoned = InterlockedExchange(&mission_abandoned, 0) != 0;
+    const SmrKillOutcome outcome = (SmrKillOutcome)InterlockedExchange(&mission_outcome, SMR_KILL_OUTCOME_UNKNOWN);
     if (!kill_settled_waiting) return;
     kill_settled_waiting = 0;
     SmrKillSummary summary = kill_settled;
-    summary.abandoned = abandoned;
-    if (abandoned) summary.earned = summary.earned * SMR_KILL_ABANDON_PERCENT / 100;
+    summary.outcome = outcome;
+    const char* reduced = outcome == SMR_KILL_OUTCOME_ABANDONED ? SMR_TEXT_MISSION_ABANDONED_SUFFIX :
+        outcome == SMR_KILL_OUTCOME_FAILED ? SMR_TEXT_MISSION_FAILED_SUFFIX : NULL;
+    if (reduced) summary.earned = summary.earned * SMR_KILL_REDUCED_PERCENT / 100;
     kill_reward_due += summary.earned;
     AcquireSRWLockExclusive(&shop_lock);
     summary.sequence = kill_summary.sequence + 1;
@@ -252,9 +264,10 @@ static void FinishKills(HfMod* mod)
     kill_summary = summary;
     ReleaseSRWLockExclusive(&shop_lock);
     if (!summary.team_kills) return;
+    if (outcome == SMR_KILL_OUTCOME_UNKNOWN)
+        HF_API(mod)->log(mod, "Kill rewards: no mission outcome was reported; paying the normal reward.");
     char penalty[64] = "";
-    if (abandoned)
-        snprintf(penalty, sizeof penalty, SMR_TEXT_MISSION_ABANDONED_SUFFIX, (unsigned)SMR_KILL_ABANDON_PERCENT);
+    if (reduced) snprintf(penalty, sizeof penalty, reduced, (unsigned)SMR_KILL_REDUCED_PERCENT);
     HF_API(mod)->log(mod, "Kill rewards: team %u kills worth %llu Req, split %u ways = %llu; your %u kills worth %llu "
         "earn a %llu Req team bonus%s. %llu Req is paid on the ship.", summary.team_kills,
         (unsigned long long)summary.team, summary.players, (unsigned long long)summary.share, summary.own_kills,

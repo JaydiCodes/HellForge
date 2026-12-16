@@ -1,13 +1,27 @@
 - **Pelican Stratagems**
-    - Booster to call down loitering pelican for 20 minutes (Squad wide)
+    - Booster to call down loitering pelican for 10 minutes
+        - Only booster owner get's strategems
         - Cooldown 8 minutes
-    	- Once loitering, extra strategems become available
-        	- pelican transport A to B
+        - Can be targeted
+        - Will RTB instead of being shot down when enough damage has been done
+        - Will RTB after 10 minutes, after completing current task
+        - Adds strategems:
+          - Pelican Call-Down
+          - Pelican Loiter
+          - Pelican Pickup
+          - Pelican Support
+          - Pelican RTD
+    	- Once called down, other strategems become available
+        	- Pickup
             	- Strat at location causes it to land there
             	- Once boarded, asks for map ping from caller to land at location
-        	- Dismiss
+        	- RTD (Return to destroyer)
+            	- Dismiss pelican back to destroyer
             	- Dismissing should check time remaining and reduce that percentage left of the cooldown
-                	- Example, 10 minute dismiss means 50% reduced cooldown means 4 minutes
-        	- Attack location
-        	- Loiter at caller
-        	- Loiter squad middle position
+              	- Example, 10 minute dismiss means 50% reduced cooldown means 4 minutes
+        	- Support
+            	- Lower dynamic loiter at beacon location, 100m radius
+            	- Will actively attack targets in a 200m radius, priority on targets close to beacon
+        	- Loiter
+            	- Returns to safe loiter pattern around the center position of all players
+            	- Will periodically fire rounds at safe targets within 50m proximity of helldivers

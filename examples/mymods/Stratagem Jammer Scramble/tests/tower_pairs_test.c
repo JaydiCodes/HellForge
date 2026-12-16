@@ -21,8 +21,12 @@ static uint8_t blocker_active[] = {1, 1, 1}, area_active[8];
 static const float point[2][3] = {{30, 40, 5}, {35, 40, 5}};
 static uint32_t state = HF_STATE_MISSION;
 static int resident_package, resident_unit, package_calls, spawn_calls, remove_calls, authority = 1;
+static uintptr_t unreadable;
+static uint32_t hidden_entity, spawn_network = LOCAL_NETWORK_ID;
 static uint32_t removed[8];
 static const void* spawn_context[8];
+static unsigned pulse_writes;
+static float blocker_radius = 50;
 
 static uintptr_t Global(HfMod* mod, const char* name)
 {
@@ -32,6 +36,7 @@ static uintptr_t Global(HfMod* mod, const char* name)
 
 static int Read(uintptr_t from, void* to, size_t size)
 {
+    if (from == unreadable) return 1;
     if (from == native.game + 0x3326568) from = (uintptr_t)&blocker_cell;
     else if (from == native.game + 0x33264B0) from = (uintptr_t)&area_cell;
     else if (from == native.game + 0x347CEB0) from = (uintptr_t)&system_cell;
@@ -47,10 +52,46 @@ static int Write(uintptr_t to, const void* from, size_t size)
     return 0;
 }
 
+static int SetLive(HfMod* mod, HfRef target, const HfField* field, const HfValue* value, uint32_t flags)
+{
+    (void)mod;
+    assert(target == JAMMER_TOWER && !flags && !strcmp(field->component, "StratagemBlockerComponentData"));
+    assert(field->offset == 12 && field->type == HF_TYPE_F32);
+    if (value)
+    {
+        assert(value->type == HF_TYPE_F32 && value->number >= 50 && value->number <= 420);
+        blocker_radius = (float)value->number;
+        ++pulse_writes;
+    }
+    else blocker_radius = 50;
+    return HF_APPLIES_RESPAWN;
+}
+
+static float CloneRadius(void)
+{
+    float radius;
+    memcpy(&radius, area_settings + 8 * 16 + 4 * 28 + 12, sizeof radius);
+    return radius;
+}
+
+static void CheckPulseDistribution(void)
+{
+    unsigned short_rolls = 0, long_rolls = 0;
+    for (uint32_t i = 0; i < 4096; ++i)
+    {
+        const float radius = PulseRadius(300, i << 20);
+        assert(radius >= 50 && radius <= 300);
+        short_rolls += radius < 100;
+        long_rolls += radius > 250;
+    }
+    assert(short_rolls > 1400 && short_rolls < 1550 && long_rolls > 140 && long_rolls < 190);
+    assert(PulseRadius(300, 0) == 50 && PulseRadius(300, UINT32_MAX) > 299);
+}
+
 static void Log(HfMod* mod, const char* fmt, ...) { (void)mod; (void)fmt; }
 static uint32_t State(HfMod* mod) { (void)mod; return state; }
 static int Authority(HfMod* mod, uint32_t id) { (void)mod; assert(id >= 81 && id < 89); return authority; }
-static const void* Descriptor(uint32_t id) { return id >= 81 && id < 89 ? &mounts[id - 81] : NULL; }
+static const void* Descriptor(uint32_t id) { return id >= 81 && id < 89 && id != hidden_entity ? &mounts[id - 81] : NULL; }
 static const float* Position(uint32_t unit, int32_t node) { return node == 0 && unit >= 4 && unit <= 5 ? point[unit - 4] : NULL; }
 static uint8_t UnitLoaded(uint64_t type, uint64_t id) { return resident_unit && type == UNIT_RESOURCE_TYPE && id == SCRAMBLER_UNIT; }
 static int PackageLoaded(uint64_t id) { assert(id == scrambler_package); return resident_package; }
@@ -69,7 +110,7 @@ static uint32_t* Request(uint32_t* entity, uint64_t type, SpawnRequest* request)
     assert(request->pose[13] == 40 && request->pose[14] == 5);
     assert(request->context != NULL && request->options == NULL);
     spawn_context[i] = request->context;
-    mounts[i] = (EntityDescriptor){type, 81u + (uint32_t)i, 11u + (uint32_t)i, LOCAL_NETWORK_ID};
+    mounts[i] = (EntityDescriptor){type, 81u + (uint32_t)i, 11u + (uint32_t)i, spawn_network};
     area_active[i] = 1;
     *entity = mounts[i].entity;
     return entity;
@@ -95,8 +136,10 @@ static void Update(HfMod* mod)
 
 int main(void)
 {
+    CheckPulseDistribution();
+    pulse_rng = UINT32_C(0x12345678);
     const HfApi api = {.size = sizeof api, .log = Log, .read = Read, .write = Write,
-        .game_state = State, .global = Global, .is_authority = Authority};
+        .set_live = SetLive, .game_state = State, .global = Global, .is_authority = Authority};
     HfMod mod = {&api};
     native.game = 1;
     native.exe = 2;
@@ -135,12 +178,12 @@ int main(void)
     AreaIndex index[2] = {{SCRAMBLER_MOUNT, 0, 0}, {tower_mount, 0, 0}};
     memcpy(area_settings, index, sizeof index);
     const float vanilla_radius = 150;
-    float clone_radius;
     memcpy(area_settings + 8 * 16 + 12, &vanilla_radius, sizeof vanilla_radius);
     memcpy(area_settings + 8 * 16 + 4 * 28 + 12, &vanilla_radius, sizeof vanilla_radius);
 
     Update(&mod);
-    assert(package_calls == 0 && spawn_calls == 0);
+    assert(package_calls == 0 && spawn_calls == 0 && pulse_writes == 1);
+    const float first_pulse = blocker_radius;
     index[1].record = 4;
     memcpy(area_settings, index, sizeof index);
     Update(&mod);
@@ -160,32 +203,92 @@ int main(void)
     Update(&mod);
     Update(&mod);
     assert(spawn_calls == 2 && remove_calls == 0 && spawn_context[0] != spawn_context[1]);
-    memcpy(&clone_radius, area_settings + 8 * 16 + 4 * 28 + 12, sizeof clone_radius);
-    assert(clone_radius == 250);
+    assert(CloneRadius() == 360);
     assert(!memcmp(&vanilla_radius, area_settings + 8 * 16 + 12, sizeof vanilla_radius));
 
     authority = 0;
     blocker_active[0] = 0;
     Update(&mod);
-    assert(remove_calls == 0);
+    assert(remove_calls == 0 && CloneRadius() == 300 && pulse_writes == 2);
+    assert(fabsf(blocker_radius - (50 + (first_pulse - 50) * 250 / 310)) < 0.001f);
     authority = 1;
+    clock_ms = 950;
     Update(&mod);
     assert(remove_calls == 1 && removed[0] == 81);
+    clock_ms = 999;
+    Tick(&mod, 0, NULL);
+    assert(pulse_writes == 2);
+    clock_ms = 1000;
     blocker_active[0] = 1;
     Update(&mod);
-    assert(spawn_calls == 2 && remove_calls == 1);
+    assert(spawn_calls == 2 && remove_calls == 1 && CloneRadius() == 360);
+    assert(pulse_writes == 3 && blocker_radius != first_pulse);
+    const float second_pulse = blocker_radius;
     mounts[0] = (EntityDescriptor){SCRAMBLER_MOUNT, 81, 11, 15};
     area_active[0] = 0;
+    towers[2].resource = JAMMER_TOWER;
     Update(&mod);
-    assert(spawn_calls == 3 && remove_calls == 1);
+    assert(spawn_calls == 3 && remove_calls == 1 && CloneRadius() == 420);
+    assert(fabsf(blocker_radius - (50 + (second_pulse - 50) * 370 / 310)) < 0.001f);
+    assert(!memcmp(&vanilla_radius, area_settings + 8 * 16 + 12, sizeof vanilla_radius));
 
     const uint32_t one = 1;
     memcpy(blockers + 0xC, &one, sizeof one);
     Update(&mod);
-    assert(remove_calls == 2 && removed[1] == 82);
+    assert(remove_calls == 2 && removed[1] == 82 && CloneRadius() == 300);
+    assert(fabsf(blocker_radius - (50 + (second_pulse - 50) * 250 / 310)) < 0.001f);
     state = HF_STATE_PREPARE_SHIP;
     Update(&mod);
     assert(remove_calls == 3 && removed[2] == 83);
-    assert(package_calls == 1);
+    assert(package_calls == 1 && blocker_radius == 50);
+
+    mounts[1] = mounts[2] = (EntityDescriptor){0};
+    Update(&mod);
+    state = HF_STATE_MISSION;
+    hidden_entity = 84;
+    spawn_network = 1234;
+    Update(&mod);
+    Update(&mod);
+    assert(spawn_calls == 4 && remove_calls == 3);
+    blocker_active[0] = 0;
+    Update(&mod);
+    assert(spawn_calls == 4 && remove_calls == 3);
+    hidden_entity = 0;
+    unreadable = (uintptr_t)&mounts[3];
+    Update(&mod);
+    assert(remove_calls == 3);
+    unreadable = 0;
+    authority = 0;
+    Update(&mod);
+    assert(remove_calls == 3);
+    authority = 1;
+    Update(&mod);
+    assert(remove_calls == 4 && removed[3] == 84);
+
+    mounts[3] = (EntityDescriptor){0};
+    Update(&mod);
+    blocker_active[0] = 1;
+    spawn_network = LOCAL_NETWORK_ID;
+    Update(&mod);
+    Update(&mod);
+    assert(spawn_calls == 5);
+    mounts[4].network = 4321;
+    blocker_active[0] = 0;
+    Update(&mod);
+    assert(remove_calls == 5 && removed[4] == 85);
+
+    mounts[4] = (EntityDescriptor){0};
+    Update(&mod);
+    blocker_active[0] = 1;
+    hidden_entity = 86;
+    Update(&mod);
+    blocker_active[0] = 0;
+    hidden_entity = 0;
+    mounts[5].resource = SCRAMBLER_MOUNT;
+    Update(&mod);
+    assert(remove_calls == 5);
+    mounts[5].resource = tower_mount;
+    Update(&mod);
+    assert(remove_calls == 6 && removed[5] == 86);
     puts("Tower pair tests passed");
 }

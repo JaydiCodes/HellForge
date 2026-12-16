@@ -62,12 +62,9 @@ const char* UpgradeName(SmrUpgrade upgrade)
 
 static bool DrawGameStratagemIcon(const char* sprite, ImU32 tint, ImVec2 center, float size)
 {
-    if (!sprite || !icons::Texture()) return false;
-    const icons::Icon* layer = icons::Find(icons::STRATAGEM, sprite);
-    const icons::Icon* white = icons::Find(icons::STRATAGEM_WHITE, sprite);
-    if (!layer || !white) return false;
-    DrawIconLayer(*layer, tint, center, size);
-    DrawIconLayer(*white, IM_COL32(255, 255, 238, 255), center, size);
+    const auto icon = FindGameStratagemIcon(sprite);
+    if (!icon.mask) return false;
+    DrawGameIcon(icon, tint, center, size);
     return true;
 }
 

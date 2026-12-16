@@ -91,12 +91,21 @@ static Value List()
     return value;
 }
 
+static std::string FieldId(const char* label)
+{
+    if (label[0] == '#' && label[1] == '#') return label;
+    ImGui::TextWrapped("%s", label);
+    return std::string("###") + label;
+}
+
 static bool EditText(Value& row, const char* key, const char* label, bool multiline = false)
 {
     const auto* old = row.Find(key);
     std::string text = old ? old->text : "";
-    if (!(multiline ? ImGui::InputTextMultiline(label, &text, ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 3)) :
-        ImGui::InputText(label, &text))) return false;
+    const auto id = FieldId(label);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (!(multiline ? ImGui::InputTextMultiline(id.c_str(), &text, ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 3)) :
+        ImGui::InputText(id.c_str(), &text))) return false;
     row.At(key) = Value::MakeString(text);
     return true;
 }
@@ -105,7 +114,9 @@ static bool EditNumber(Value& row, const char* key, const char* label, const cha
 {
     const auto* old = row.Find(key);
     std::string text = old ? old->text : "";
-    if (!ImGui::InputTextWithHint(label, hint, &text, ImGuiInputTextFlags_CharsScientific)) return false;
+    const auto id = FieldId(label);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (!ImGui::InputTextWithHint(id.c_str(), hint, &text, ImGuiInputTextFlags_CharsScientific)) return false;
     if (text.empty()) row.Erase(key);
     else
     {
@@ -120,7 +131,11 @@ template<typename Draw>
 static bool Pick(Value& row, const char* key, const char* label, Draw draw)
 {
     const auto current = row.GetString(key);
-    if (!ImGui::BeginCombo(label, current.c_str())) return false;
+    const auto id = FieldId(label);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool open = ImGui::BeginCombo(id.c_str(), current.c_str());
+    if (!current.empty()) ImGui::SetItemTooltip("%s", current.c_str());
+    if (!open) return false;
     bool changed = false;
     draw([&](const char* item) {
         if (ImGui::Selectable(item, current == item) && current != item)
@@ -157,9 +172,16 @@ static bool Rows(std::vector<Value>& rows, const char* labelKey, Draw draw, Add 
         ImGui::PushID(static_cast<int>(i));
         auto& row = rows[i];
         const auto label = row.GetString(labelKey, row.GetString("id"));
+        const char* title = label.empty() ? SMR_TEXT_EQUIPMENT_UNNAMED : label.c_str();
+        const auto& style = ImGui::GetStyle();
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float arrowWidth = ImGui::GetFontSize() + 2 * style.FramePadding.x;
+        const float removeWidth = ImGui::CalcTextSize(SMR_TEXT_EQUIPMENT_REMOVE).x + 2 * style.FramePadding.x;
+        const bool inlineRemove = arrowWidth + ImGui::CalcTextSize(title).x + style.ItemSpacing.x + removeWidth <= available;
+        const auto wrapped = WrapLabel(title, std::max(1.0f, available - arrowWidth));
         const bool open = ImGui::TreeNodeEx("row", ImGuiTreeNodeFlags_AllowOverlap, "%s",
-            label.empty() ? SMR_TEXT_EQUIPMENT_UNNAMED : label.c_str());
-        ImGui::SameLine();
+            wrapped.c_str());
+        if (inlineRemove) ImGui::SameLine();
         const bool erase = ShopButton(SMR_TEXT_EQUIPMENT_REMOVE, true);
         if (open)
         {
@@ -176,12 +198,13 @@ static bool Rows(std::vector<Value>& rows, const char* labelKey, Draw draw, Add 
     return add() || changed;
 }
 
-static bool DrawPriceOverride(Value& row, const char* currency)
+static bool DrawPriceOverride(Value& row, unsigned currency)
 {
     if (!ImGui::TreeNode(SMR_TEXT_EQUIPMENT_PRICE)) return false;
     auto* price = row.Find("price");
     auto draft = price ? *price : Object();
-    const bool changed = EditNumber(draft, currency, currency, SMR_TEXT_SETTING_INHERIT);
+    const bool changed = EditNumber(draft, kEquipmentCurrencies[currency], kCurrencies[currency].name,
+        SMR_TEXT_SETTING_INHERIT);
     if (changed) row.At("price") = std::move(draft);
     ImGui::TreePop();
     return changed;
@@ -193,8 +216,7 @@ static bool DrawTierPrices(Value& prices)
     for (const auto& tier : kEquipmentTiers)
         if (ImGui::TreeNode(tier.id, "%s", tier.name))
         {
-            const char* currency = kEquipmentCurrencies[tier.sample];
-            changed |= EditNumber(prices.At(tier.id), currency, currency, "0");
+            changed |= EditNumber(prices.At(tier.id), kEquipmentCurrencies[tier.sample], kCurrencies[tier.sample].name, "0");
             ImGui::TreePop();
         }
     return changed;
@@ -204,7 +226,7 @@ static bool DrawOption(Value& option, const Value& bindings, const HfContent& cu
 {
     bool changed = EditText(option, "id", SMR_TEXT_EQUIPMENT_ID);
     changed |= EditText(option, "name", SMR_TEXT_EQUIPMENT_NAME);
-    ImGui::TextUnformatted(SMR_TEXT_EQUIPMENT_DESCRIPTION);
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_DESCRIPTION);
     changed |= EditText(option, "description", "##description", true);
     changed |= EditNumber(option, "sample_cost", SMR_TEXT_EQUIPMENT_SAMPLE_COST, "-1");
     auto& edits = option.At("edits").items;
@@ -230,23 +252,22 @@ static bool DrawOption(Value& option, const Value& bindings, const HfContent& cu
             edited |= Pick(edit, "operation", SMR_TEXT_EQUIPMENT_OPERATION, [&](auto item) {
                 for (const char* op : kEquipmentOperations) item(op);
             });
-        ImGui::SetNextItemWidth(UiPixels(125));
         edited |= EditNumber(edit, "value", SMR_TEXT_EQUIPMENT_VALUE);
         if (projectile)
         {
-            ImGui::SameLine();
             ImGui::TextDisabled("?");
             ImGui::SetItemTooltip(SMR_TEXT_EQUIPMENT_PROJECTILE_HELP);
         }
-        ImGui::SameLine();
         const HfRef target = path ? editableTarget(*path) : 0;
         HfLiveValue current{};
+        ImGui::PushTextWrapPos(0);
         if (target && api->get_live && api->get_live(mod, target, &path->field, &current) &&
             std::isfinite(current.now.number))
             ImGui::TextDisabled(SMR_TEXT_EQUIPMENT_CURRENT_VALUE, path->field.type == HF_TYPE_F32 ? 9 : 10,
                 current.now.number);
         else
             ImGui::TextDisabled("%s", SMR_TEXT_EQUIPMENT_CURRENT_UNAVAILABLE);
+        ImGui::PopTextWrapPos();
         return edited;
     }, [&] {
         size_t i = 0;
@@ -268,7 +289,7 @@ static bool DrawOption(Value& option, const Value& bindings, const HfContent& cu
 
 static bool DrawWeaponTier(Value& application, const Value& bindings, const HfContent& custom, const EquipmentTier& tier)
 {
-    const bool price = DrawPriceOverride(application, kEquipmentCurrencies[tier.sample]);
+    const bool price = DrawPriceOverride(application, tier.sample);
     auto& options = application.At("options").items;
     return Rows(options, "name", [&](Value& option) {
         return DrawOption(option, bindings, custom);
@@ -300,7 +321,7 @@ static bool DrawWeapon(Value& weapon)
     {
         for (const char* target : kEquipmentTargets)
             if (const auto* binding = bindings.Find(target); binding && !binding->IsNull())
-                ImGui::Text("%s: %s", target, binding->text.c_str());
+                ImGui::TextWrapped("%s: %s", target, binding->text.c_str());
         ImGui::TreePop();
     }
     auto& applications = weapon.At("tiers").items;

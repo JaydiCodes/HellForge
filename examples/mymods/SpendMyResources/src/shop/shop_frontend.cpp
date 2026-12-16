@@ -15,23 +15,24 @@ const HfApi* api;
 HfMod* mod;
 static void (*showModal)(bool);
 bool shopOpen;
-bool exchangeOpen;
-SettingsScreen settingsScreen;
+MenuScreen menuScreen;
 static bool loadoutOpen;
 static bool configWarningOpen;
 static void (*closeWindow)();
+enum class ConfigExit { None, Back, Close };
+static ConfigExit configExit;
 
 static bool HoldingInput()
 {
-    return shopOpen || settingsScreen != SettingsScreen::Closed || configWarningOpen;
+    return shopOpen || menuScreen != MenuScreen::Closed || configWarningOpen;
 }
 
 // Other screens can cover checkout without releasing game input.
-void SetScreens(bool shop, SettingsScreen settings)
+void SetScreens(bool shop, MenuScreen screen)
 {
     const bool held = HoldingInput();
     shopOpen = shop;
-    settingsScreen = settings;
+    menuScreen = screen;
     const bool hold = HoldingInput();
     if (hold != held) showModal(hold);
 }
@@ -44,32 +45,65 @@ static void SetConfigWarning(bool open)
     if (hold != held) showModal(hold);
 }
 
-void CloseExchange()
+static void FinishMenu()
 {
+    configExit = ConfigExit::None;
+    if (menuScreen == MenuScreen::Layout) CloseLayout();
+    if (menuScreen == MenuScreen::Config) ResetConfigDrafts();
+    SetScreens(shopOpen, MenuScreen::Closed);
+}
+
+void CloseMenu()
+{
+    if ((menuScreen == MenuScreen::Config || menuScreen == MenuScreen::Layout) && ConfigHasUnsavedChanges())
+    {
+        if (menuScreen == MenuScreen::Layout) CloseLayout();
+        configExit = ConfigExit::Close;
+        return;
+    }
     closeWindow();
-    exchangeOpen = false;
+    FinishMenu();
 }
 
 void CloseCheckout(bool ready)
 {
-    if (exchangeOpen) CloseExchange();
-    SetScreens(false, settingsScreen);
+    SetScreens(false, menuScreen);
     SmrFinishCheckout(ready);
 }
 
-void ToggleSettings()
+void BackMenu()
 {
-    if (settingsScreen == SettingsScreen::Layout)
+    if (menuScreen == MenuScreen::Layout)
         CloseLayout();
-    else if (settingsScreen == SettingsScreen::Config)
+    else if (menuScreen == MenuScreen::Config)
     {
+        if (ConfigHasUnsavedChanges())
+        {
+            configExit = ConfigExit::Back;
+            return;
+        }
         ResetConfigDrafts();
-        SetScreens(shopOpen, SettingsScreen::Closed);
+        SetScreens(shopOpen, MenuScreen::Home);
     }
-    else
+    else if (menuScreen == MenuScreen::Exchange)
+        SetScreens(shopOpen, MenuScreen::Home);
+    else if (menuScreen == MenuScreen::Home)
+        CloseMenu();
+}
+
+bool ConfigExitPending() { return configExit != ConfigExit::None; }
+void CancelConfigExit() { configExit = ConfigExit::None; }
+
+void ConfirmConfigExit()
+{
+    const ConfigExit action = configExit;
+    configExit = ConfigExit::None;
+    ResetConfigDrafts();
+    if (action == ConfigExit::Back) SetScreens(shopOpen, MenuScreen::Home);
+    else if (action == ConfigExit::Close)
     {
-        if (exchangeOpen) CloseExchange();
-        SetScreens(shopOpen, SettingsScreen::Config);
+        closeWindow();
+        FinishMenu();
     }
 }
 
@@ -106,7 +140,7 @@ void Init(const Host& host)
     const std::wstring folder = IconCacheFolder(host);
     const std::wstring atlas = folder.empty() ? L"" : folder + L"\\hellforge-editor\\game-icons.bin";
     if (!icons::Load(atlas) && api->log)
-        api->log(mod, "No local game icon cache available; using fallback icons and named stratagem tiles.");
+        api->log(mod, "No local game icon cache available; using fallback icons and text on upgrade and stratagem tiles.");
     const std::wstring images = hfjson::Wide(host.modFolder) + L"\\images\\";
     for (const char* file : kCurrencyIcons)
         if ((host.modFolder.empty() || !icons::AddImage(icons::MOD, file, images + hfjson::Wide(file))) && api->log)
@@ -115,9 +149,14 @@ void Init(const Host& host)
 
 void Opened()
 {
-    if (SmrConfigAttention()[0] || configWarningOpen || settingsScreen != SettingsScreen::Closed)
+    if (SmrConfigAttention()[0] || configWarningOpen)
     {
-        CloseExchange();
+        closeWindow();
+        return;
+    }
+    if (menuScreen != MenuScreen::Closed)
+    {
+        CloseMenu();
         return;
     }
     if (shopOpen)
@@ -127,13 +166,14 @@ void Opened()
         SmrCheckout(&gearCost, price, &pending);
         if (pending)
         {
-            CloseExchange();
+            closeWindow();
             return;
         }
     }
-    exchangeOpen = true;
+    SetScreens(shopOpen, MenuScreen::Home);
 }
-void Closed() { exchangeOpen = false; }
+// The host closes first on the hotkey; modal input keeps a discard prompt visible.
+void Closed() { CloseMenu(); }
 
 void Tick()
 {
@@ -142,17 +182,14 @@ void Tick()
         const auto state = api->game_state(mod);
         if (state == HF_STATE_SHIP || state == HF_STATE_MISSION)
         {
-            if (exchangeOpen) CloseExchange();
+            if (menuScreen != MenuScreen::Closed) CloseMenu();
             SetConfigWarning(true);
         }
         return;
     }
     FollowKills();
     FollowKillSummary();
-    FollowLayoutKey();
-    bool onShip = api->game_state(mod) == HF_STATE_SHIP;
     loadoutOpen = SmrLoadoutOpen(mod) != 0;
-    if (exchangeOpen && !onShip) CloseExchange();
     if (!loadoutOpen)
     {
         if (shopOpen) CloseCheckout();
@@ -167,11 +204,11 @@ void Tick()
         destroyerSelection = 0;
         destroyerExtra = 0;
         helldiverSelection = SMR_PERK_PRIMARY_TRADEOFF;
-        SetScreens(true, settingsScreen);
-        if (exchangeOpen) CloseExchange();
+        SetScreens(true, menuScreen);
+        if (menuScreen != MenuScreen::Closed) CloseMenu();
     }
     // Ready is pressed for the player only once the game has its input back.
-    else if (shopOpen && !exchangeOpen && settingsScreen == SettingsScreen::Closed && SmrCheckoutComplete())
+    else if (shopOpen && menuScreen == MenuScreen::Closed && SmrCheckoutComplete())
         CloseCheckout(true);
 }
 
@@ -180,12 +217,12 @@ bool NoticeShown()
 {
     return (loadoutOpen || KillCardShowing(killClock()) ||
         (api->game_state(mod) == HF_STATE_MISSION && SmrGetAutoStimView().visible)) &&
-        !HoldingInput() && !exchangeOpen;
+        !HoldingInput();
 }
 
 static void AutoStimOverlay(float width, float height)
 {
-    if (HoldingInput() || exchangeOpen || api->game_state(mod) != HF_STATE_MISSION) return;
+    if (HoldingInput() || api->game_state(mod) != HF_STATE_MISSION) return;
     const SmrAutoStimView view = SmrGetAutoStimView();
     if (!view.visible) return;
 
@@ -258,6 +295,53 @@ void Overlay(ImDrawList*, float width, float height)
     ImGui::End();
 }
 
+void PrepareMenuWindow(float width, float height)
+{
+    ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(UiPixels(1020), width), std::min(UiPixels(700), height)), ImGuiCond_Always);
+}
+
+static void HomeFrame(float width, float height)
+{
+    const ShopTheme theme;
+    PrepareMenuWindow(width, height);
+    if (ImGui::Begin(SMR_TEXT_MENU_WINDOW, nullptr, ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar))
+    {
+        const ImVec2 available = ImGui::GetContentRegionAvail();
+        const float left = ImGui::GetCursorPosX();
+        ImGui::Dummy(ImVec2(0, std::max(0.0f, available.y * 0.20f)));
+        const auto centerText = [left, available](const char* text) {
+            ImGui::SetCursorPosX(left + std::max(0.0f, (available.x - ImGui::CalcTextSize(text).x) * 0.5f));
+            ImGui::TextUnformatted(text);
+        };
+        ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+        ImGui::PushFont(UiMenuTitleFont());
+        centerText(SMR_TEXT_MENU_TITLE);
+        ImGui::PopFont();
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, UiPixels(12)));
+        centerText(SMR_TEXT_MENU_HOME);
+        ImGui::Dummy(ImVec2(0, UiPixels(32)));
+        const float buttonWidth = std::min(UiPixels(420), available.x);
+        const auto option = [left, available, buttonWidth](const char* label) {
+            ImGui::SetCursorPosX(left + (available.x - buttonWidth) * 0.5f);
+            const bool pressed = ImGui::Button(label, ImVec2(buttonWidth, UiPixels(54)));
+            HoverHighlight(label);
+            return pressed;
+        };
+        if (option(SMR_TEXT_MENU_EXCHANGE)) SetScreens(shopOpen, MenuScreen::Exchange);
+        if (option(SMR_TEXT_MENU_SETTINGS)) SetScreens(shopOpen, MenuScreen::Config);
+        ImGui::Dummy(ImVec2(0, UiPixels(20)));
+        char closeHelp[80];
+        snprintf(closeHelp, sizeof closeHelp, SMR_TEXT_MENU_CLOSE_HELP, hf_overlay_key_label);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        centerText(closeHelp);
+        ImGui::PopStyleColor();
+    }
+    ImGui::End();
+}
+
 void Modal(ImDrawList*, float width, float height, float)
 {
     const ConfigReadGuard configRead;
@@ -284,15 +368,19 @@ void Modal(ImDrawList*, float width, float height, float)
         ImGui::End();
         return;
     }
-    if (settingsScreen != SettingsScreen::Closed && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    if (menuScreen != MenuScreen::Closed && !ConfigExitPending() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
     {
-        ToggleSettings();
+        BackMenu();
         return;
     }
-    if (settingsScreen == SettingsScreen::Config) ConfigFrame(width, height);
-    else if (settingsScreen == SettingsScreen::Layout) LayoutFrame(width, height);
+    if (menuScreen == MenuScreen::Home) HomeFrame(width, height);
+    else if (menuScreen == MenuScreen::Exchange) ExchangeFrame(width, height);
+    else if (menuScreen == MenuScreen::Config) ConfigFrame(width, height);
+    else if (menuScreen == MenuScreen::Layout) LayoutFrame(width, height);
     else if (shopOpen) CheckoutFrame(width, height);
 }
+
+void Frame(ImDrawList* list, float width, float height, float dt) { Modal(list, width, height, dt); }
 void SaveStatus(bool, const std::string&) {}
 }
 
@@ -372,6 +460,14 @@ bool BakeFonts(ImFontAtlas& atlas)
 bool editorapp::UiFontAvailable(size_t index)
 {
     return index == 0 || bakedFonts[index].front() != nullptr;
+}
+
+ImFont* editorapp::UiMenuTitleFont()
+{
+    const size_t requested = UiFontIndex();
+    const size_t family = UiFontAvailable(requested) ? requested : 0;
+    const int pixels = std::min(kMaxFontPixels, UiFontPixels(UiScale()) + 6);
+    return bakedFonts[family][pixels - kMinFontPixels];
 }
 
 namespace ui {

@@ -19,6 +19,11 @@ Do not edit:
 Reference the DESIGN.md files when ideas or choices from the developer are considered.
  - Ask questions if this seems outdated.
 
+Mod name abbreviations:
+- Spend my Resources: SMR
+- JedsDead's Unbalance pass: JUP
+- JedsDead's Strategem Jammer Overhaul: JSJO
+
 ## Generate a mod changelog
 
 1. Read the target version from the mod's `hellforge-mod.json`. Use the previous mod release's tag or commit as the

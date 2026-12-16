@@ -98,6 +98,34 @@ bool ShopButton(const char* label, bool enabled, bool primary)
     return enabled && pressed;
 }
 
+std::string WrapLabel(std::string text, float width)
+{
+    std::string wrapped;
+    const char* cursor = text.c_str();
+    const char* end = cursor + text.size();
+    ImFont* font = ImGui::GetFont();
+    const float scale = ImGui::GetFontSize() / font->FontSize;
+    while (cursor < end)
+    {
+        const char* lineEnd = std::find(cursor, end, '\n');
+        const char* split = font->CalcWordWrapPositionA(scale, cursor, lineEnd, std::max(width, 1.0f));
+        while (split < lineEnd && (static_cast<unsigned char>(*split) & 0xC0) == 0x80) ++split;
+        wrapped.append(cursor, split);
+        if (split < lineEnd)
+        {
+            wrapped += '\n';
+            while (split < lineEnd && (*split == ' ' || *split == '\t')) ++split;
+        }
+        else if (lineEnd < end)
+        {
+            wrapped += '\n';
+            ++split;
+        }
+        cursor = split;
+    }
+    return wrapped;
+}
+
 bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter)
 {
     if (ShopButton(button, true))
@@ -118,15 +146,22 @@ bool UpgradeStatsToggle(bool& showStats)
     return showStats;
 }
 
-bool UpgradeTile(const char* label, float side, bool selected)
+bool UpgradeTile(const char* label, float side, bool selected, TileIcon icon)
 {
     if (selected)
     {
         ImGui::PushStyleColor(ImGuiCol_Button, kSelectedSurface);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kSelectedSurface);
     }
+    if (icon.mask) ImGui::PushStyleColor(ImGuiCol_Text, 0u);
     const bool pressed = ImGui::Button(label, ImVec2(side, side));
+    if (icon.mask) ImGui::PopStyleColor();
     if (selected) ImGui::PopStyleColor(2);
+    if (icon.mask && ImGui::IsItemVisible())
+    {
+        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        DrawGameIcon(icon, kAccentText, ImVec2((min.x + max.x) / 2, (min.y + max.y) / 2), side * 0.76f);
+    }
     HoverHighlight(label);
     if ((selected || pressed) && ImGui::IsItemVisible())
         ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
@@ -229,6 +264,20 @@ void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float si
     ImGui::GetWindowDrawList()->AddImage(icons::Texture(),
         ImVec2(center.x - x, center.y - y), ImVec2(center.x + x, center.y + y),
         icon.uv0, icon.uv1, ImGui::GetColorU32(color));
+}
+
+TileIcon FindGameStratagemIcon(const char* sprite)
+{
+    if (!sprite || !icons::Texture()) return {};
+    const auto* mask = icons::Find(icons::STRATAGEM, sprite);
+    const auto* white = icons::Find(icons::STRATAGEM_WHITE, sprite);
+    return mask && white ? TileIcon{mask, white} : TileIcon{};
+}
+
+void DrawGameIcon(TileIcon icon, ImU32 tint, ImVec2 center, float size)
+{
+    DrawIconLayer(*icon.mask, tint, center, size);
+    if (icon.white) DrawIconLayer(*icon.white, IM_COL32(255, 255, 238, 255), center, size);
 }
 
 void DrawAutoStimIndicator(ImDrawList* draw, ImVec2 min, float side, float cooldownProgress, float alpha)
