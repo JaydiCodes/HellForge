@@ -1,18 +1,18 @@
 TODO:
-- Improve F3 menu UI
-- Use icons for upgrade buttons
+- Release new version
 - New UI in F2 - F3 menu combination:
   - Pre select upgrade paths as a tab
   - Medal buff purchase and info screen as a tab
   - General information on mod as a tab
   - Medals (Needs new UI above)
-  - If you die, you lose 5 medals
-  - If you "fail" mission, you lose 10 medals
+  - If you die, you lose 10 medals
+  - If you abandon a mission, you lose 15 medals
+  - If you "fail" mission, you lose 20 medals
   - Give (medal amount / 10)% discount on final purchase amounts
     - This should be configurable
   - Allows access to items based on amount of medals
     - This should be configurable
-  - "Buffs" based on medal amount
+  - "Buffs" based on medal amount (stacking)
     - 50: 1 Free blue strat (config):
     - 125: 1 Free green strat (config):
     - 250: SEAF reinforcement called from your destroyer to your location every 5 minutes
@@ -35,10 +35,18 @@ TODO:
 - **Upgrades**
 	- Orbital Gatling
   	- Super
-      	- Steady spread
-        	- remove aim step
-        	- 20% increase in shell area
-      	- Targeting - Chaff
-        	- Can we make this strat target enemies during its duration, prioritizing smaller enemies first
-      	- Targeting - Heavies
-        	- Can we make this strat target enemies during its duration, prioritizing larger enemies first
+    	- Steady spread
+      	- remove aim step
+      	- 20% increase in shell area
+    	- Targeting - Chaff
+      	- Can we make this strat target enemies during its duration, prioritizing smaller enemies first
+    	- Targeting - Heavies
+      	- Can we make this strat target enemies during its duration, prioritizing larger enemies first
+	- Jump pack
+  	- Elite
+    	- faster cooldown, less range
+    	- increased range, longer cooldown
+  	- Super
+    	- Assault Pack
+      	- Shorter quick burst dash jump
+      	- 5 second cooldown

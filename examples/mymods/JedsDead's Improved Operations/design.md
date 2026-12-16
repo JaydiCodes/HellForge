@@ -1,0 +1,10 @@
+- Include button on warmap to look for a "Specialized Operation" from the most zoomed out state
+- Button should trigger function to generate an operation
+  - Random faction
+  - Random available planet
+  - Theme based off of faction
+    - Automatons
+    - Tyranids
+    - Illuminate
+  - Once generated, zooms into planet and operation.
+  - Only available on Diff 8 - 10
