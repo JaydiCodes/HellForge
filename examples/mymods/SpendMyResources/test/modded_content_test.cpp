@@ -342,10 +342,15 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     draft.At("super").At("sample_costs").At("Eagle Airstrike").At("follow_up_run") = hfjson::Value::MakeNumber(3, true);
     draft.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run").At("call_in_extra_seconds") =
         hfjson::Value::MakeNumber(6.5, false);
+    auto& legacyEagle = draft.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run");
+    for (const char* key : {"distance_min", "distance_max", "angle_min_degrees", "angle_max_degrees"})
+        legacyEagle.Erase(key);
     draft.At("super").At("effects").At("Eagle 110mm Rocket Pods").At("follow_up_run").At("delay_ms") = hfjson::Value{};
     draft.At("super").At("sample_costs").At("Eagle 110mm Rocket Pods").At("follow_up_run") = hfjson::Value::MakeNumber(-1, true);
     constexpr const char* patriot = "EXO-45 Patriot Exosuit";
     constexpr const char* gatling = "Orbital Gatling Barrage";
+    draft.At("plus").At("effects").Erase(gatling);
+    draft.At("plus").At("sample_costs").Erase(gatling);
     draft.At("super").At("effects").Erase(patriot);
     draft.At("elite").At("effects").Erase(patriot);
     draft.At("elite").At("effects").Erase(gatling);
@@ -362,6 +367,36 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
         super.GetNumber("eagle_follow_up_delay_ms") == 750 && super.GetNumber("railcannon_follow_up_delay_ms") == 2000);
     CHECK(super.GetNumber("eagle_follow_up_distance_min") == 5 && super.GetNumber("eagle_follow_up_distance_max") == 10 &&
         super.GetNumber("eagle_follow_up_angle_min_degrees") == 6 && super.GetNumber("eagle_follow_up_angle_max_degrees") == 12);
+    for (const char* key : {"distance_min", "distance_max", "angle_min_degrees", "angle_max_degrees"})
+    {
+        const auto* field = super.At("effects").At("Eagle Airstrike").At("follow_up_run").Find(key);
+        CHECK(field && field->IsNull());
+    }
+    auto& steady = draft.At("plus").At("effects").At(gatling).At("steady_spread");
+    CHECK(steady.GetNumber("orbital.aim_step_min", -1) == 0 &&
+        steady.GetNumber("orbital.aim_step_max", -1) == 0 &&
+        steady.GetNumber("orbital.salvo_scatter", -1) == 2 && steady.GetNumber("orbital.scatter", -1) == 10);
+    CHECK(draft.At("plus").At("sample_costs").At(gatling).GetNumber("steady_spread", -2) == -1);
+    steady.At("orbital.scatter") = hfjson::Value::MakeNumber(-1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("steady_spread.orbital.scatter") != std::string::npos);
+    steady.At("orbital.scatter") = hfjson::Value::MakeNumber(11.5, false);
+    steady.At("orbital.aim_step_min") = hfjson::Value::MakeNumber(2, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("aim_step_min must not exceed") != std::string::npos);
+    steady.At("orbital.aim_step_max") = hfjson::Value::MakeNumber(4, true);
+    steady.At("orbital.salvo_scatter") = hfjson::Value::MakeNumber(1.25, false);
+    auto& steadyCost = draft.At("plus").At("sample_costs").At(gatling).At("steady_spread");
+    steadyCost = hfjson::Value::MakeNumber(7, true);
+    CHECK(SaveEditableConfig(name, draft, error) && SmrLoadStratagemConfig(&tuning, detail, sizeof detail));
+    size_t gatlingIndex = 0;
+    while (gatlingIndex < STRATAGEM_UPGRADE_COUNT &&
+        kStratagemUpgrades[gatlingIndex].type != HF_STRATAGEM_ORBITAL_GATLING_BARRAGE) ++gatlingIndex;
+    CHECK(gatlingIndex < STRATAGEM_UPGRADE_COUNT);
+    CHECK(SmrStratagemPrice(&tuning, gatlingIndex, SMR_TIER_PLUS, SMR_STRAT_GATLING_STEADY, COMMON_SAMPLES) == 7);
+    CHECK(SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MIN) == 2 &&
+        SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX) == 4 &&
+        SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SALVO_SCATTER) == 1.25 &&
+        SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SHELL_SCATTER) == 11.5);
+    steadyCost = hfjson::Value::MakeNumber(-1, true);
     super.At("eagle_follow_up_distance_min") = hfjson::Value::MakeNumber(-1, true);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("super.eagle_follow_up_distance_min") != std::string::npos);
     super.At("eagle_follow_up_distance_min") = hfjson::Value::MakeNumber(10.25, false);
@@ -396,6 +431,9 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     auto& bolt_gun = effects.At(patriot).At("bolt_gun");
     CHECK(bolt_gun.GetNumber("attack.primary.projectile") == 202 && bolt_gun.GetNumber("weapon.fire_rate") == 500 &&
         bolt_gun.GetNumber("weapon.capacity") == 750);
+    bolt_gun.At("weapon.fire_rate") = hfjson::Value::MakeNumber(2147483648.0, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("2147483647") != std::string::npos);
+    bolt_gun.At("weapon.fire_rate") = hfjson::Value::MakeNumber(500, true);
     bolt_gun.At("weapon.capacity") = hfjson::Value::MakeNumber(2048, true);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("bolt_gun.weapon.capacity") != std::string::npos);
     bolt_gun.At("weapon.capacity") = hfjson::Value::MakeNumber(750, true);
@@ -411,6 +449,22 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     CHECK(!SaveEditableConfig(name, draft, error) &&
         error.find("Eagle Airstrike.follow_up_run.eagle_follow_up_distance_min") != std::string::npos);
     eagle.Erase("eagle_follow_up_distance_min");
+    eagle.At("distance_min") = hfjson::Value::MakeNumber(11, true);
+    CHECK(!SaveEditableConfig(name, draft, error) &&
+        error.find("Eagle Airstrike.follow_up_run.distance_min must not exceed distance_max") != std::string::npos);
+    eagle.At("distance_min") = hfjson::Value::MakeNumber(-1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) &&
+        error.find("Eagle Airstrike.follow_up_run.distance_min") != std::string::npos);
+    eagle.At("distance_min") = hfjson::Value::MakeNumber(2, true);
+    eagle.At("distance_max") = hfjson::Value::MakeNumber(3, true);
+    eagle.At("angle_min_degrees") = hfjson::Value::MakeNumber(15, true);
+    CHECK(!SaveEditableConfig(name, draft, error) &&
+        error.find("Eagle Airstrike.follow_up_run.angle_min_degrees must not exceed angle_max_degrees") != std::string::npos);
+    eagle.At("angle_min_degrees") = hfjson::Value::MakeNumber(2, true);
+    eagle.At("angle_max_degrees") = hfjson::Value::MakeNumber(181, true);
+    CHECK(!SaveEditableConfig(name, draft, error) &&
+        error.find("Eagle Airstrike.follow_up_run.angle_max_degrees") != std::string::npos);
+    eagle.At("angle_max_degrees") = hfjson::Value::MakeNumber(4, true);
     auto& laser = effects.At("Orbital Laser").At("tracking");
     laser.At("duration_percent") = hfjson::Value::MakeNumber(-1, true);
     laser.At("damage_percent") = hfjson::Value::MakeNumber(0, true);
@@ -423,6 +477,7 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
         tuning.price[SMR_TIER_ELITE][RARE_SAMPLES] == 10);
     CHECK(tuning.eagle_follow_up_distance_min == 10.25 && tuning.eagle_follow_up_distance_max == 10.5 &&
         tuning.eagle_follow_up_angle_min_degrees == 14.5 && tuning.eagle_follow_up_angle_max_degrees == 14.5);
+    CHECK(seeded.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run").GetNumber("distance_min") == 2);
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
     {
         if (kStratagemUpgrades[i].first[SMR_TIER_ELITE] == SMR_STRAT_EXOSUIT_HEALTH)
@@ -438,12 +493,20 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT, SUPER_SAMPLES) == 3);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 6.5);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DURATION) == 925);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MIN) == 2);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MAX) == 3);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MIN) == 2);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MAX) == 4);
         }
         if (kStratagemUpgrades[i].type == HF_STRATAGEM_EAGLE_110MM_ROCKET_PODS)
         {
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT, SUPER_SAMPLES) == 5);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_AMOUNT) == 3.5);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DURATION) == 850);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MIN) == 10.25);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MAX) == 10.5);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MIN) == 14.5);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MAX) == 14.5);
         }
         if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE)
         {
@@ -452,6 +515,11 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
         }
         if (kStratagemUpgrades[i].type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE)
         {
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_PLUS, SMR_STRAT_GATLING_STEADY, COMMON_SAMPLES) == 15);
+            CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MIN) == 0 &&
+                SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX) == 0 &&
+                SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SALVO_SCATTER) == 2 &&
+                SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SHELL_SCATTER) == 10);
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_ELITE, SMR_STRAT_GATLING_SLOW, RARE_SAMPLES) == 10);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_SLOW, SMR_STRAT_VALUE_AMOUNT) == 50);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_FAST, SMR_STRAT_VALUE_AMOUNT) == -50);
@@ -469,6 +537,11 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_LASER_DURATION, SMR_STRAT_VALUE_DURATION) == 33);
         }
     }
+    char captured[SMR_CONFIG_SHARE_BYTES + 1] = {};
+    const SmrConfigInput capture = {nullptr, captured};
+    CHECK(SmrLoadStratagemConfig(&tuning, detail, sizeof detail, &capture) && !strchr(captured, '\n'));
+    const SmrConfigInput shared = {captured, nullptr};
+    CHECK(SmrLoadStratagemConfig(&tuning, detail, sizeof detail, &shared));
     laser.At("extra_uses") = hfjson::Value::MakeNumber(1, true);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("tracking.extra_uses") != std::string::npos);
 }

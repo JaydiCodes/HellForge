@@ -31,6 +31,9 @@ struct EquipmentFieldPath
 
 const EquipmentFieldPath* EquipmentPath(size_t index);
 const EquipmentFieldPath* FindEquipmentPath(const std::string& path);
+bool EquipmentFieldsMatch(HfRef target, const HfField& field, HfRef otherTarget, const HfField& otherField);
+bool EquipmentEditsMatch(const EquipmentEdit& left, const EquipmentEdit& right);
 bool ParseEquipmentTarget(const hfjson::Value& value, unsigned role, HfRef& target);
+bool ParseEquipmentEdit(const hfjson::Value& row, const HfRef (&targets)[4], EquipmentEdit& edit, std::string& why);
 bool ValidateEquipmentText(const std::string& text, char* result, size_t size);
 bool MigrateEquipment(hfjson::Value& legacy, const hfjson::Value& defaults, bool& removed);

@@ -138,10 +138,8 @@ static int InitKillRewards(HfMod* mod, const SmrConfigInput* input)
         !api->code_matches(game + MISSION_END_TELEMETRY,
             "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 81 EC 30 02 00 00") ||
         api->hook(mod, game + MISSION_END_TELEMETRY, (void*)MissionEndTelemetry, (void**)&send_mission_end))
-    {
-        api->log(mod, "Could not install the reviewed SendMissionEndTelemetry hook. Kill rewards disabled.");
-        return 0;
-    }
+        api->log(mod, "Could not install the reviewed SendMissionEndTelemetry hook. "
+            "Kill reward reductions disabled; full kill rewards will be paid.");
     api->log(mod, "Loaded kill-rewards.json (%u enemies).", (unsigned)(ENEMY_COUNT + modded_enemy_count));
     return 1;
 }

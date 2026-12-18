@@ -13,6 +13,7 @@ namespace editorapp
 {
 const HfApi* api;
 HfMod* mod;
+std::wstring modsFolder;
 static void (*showModal)(bool);
 bool shopOpen;
 MenuScreen menuScreen;
@@ -137,8 +138,8 @@ void Init(const Host& host)
     configWarningOpen = false;
     InitPanelPositions();
     LoadPanelPositions();
-    const std::wstring folder = IconCacheFolder(host);
-    const std::wstring atlas = folder.empty() ? L"" : folder + L"\\hellforge-editor\\game-icons.bin";
+    modsFolder = IconCacheFolder(host);
+    const std::wstring atlas = modsFolder.empty() ? L"" : modsFolder + L"\\hellforge-editor\\game-icons.bin";
     if (!icons::Load(atlas) && api->log)
         api->log(mod, "No local game icon cache available; using fallback icons and text on upgrade and stratagem tiles.");
     const std::wstring images = hfjson::Wide(host.modFolder) + L"\\images\\";

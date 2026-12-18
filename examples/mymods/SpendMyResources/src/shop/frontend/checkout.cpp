@@ -122,7 +122,7 @@ static void PurchaseInvoice(const SmrDestroyerStatus& upgrade, const SmrHelldive
 
 static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_COUNT])
 {
-    const SmrDestroyerStatus upgrade = SmrDestroyer(mod);
+    SmrDestroyerStatus upgrade = SmrDestroyer(mod);
     const SmrHelldiverStatus helldiver = SmrHelldiver(mod);
     const SmrEquipmentStatus equipment = SmrEquipment();
     const SmrStratagemStatus stratagems = SmrStratagems();
@@ -131,24 +131,19 @@ static void PurchasePanel(uint64_t requisition, const unsigned price[CURRENCY_CO
     for (const auto& row : equipment.tiers) perks = perks || row.selected;
     for (size_t i = 0; i < stratagems.count; ++i)
         for (SmrStratagemEffect effect : stratagems.rows[i].selected) perks = perks || effect;
-    unsigned balance = 0;
-    if (SmrBalance(&balance))
-    {
-        ImGui::TextUnformatted(SMR_TEXT_WALLET_BALANCE);
-        ImGui::SameLine();
-        DrawCurrencyAmount(REQUISITION_SLIPS, balance);
-        if (balance < requisition)
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), SMR_TEXT_PURCHASE_NOT_ENOUGH_REQ);
-    }
-    else ImGui::TextDisabled(SMR_TEXT_PURCHASE_REQ_UNAVAILABLE);
-    ImGui::Spacing();
+    const bool requisitionReady = SmrBalance(&upgrade.balance[REQUISITION_SLIPS]) != 0;
     const bool upgrades = upgrade.selected || perks;
     PurchaseInvoice(upgrade, helldiver, equipment, stratagems, upgrades);
-    if (upgrades)
+    if (upgrades || requisition)
     {
         ImGui::Spacing();
-        ImGui::TextDisabled(SMR_TEXT_INVOICE_UPGRADE_BALANCE);
-        UpgradeCostValues(price, upgrade.balance, true);
+        const float inset = UiPixels(8);
+        ImGui::Indent(inset);
+        ImGui::TextDisabled(SMR_TEXT_INVOICE_BALANCE);
+        ImGui::Indent(inset);
+        CheckoutCostValues(requisition, requisitionReady, price, upgrade.balance);
+        ImGui::Unindent(inset);
+        ImGui::Unindent(inset);
     }
 }
 

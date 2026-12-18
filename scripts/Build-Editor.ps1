@@ -193,6 +193,13 @@ if($SpendMyResources){
     }
     if(-not $projectileLines){throw 'No projectiles were found in mappings\references.json.'}
     [IO.File]::WriteAllLines((Join-Path $objects 'smr_equipment_projectiles.inc'), [string[]]$projectileLines)
+    $explosionLines=foreach($row in $references.explosions){
+        $first=if($row.packages.Count -gt 0){$row.packages[0]}else{'0'}
+        $second=if($row.packages.Count -gt 1){$row.packages[1]}else{'0'}
+        '    {{{0}u, UINT64_C({1}), UINT64_C({2})}},' -f $row.type, $first, $second
+    }
+    if(-not $explosionLines){throw 'No explosions were found in mappings\references.json.'}
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_equipment_explosions.inc'), [string[]]$explosionLines)
     # Kill rewards: the hostile enemy units, sorted by resource for a binary search. SEAF and civilians are not enemies.
     $entities=(Get-Content -LiteralPath (Join-Path $project 'mappings\entities.json') -Raw -Encoding UTF8 | ConvertFrom-Json).entities
     $enemies=foreach($entry in $entities.PSObject.Properties){
@@ -206,6 +213,17 @@ if($SpendMyResources){
     [IO.File]::WriteAllLines((Join-Path $objects 'smr_enemies.inc'), [string[]]$enemyLines)
     # Helldiver upgrades: ammo and throwable counts by loadout id.
     $schema=Get-Content -LiteralPath (Join-Path $project 'src\HellForge.Core\stats-schema.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $helperFields=foreach($weapon in $schema.targets.weapons.PSObject.Properties){
+        if($weapon.Value.slot -notin @('primary','secondary')){continue}
+        foreach($field in $weapon.Value.fields.PSObject.Properties){
+            if($field.Name -notlike 'weapon_function.*' -or $field.Value.kind -ne 'component'){continue}
+            '    {{"{0}", "{1}", "{2}", "{3}", {4}u, "{5}", {6}}},' -f `
+                $weapon.Name.Replace('\','\\').Replace('"','\"'), $field.Name, $field.Value.component,
+                $field.Value.resource, $field.Value.offset, $field.Value.storage, $field.Value.shared.ToString().ToLowerInvariant()
+        }
+    }
+    if(-not $helperFields){throw 'No editor helper fields were found in the stats schema.'}
+    [IO.File]::WriteAllLines((Join-Path $objects 'smr_equipment_helper_fields.inc'), [string[]]$helperFields)
     $attachments=Get-Content -LiteralPath (Join-Path $project 'mappings\attachments.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $itemSlots=@{primary=0;secondary=1;throwable=2}
     function Get-JsonValue($object,[string]$name){ if($null -eq $object){return $null}; $p=$object.PSObject.Properties[$name]; if($p){$p.Value} }
@@ -311,7 +329,7 @@ if($SpendMyResources){
     $dll=Join-Path $out 'spend_my_resources.dll'
     $frontend=@(
         'shop\shop_frontend.cpp','shop\frontend\widgets.cpp','shop\frontend\layout.cpp',
-        'shop\frontend\config.cpp','shop\frontend\equipment_settings.cpp',
+        'shop\frontend\config.cpp','shop\frontend\equipment_settings.cpp','shop\frontend\upgrade_settings.cpp',
         'shop\frontend\kill_counter.cpp','shop\frontend\kill_audio.cpp','shop\frontend\checkout.cpp','shop\frontend\destroyer_panel.cpp',
         'shop\frontend\helldiver_panel.cpp','shop\frontend\equipment_panel.cpp','shop\frontend\stratagem_panel.cpp',
         'shop\frontend\exchange.cpp'
@@ -319,7 +337,7 @@ if($SpendMyResources){
     $frontend+=Join-Path $imgui 'misc\cpp\imgui_stdlib.cpp'
     $storage=@(
         'config\config_path.cpp','config\prices.cpp','config\modded_content.cpp','config\upgrade_config.cpp',
-        'config\equipment_config.cpp','currency\currency_ledger.cpp'
+        'config\equipment_config.cpp','config\equipment_import.cpp','currency\currency_ledger.cpp'
     )|ForEach-Object {Join-Path $src $_}
     & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor -I $objects '-DHF_OVERLAY_FRONTEND=\"shop/shop_frontend.h\"' `
         (Join-Path $editor 'editor.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage $gameplay @built `

@@ -11,7 +11,11 @@
       "A/M-12 Mortar Sentry": {"extra_ammo": {"ammo_percent": null}},
       "A/M-23 EMS Mortar Sentry": {"extra_ammo": {"ammo_percent": null}},
       "A/MG-43 Machine Gun Sentry": {"extra_ammo": {"ammo_percent": null}},
-      "A/MLS-4X Rocket Sentry": {"extra_ammo": {"ammo_percent": null}}
+      "A/MLS-4X Rocket Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "Orbital Gatling Barrage": {"steady_spread": {
+        "orbital.aim_step_max": 0, "orbital.aim_step_min": 0,
+        "orbital.salvo_scatter": 2, "orbital.scatter": 10
+      }}
     },
     "sample_costs": {
       "A/AC-8 Autocannon Sentry": {"extra_ammo": -1},
@@ -22,7 +26,8 @@
       "A/M-12 Mortar Sentry": {"extra_ammo": -1},
       "A/M-23 EMS Mortar Sentry": {"extra_ammo": -1},
       "A/MG-43 Machine Gun Sentry": {"extra_ammo": -1},
-      "A/MLS-4X Rocket Sentry": {"extra_ammo": -1}
+      "A/MLS-4X Rocket Sentry": {"extra_ammo": -1},
+      "Orbital Gatling Barrage": {"steady_spread": -1}
     }
   },
   "elite": {
@@ -96,14 +101,38 @@
     "eagle_follow_up_angle_max_degrees": 12,
     "railcannon_follow_up_delay_ms": 2000,
     "effects": {
-      "Eagle 110mm Rocket Pods": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": 2000}},
-      "Eagle 500kg Bomb": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": 1250}},
-      "Eagle Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
-      "Eagle Cluster Bomb": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
-      "Eagle Gas Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
-      "Eagle Napalm Airstrike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
-      "Eagle Smoke Strike": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": null}},
-      "Eagle Strafing Run": {"follow_up_run": {"call_in_extra_seconds": null, "delay_ms": 500}},
+      "Eagle 110mm Rocket Pods": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": 2000, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
+      "Eagle 500kg Bomb": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": 1250, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
+      "Eagle Airstrike": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": null, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
+      "Eagle Cluster Bomb": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": null, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
+      "Eagle Gas Airstrike": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": null, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
+      "Eagle Napalm Airstrike": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": null, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
+      "Eagle Smoke Strike": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": null, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
+      "Eagle Strafing Run": {"follow_up_run": {
+        "call_in_extra_seconds": null, "delay_ms": 500, "distance_min": null, "distance_max": null,
+        "angle_min_degrees": null, "angle_max_degrees": null
+      }},
       "EXO-45 Patriot Exosuit": {
         "bolt_gun": {
           "attack.primary.projectile": 202,

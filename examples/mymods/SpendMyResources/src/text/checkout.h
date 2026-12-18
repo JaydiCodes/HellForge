@@ -1,13 +1,10 @@
 #pragma once
 
-#define SMR_TEXT_WALLET_BALANCE "Wallet balance:"
-#define SMR_TEXT_PURCHASE_NOT_ENOUGH_REQ "Not enough requisition for this purchase."
-#define SMR_TEXT_PURCHASE_REQ_UNAVAILABLE "Requisition slips: unavailable"
 #define SMR_TEXT_INVOICE "Purchase invoice"
 #define SMR_TEXT_INVOICE_ITEM "Item"
 #define SMR_TEXT_INVOICE_AMOUNT "Amount"
 #define SMR_TEXT_INVOICE_UPGRADES "Mission upgrades"
-#define SMR_TEXT_INVOICE_UPGRADE_BALANCE "Upgrade costs / wallet balance"
+#define SMR_TEXT_INVOICE_BALANCE "Total costs / wallet balance"
 #define SMR_TEXT_PURCHASE_RESTRICTED_ACCESS "Restricted item access"
 #define SMR_TEXT_ACCESS_READY "Access ready"
 #define SMR_TEXT_ACCESS_READY_FORMAT "%s - " SMR_TEXT_ACCESS_READY

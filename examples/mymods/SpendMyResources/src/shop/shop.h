@@ -149,6 +149,10 @@ typedef struct EquipmentEdit {
     SmrEquipmentOp op;
     uint64_t package;
     int projectile;
+    HfStat stat;
+    uint64_t package2;
+    uint32_t flags;
+    int stat_edit, reference;
 } EquipmentEdit;
 typedef struct SmrEquipmentChoice {
     const char* key;
@@ -165,7 +169,7 @@ typedef struct SmrEquipmentGroup {
     SmrEquipmentChoice* choices;
     size_t count;
 } SmrEquipmentGroup;
-enum { SMR_MAX_EQUIPMENT_TIERS = SMR_TIER_COUNT, SMR_MAX_EQUIPMENT_GROUPS = 256, SMR_MAX_EQUIPMENT_EDITS = 32 };
+enum { SMR_MAX_EQUIPMENT_TIERS = SMR_TIER_COUNT, SMR_MAX_EQUIPMENT_GROUPS = 256, SMR_MAX_EQUIPMENT_EDITS = 256 };
 enum {
     SMR_EQUIPMENT_SLOTS = 3, SMR_WEAPON_UPGRADE_SLOTS = 2,
     SMR_MAX_EQUIPPED_TIERS = SMR_WEAPON_UPGRADE_SLOTS * SMR_MAX_EQUIPMENT_TIERS
@@ -201,16 +205,23 @@ typedef enum SmrStratagemEffect {
     SMR_STRAT_NONE, SMR_STRAT_AMMO, SMR_STRAT_HEALTH, SMR_STRAT_EAGLE_USE,
     SMR_STRAT_LASER_DAMAGE, SMR_STRAT_LASER_DURATION, SMR_STRAT_LASER_TRACKING, SMR_STRAT_RAILCANNON_REPEAT,
     SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_PATRIOT_BOLT_GUN,
-    SMR_STRAT_GATLING_SLOW, SMR_STRAT_GATLING_FAST, SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_EFFECT_COUNT
+    SMR_STRAT_GATLING_SLOW, SMR_STRAT_GATLING_FAST, SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_GATLING_STEADY,
+    SMR_STRAT_EFFECT_COUNT
 } SmrStratagemEffect;
 enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 25 };
 typedef struct SmrSampleOverride { unsigned amount; int set; } SmrSampleOverride;
 typedef enum SmrStratagemValue {
-    SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING, SMR_STRAT_VALUE_COUNT,
+    SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING,
+    SMR_STRAT_VALUE_DISTANCE_MIN, SMR_STRAT_VALUE_DISTANCE_MAX,
+    SMR_STRAT_VALUE_ANGLE_MIN, SMR_STRAT_VALUE_ANGLE_MAX, SMR_STRAT_VALUE_COUNT,
     SMR_STRAT_VALUE_PROJECTILE = SMR_STRAT_VALUE_AMOUNT,
     SMR_STRAT_VALUE_FIRE_RATE = SMR_STRAT_VALUE_DURATION,
     SMR_STRAT_VALUE_CAPACITY = SMR_STRAT_VALUE_TRACKING,
-    SMR_STRAT_VALUE_COOLDOWN = SMR_STRAT_VALUE_DURATION
+    SMR_STRAT_VALUE_COOLDOWN = SMR_STRAT_VALUE_DURATION,
+    SMR_STRAT_VALUE_AIM_STEP_MIN = SMR_STRAT_VALUE_AMOUNT,
+    SMR_STRAT_VALUE_AIM_STEP_MAX = SMR_STRAT_VALUE_DURATION,
+    SMR_STRAT_VALUE_SALVO_SCATTER = SMR_STRAT_VALUE_TRACKING,
+    SMR_STRAT_VALUE_SHELL_SCATTER = SMR_STRAT_VALUE_DISTANCE_MIN
 } SmrStratagemValue;
 typedef struct SmrStratagemOverrides {
     double values[SMR_STRAT_VALUE_COUNT];
@@ -242,10 +253,20 @@ static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, s
     case SMR_STRAT_EAGLE_USE: return tuning->eagle_uses;
     case SMR_STRAT_RAILCANNON_REPEAT: return tuning->railcannon_follow_up_delay_ms;
     case SMR_STRAT_EAGLE_REPEAT:
-        return field == SMR_STRAT_VALUE_DURATION ? tuning->eagle_follow_up_delay_ms : tuning->eagle_call_in_extra_seconds;
+        switch (field)
+        {
+        case SMR_STRAT_VALUE_DURATION: return tuning->eagle_follow_up_delay_ms;
+        case SMR_STRAT_VALUE_DISTANCE_MIN: return tuning->eagle_follow_up_distance_min;
+        case SMR_STRAT_VALUE_DISTANCE_MAX: return tuning->eagle_follow_up_distance_max;
+        case SMR_STRAT_VALUE_ANGLE_MIN: return tuning->eagle_follow_up_angle_min_degrees;
+        case SMR_STRAT_VALUE_ANGLE_MAX: return tuning->eagle_follow_up_angle_max_degrees;
+        default: return tuning->eagle_call_in_extra_seconds;
+        }
     case SMR_STRAT_GATLING_SLOW: return 50;
     case SMR_STRAT_GATLING_FAST:
     case SMR_STRAT_GATLING_COOLDOWN: return -50;
+    case SMR_STRAT_GATLING_STEADY:
+        return field == SMR_STRAT_VALUE_SALVO_SCATTER ? 2 : field == SMR_STRAT_VALUE_SHELL_SCATTER ? 10 : 0;
     default:
         return ((effect == SMR_STRAT_LASER_DAMAGE && field == SMR_STRAT_VALUE_AMOUNT) ||
             (effect == SMR_STRAT_LASER_DURATION && field == SMR_STRAT_VALUE_DURATION) ||

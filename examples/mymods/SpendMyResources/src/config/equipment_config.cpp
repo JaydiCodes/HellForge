@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <string_view>
@@ -54,6 +55,21 @@ const EquipmentFieldPath* FindEquipmentPath(const std::string& path)
     for (const auto& field : paths)
         if (path == field.path) return &field;
     return nullptr;
+}
+
+bool EquipmentFieldsMatch(HfRef target, const HfField& field, HfRef otherTarget, const HfField& otherField)
+{
+    return target == otherTarget && field.component && otherField.component && field.offset == otherField.offset &&
+        !std::strcmp(field.component, otherField.component);
+}
+
+bool EquipmentEditsMatch(const EquipmentEdit& left, const EquipmentEdit& right)
+{
+    if (left.stat_edit != right.stat_edit) return false;
+    if (!left.stat_edit) return EquipmentFieldsMatch(left.target, left.field, right.target, right.field);
+    return left.stat.resource == right.stat.resource && left.stat.record == right.stat.record &&
+        left.stat.offset == right.stat.offset && !std::strcmp(left.stat.kind, right.stat.kind) &&
+        !std::strcmp(left.stat.component, right.stat.component);
 }
 
 struct SmrEquipmentCatalogue
@@ -155,52 +171,186 @@ static uint64_t ProjectilePackage(uint32_t type)
     return 0;
 }
 
-static bool ReadEdits(const Value& option, const HfRef (&targets)[4], std::vector<EquipmentEdit>& edits, std::string& why)
+static bool ReferencePackages(EquipmentEdit& edit, const std::string& pick)
+{
+    if (pick == "projectile")
+    {
+        edit.projectile = 1;
+        edit.package = ProjectilePackage(static_cast<uint32_t>(edit.value));
+        return edit.package != 0;
+    }
+    if (pick != "explosion") return true;
+    static constexpr struct { uint32_t type; uint64_t package, package2; } explosions[] = {
+#include "smr_equipment_explosions.inc"
+    };
+    for (const auto& row : explosions)
+    {
+        if (row.type == edit.value)
+        {
+            edit.package = row.package;
+            edit.package2 = row.package2;
+            return true;
+        }
+    }
+    return edit.value == 0;
+}
+
+static unsigned ImportedType(const std::string& type)
+{
+    if (type == "u8") return HF_TYPE_U8;
+    if (type == "u16") return HF_TYPE_U16;
+    if (type == "u32") return HF_TYPE_U32;
+    if (type == "i32") return HF_TYPE_I32;
+    if (type == "f32") return HF_TYPE_F32;
+    return 0;
+}
+
+static bool ReadStatBinding(const Value& binding, EquipmentEdit& edit)
+{
+    const auto* parts = binding.Find("stat", Value::Array);
+    if (!parts || parts->items.size() != 4 || parts->items[0].kind != Value::String ||
+        parts->items[1].kind != Value::String) return false;
+    const auto& kind = parts->items[0].text;
+    const auto& component = parts->items[1].text;
+    if ((kind != "EntityDelta" && kind != "StatusMultiplier") || component.find('\0') != std::string::npos) return false;
+    HfRef resource;
+    double record;
+    if (!ParseEquipmentTarget(parts->items[2], 3, resource) || !resource ||
+        !Number(&parts->items[3], 0, INT32_MAX, true, record)) return false;
+    edit.stat = {kind.c_str(), component.c_str(), resource, static_cast<int64_t>(record),
+        static_cast<uint32_t>(binding.GetNumber("offset")), edit.field.type};
+    edit.stat_edit = 1;
+    return true;
+}
+
+static bool ReadImportedBinding(const Value& binding, EquipmentEdit& edit)
+{
+    if (!HasKeys(binding, {"layout", "component", "target", "offset", "type", "shared", "stat", "pick", "unlimited"}))
+        return false;
+    double layout, offset;
+    const unsigned type = ImportedType(Text(binding, "type"));
+    if (!type || !Number(binding.Find("layout"), 0, UINT32_MAX, true, layout) ||
+        std::to_string(static_cast<uint32_t>(layout)) != HF_MAPPINGS_BUILD ||
+        !Number(binding.Find("offset"), 0, UINT32_MAX, true, offset)) return false;
+    edit.field.type = type;
+    if (binding.Find("stat"))
+    {
+        if (!ReadStatBinding(binding, edit)) return false;
+    }
+    else
+    {
+        const auto* component = binding.Find("component", Value::String);
+        const auto* target = binding.Find("target");
+        if (!component || component->text.empty() || component->text.find('\0') != std::string::npos ||
+            !target || !ParseEquipmentTarget(*target, 3, edit.target) || !edit.target || offset > UINT16_MAX) return false;
+        edit.field = {component->text.c_str(), static_cast<uint32_t>(layout), static_cast<uint16_t>(offset),
+            static_cast<uint16_t>(type == HF_TYPE_U8 ? 1 : type == HF_TYPE_U16 ? 2 : 4), type, 0};
+    }
+    if (binding.GetBool("shared")) edit.flags = HF_LIVE_SHARED;
+    return true;
+}
+
+static double EditMinimum(unsigned type, bool imported, bool percent)
+{
+    if (percent) return -100;
+    if (!imported) return 0;
+    if (type == HF_TYPE_F32) return -static_cast<double>(FLT_MAX);
+    if (type == HF_TYPE_I32) return static_cast<double>(INT32_MIN);
+    return 0;
+}
+
+static double EditMaximum(unsigned type, bool percent)
+{
+    if (percent) return 1000;
+    switch (type)
+    {
+    case HF_TYPE_F32: return static_cast<double>(FLT_MAX);
+    case HF_TYPE_I32: return static_cast<double>(INT32_MAX);
+    case HF_TYPE_U8: return UINT8_MAX;
+    case HF_TYPE_U16: return UINT16_MAX;
+    default: return static_cast<double>(UINT32_MAX);
+    }
+}
+
+static bool ReadEditValue(const Value& row, const Value* binding, EquipmentEdit& edit, bool percent)
+{
+    const auto* value = row.Find("value");
+    const auto type = edit.field.type;
+    if (binding && type == HF_TYPE_U32 && binding->GetBool("unlimited") &&
+        value && value->kind == Value::Number && value->AsNumber() == -1)
+    {
+        edit.value = UINT32_MAX;
+        return true;
+    }
+    return Number(value, EditMinimum(type, binding != nullptr, percent), EditMaximum(type, percent),
+        !percent && type != HF_TYPE_F32, edit.value);
+}
+
+bool ParseEquipmentEdit(const Value& row, const HfRef (&targets)[4], EquipmentEdit& edit, std::string& why)
+{
+    edit = {};
+    const auto id = Text(row, "field");
+    const auto operation = KeyIndex(kEquipmentOperations, Text(row, "operation"));
+    const auto* binding = row.Find("binding");
+    const auto* path = binding ? nullptr : FindEquipmentPath(id);
+    if (id.empty() || operation > SMR_EQUIPMENT_CAP || !HasKeys(row, {"field", "operation", "value", "binding"}) ||
+        (binding ? !ReadImportedBinding(*binding, edit) : !path))
+    {
+        why = "unknown or invalid field mapping: " + id;
+        return false;
+    }
+    const auto* fieldName = row.Find("field", Value::String);
+    edit.path = fieldName->text.c_str();
+    edit.op = static_cast<SmrEquipmentOp>(operation);
+    const std::string pick = binding ? Text(*binding, "pick") : path->projectile ? "projectile" : "";
+    edit.reference = !pick.empty();
+    if (path)
+    {
+        edit.target = targets[path->target];
+        edit.field = path->field;
+    }
+    const bool percent = operation == SMR_EQUIPMENT_PERCENT;
+    const auto type = edit.field.type;
+    if ((!edit.target && !edit.stat_edit) || (edit.reference && (operation != SMR_EQUIPMENT_SET || type != HF_TYPE_U32)) ||
+        !ReadEditValue(row, binding, edit, percent))
+    {
+        why = "missing target or invalid value for " + id;
+        return false;
+    }
+    if (edit.reference && !ReferencePackages(edit, pick) && !binding)
+    {
+        why = "unknown reference ID for " + id + ": " + row.Find("value")->text;
+        return false;
+    }
+    return true;
+}
+
+static bool ReadEdits(const Value& option, const HfRef (&targets)[4], SmrEquipmentCatalogue& catalogue,
+    std::vector<EquipmentEdit>& edits, std::string& why)
 {
     const Value* list = option.Find("edits", Value::Array);
     if (!list || list->items.size() > SMR_MAX_EQUIPMENT_EDITS)
     {
-        why = "expected an edits array with at most 32 entries";
+        why = "expected an edits array with at most 256 entries";
         return false;
     }
     for (const auto& row : list->items)
     {
-        const auto id = Text(row, "field");
-        const auto* field = FindEquipmentPath(id);
-        const auto operation = KeyIndex(kEquipmentOperations, Text(row, "operation"));
-        if (!field || operation > SMR_EQUIPMENT_CAP || (field->projectile && operation != SMR_EQUIPMENT_SET) ||
-            !HasKeys(row, {"field", "operation", "value"}))
+        EquipmentEdit edit;
+        if (!ParseEquipmentEdit(row, targets, edit, why)) return false;
+        if (std::any_of(edits.begin(), edits.end(), [&](const auto& prior) { return EquipmentEditsMatch(prior, edit); }))
         {
-            why = "unknown or invalid field mapping: " + id;
+            why = "repeated target field in one option: " + std::string(edit.path);
             return false;
         }
-        const auto& path = *field;
-        const auto target = targets[path.target];
-        const bool percent = operation == SMR_EQUIPMENT_PERCENT;
-        const auto type = path.field.type;
-        const double max = percent ? 1000 : type == HF_TYPE_F32 ? static_cast<double>(FLT_MAX) :
-            type == HF_TYPE_I32 ? static_cast<double>(INT32_MAX) : static_cast<double>(UINT32_MAX);
-        double value;
-        if (!target || !Number(row.Find("value"), percent ? -100 : 0, max, !percent && type != HF_TYPE_F32, value))
+        edit.path = catalogue.Keep(edit.path);
+        if (edit.stat_edit)
         {
-            why = "missing target or invalid value for " + id;
-            return false;
+            edit.stat.kind = catalogue.Keep(edit.stat.kind);
+            edit.stat.component = catalogue.Keep(edit.stat.component);
         }
-        const uint64_t package = path.projectile ? ProjectilePackage(static_cast<uint32_t>(value)) : 0;
-        if (path.projectile && !package)
-        {
-            why = "unknown projectile ID for " + id + ": " + row.Find("value")->text;
-            return false;
-        }
-        if (std::any_of(edits.begin(), edits.end(), [&](const auto& edit) {
-            return edit.target == target && edit.field.offset == path.field.offset &&
-                !strcmp(edit.field.component, path.field.component);
-        }))
-        {
-            why = "repeated target field in one option: " + id;
-            return false;
-        }
-        edits.push_back({target, path.field, path.path, value, static_cast<SmrEquipmentOp>(operation), package, path.projectile});
+        else if (row.Find("binding")) edit.field.component = catalogue.Keep(edit.field.component);
+        edits.push_back(edit);
     }
     return true;
 }
@@ -266,7 +416,7 @@ static bool ReadWeapon(const Value& weapon, const Value& prices, SmrEquipmentCat
                 return false;
             }
             auto& edits = catalogue.edits.emplace_back();
-            if (!ReadEdits(option, targets, edits, why))
+            if (!ReadEdits(option, targets, catalogue, edits, why))
             {
                 why = name + "." + id + "." + key + ": " + why;
                 return false;

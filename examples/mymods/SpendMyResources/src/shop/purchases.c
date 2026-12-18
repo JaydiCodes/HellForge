@@ -150,6 +150,7 @@ static int UpgradeFunded(const HfApi* api, uintptr_t manager, const unsigned pri
 static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, unsigned balance, int state)
 {
     if (state != CHARGE_QUEUED) return;
+    const BriefingLayout* layout = FindBriefingLayout(mod, game_base);
     SmrItemSet equipped = {0}, equipped_stratagems = {0};
     unsigned gear_cost, upgrade_price[CURRENCY_COUNT], expected[CURRENCY_COUNT];
     uint32_t items[SMR_EQUIPMENT_SLOTS];
@@ -217,6 +218,19 @@ static void ProcessPurchase(HfMod* mod, uintptr_t manager, int balance_ready, un
         charge.state = CHARGE_IDLE;
         ReleaseSRWLockExclusive(&shop_lock);
         ShopMessage(mod, SMR_TEXT_PURCHASE_ASSETS_UNAVAILABLE);
+        return;
+    }
+    const BriefingLayout* current_layout = FindBriefingLayout(mod, game_base);
+    if (current_layout != layout)
+    {
+        if (!current_layout) PauseReadyLayout(mod);
+        else
+        {
+            AcquireSRWLockExclusive(&shop_lock);
+            charge.state = CHARGE_IDLE;
+            ReleaseSRWLockExclusive(&shop_lock);
+            ShopMessage(mod, SMR_TEXT_PURCHASE_CANCELLED);
+        }
         return;
     }
     unsigned after = balance, upgrade_after[CURRENCY_COUNT];

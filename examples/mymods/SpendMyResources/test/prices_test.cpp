@@ -388,6 +388,20 @@ static void TestEquipmentConfig(const std::wstring& shippedPath)
         if (i == 8) applications[0].At("options").items[0].At("edits").items[0].At("operation") = Value::MakeString("percent");
         CHECK(!load(Write(invalid)) && result[0] && catalogue == before);
     }
+    auto repeated = valid;
+    auto& repeatedEdits = repeated.At("weapons").items[1].At("tiers").items[1].At("options").items[0].At("edits").items;
+    const auto sameEdit = repeatedEdits[0];
+    repeatedEdits.push_back(sameEdit);
+    CHECK(!load(Write(repeated)) && strstr(result, "repeated target field") && catalogue == before);
+    auto aliases = valid;
+    auto& aliasedWeapon = aliases.At("weapons").items[1];
+    const auto damageTarget = *aliasedWeapon.At("targets").Find("damage");
+    aliasedWeapon.At("targets").At("impact") = damageTarget;
+    auto& aliasedEdits = aliasedWeapon.At("tiers").items[0].At("options").items[1].At("edits").items;
+    auto alias = aliasedEdits[0];
+    alias.At("field") = Value::MakeString("explosion.damage.durable_damage");
+    aliasedEdits.push_back(alias);
+    CHECK(!load(Write(aliases)) && strstr(result, "repeated target field") && catalogue == before);
     valid.At("weapons").items.clear();
     CHECK(load(Write(valid)) && !SmrEquipmentGroups(catalogue, &count) && count == 0);
     Value grenade;

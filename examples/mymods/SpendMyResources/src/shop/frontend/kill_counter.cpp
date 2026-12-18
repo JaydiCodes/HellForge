@@ -154,23 +154,32 @@ void KillRewardFrame(float width, float height)
         FollowKillBlips(now, reward);
         const std::string amount = std::to_string(reward);
         CenterNextLine(UiPixels(kCurrencyIconSize) + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(amount.c_str()).x);
+        if (killCard.summary) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
         DrawCurrencyAmount(REQUISITION_SLIPS, reward);
         if (killCard.summary)
         {
+            ImGui::PopStyleColor();
             ImGui::Separator();
-            ImGui::Text(SMR_TEXT_TEAM_KILLS, missionSummary.team_kills,
-                static_cast<unsigned long long>(missionSummary.team));
-            ImGui::Text(SMR_TEXT_OWN_KILLS, missionSummary.own_kills,
-                static_cast<unsigned long long>(missionSummary.mine));
-            ImGui::Text(SMR_TEXT_KILL_REWARD_SHARE, missionSummary.players,
-                missionSummary.players == 1 ? "" : SMR_TEXT_PLURAL_S,
-                static_cast<unsigned long long>(missionSummary.share));
-            ImGui::Text(SMR_TEXT_KILL_REWARD_BONUS, static_cast<unsigned long long>(missionSummary.bonus));
             const char* reduced = missionSummary.outcome == SMR_KILL_OUTCOME_ABANDONED ? SMR_TEXT_KILL_REWARD_ABANDONED :
                 missionSummary.outcome == SMR_KILL_OUTCOME_FAILED ? SMR_TEXT_KILL_REWARD_FAILED : nullptr;
             if (reduced)
+            {
+                ImGui::Text(SMR_TEXT_TEAM_KILL_COUNT, missionSummary.team_kills);
+                ImGui::Text(SMR_TEXT_OWN_KILL_COUNT, missionSummary.own_kills);
                 ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), reduced,
                     static_cast<unsigned>(SMR_KILL_REDUCED_PERCENT));
+            }
+            else
+            {
+                ImGui::Text(SMR_TEXT_TEAM_KILLS, missionSummary.team_kills,
+                    static_cast<unsigned long long>(missionSummary.team));
+                ImGui::Text(SMR_TEXT_OWN_KILLS, missionSummary.own_kills,
+                    static_cast<unsigned long long>(missionSummary.mine));
+                ImGui::Text(SMR_TEXT_KILL_REWARD_SHARE, missionSummary.players,
+                    missionSummary.players == 1 ? "" : SMR_TEXT_PLURAL_S,
+                    static_cast<unsigned long long>(missionSummary.share));
+                ImGui::Text(SMR_TEXT_KILL_REWARD_BONUS, static_cast<unsigned long long>(missionSummary.bonus));
+            }
             ImGui::TextDisabled(SMR_TEXT_KILL_REWARD_BEFORE_CAP);
         }
     }

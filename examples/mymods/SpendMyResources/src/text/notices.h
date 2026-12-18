@@ -6,6 +6,7 @@
 #define SMR_TEXT_READY_LOADOUT_UNREADABLE "Ready blocked: could not read the current local loadout."
 #define SMR_TEXT_READY_REVIEW_COSTS "Review your loadout costs before readying up."
 #define SMR_TEXT_AUTO_READY_CANCELLED "Automatic Ready cancelled: review the current loadout costs."
+#define SMR_TEXT_READY_LAYOUT_UNAVAILABLE "Shop unavailable: briefing layout or required compatibility mod not recognized."
 #define SMR_TEXT_READY_BUILD_UNAVAILABLE "Shop unavailable: Ready validation code does not match the reviewed build."
 #define SMR_TEXT_READY_CHECK_UNAVAILABLE "Shop unavailable: could not install the Ready access check."
 #define SMR_TEXT_CHECKOUT_LEFT_SHIP "Checkout unavailable: no longer on the ship."

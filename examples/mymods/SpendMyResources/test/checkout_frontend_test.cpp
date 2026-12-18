@@ -1,5 +1,7 @@
 #include "../src/shop/frontend/frontend_internal.h"
 #include "../src/config/config_path.h"
+#include "../src/config/equipment_config.h"
+#include "../src/config/equipment_import.h"
 #include "canvas.h"
 #include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
@@ -38,6 +40,12 @@ static std::string fixtureLog;
 struct HfMod { const HfApi* api; };
 static HfMod fixtureMod = {&fixtureApi};
 static SmrDestroyerStatus upgrade = {{5000, 40, 20, 3, 50}, 1, SMR_UPGRADE_NONE, SMR_UPGRADE_NONE, 0, {}};
+static bool requisitionReady = true, overrideRequisitionBalance;
+static unsigned requisitionBalanceOverride;
+static unsigned FixtureRequisitionBalance()
+{
+    return overrideRequisitionBalance ? requisitionBalanceOverride : upgrade.balance[REQUISITION_SLIPS];
+}
 static SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT] = {
     {}, {{2000, 10, 5, 1, 10}, -66, 50, 0, 0, 0}, {{2000, 10, 5, 1, 10}, 0, 50, 20, 2, 30},
     {{2000, 10, 5, 1, 10}, -66, 50, 0, 0, 0}, {{2000, 2, 0, 1, 7}, -62.5, -25, 0, 0, 0},
@@ -231,7 +239,7 @@ extern "C" size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity)
     memcpy(choices, extraChoices, count * sizeof choices[0]);
     return count;
 }
-extern "C" int SmrBalance(unsigned* balance) { *balance = upgrade.balance[REQUISITION_SLIPS]; return 1; }
+extern "C" int SmrBalance(unsigned* balance) { *balance = FixtureRequisitionBalance(); return requisitionReady; }
 extern "C" int SmrLoadoutOpen(HfMod*) { return pickerOpen && fixtureState == HF_STATE_SHIP; }
 extern "C" int SmrQuoteLoadout(HfMod*, SmrLoadoutQuote* out) { *out = loadoutQuote; return quoteValid; }
 static SmrKillNotice killNotice;
@@ -292,7 +300,8 @@ extern "C" SmrCheckoutAction SmrCheckout(unsigned* total, unsigned upgrade_price
     *total = due;
     memcpy(upgrade_price, tuning[upgrade.selected].price, sizeof tuning[0].price);
     *pending = transactionPending || checkoutComplete;
-    if (*pending || SmrRequisitionDue(due, upgrade_price) > upgrade.balance[REQUISITION_SLIPS])
+    const uint64_t requisition = SmrRequisitionDue(due, upgrade_price);
+    if (*pending || (requisition && (!requisitionReady || requisition > FixtureRequisitionBalance())))
         return SMR_CHECKOUT_BLOCKED;
     for (size_t i = COMMON_SAMPLES; i < CURRENCY_COUNT; ++i)
         if (upgrade_price[i] > upgrade.balance[i]) return SMR_CHECKOUT_BLOCKED;
@@ -658,12 +667,28 @@ static void CheckKillSummary()
     editorapp::Tick();
     CHECK(editorapp::KillSummaryShowing(fixtureNow) && editorapp::KillCardAmount(fixtureNow) == 100);
     fixtureNow += 250;
-    CHECK(DrawKillCard().find("Mission abandoned: 20% paid") != std::string::npos);
-    killSummary = {4, 1, 1, 1, 500, 500, 500, 0, 100, SMR_KILL_OUTCOME_FAILED};
+    const std::string abandoned = DrawKillCard();
+    CHECK(abandoned.find("Mission abandoned: 20% paid") != std::string::npos &&
+        abandoned.find("100") != std::string::npos && abandoned.find("500") == std::string::npos);
+    killSummary = {4, 3, 2, 2, 601, 501, 301, 26, 65, SMR_KILL_OUTCOME_FAILED};
     editorapp::Tick();
     fixtureNow += 250;
-    CHECK(editorapp::KillCardAmount(fixtureNow) == 100 &&
-        DrawKillCard().find("Mission failed: 20% paid") != std::string::npos);
+    const std::string failed = DrawKillCard();
+    CHECK(editorapp::KillCardAmount(fixtureNow) == 65 && failed.find("65") != std::string::npos &&
+        failed.find("Mission failed: 20% paid") != std::string::npos &&
+        failed.find("Team kills: 3") != std::string::npos && failed.find("Your kills: 2") != std::string::npos &&
+        failed.find("601") == std::string::npos && failed.find("501") == std::string::npos &&
+        failed.find("301") == std::string::npos && failed.find("26 Req") == std::string::npos);
+    ImGuiWindow* card = ImGui::FindWindowByName("Kill reward");
+    CHECK(card);
+    float accentTop = FLT_MAX, accentBottom = -FLT_MAX;
+    for (const ImDrawVert& vertex : card->DrawList->VtxBuffer)
+        if (vertex.col == editorapp::kAccentText)
+        {
+            accentTop = std::min(accentTop, vertex.pos.y);
+            accentBottom = std::max(accentBottom, vertex.pos.y);
+        }
+    CHECK(accentBottom - accentTop > ImGui::GetFontSize());
     fixtureState = HF_STATE_MISSION;
     editorapp::Tick();
     killSummary = {5, 1, 1, 1, 100, 100, 100, 0, 100, SMR_KILL_OUTCOME_NORMAL};
@@ -867,6 +892,71 @@ static void ActivateScrolledInput(ImGuiWindow* window, ImGuiID id)
     CHECK(false && "Could not reach settings input.");
 }
 
+static ImGuiWindow* OpenScrolledCombo(ImGuiWindow* window, ImGuiID id, bool fromBottom = false)
+{
+    DrawLayout();
+    DrawLayout();
+    const float step = std::max(1.0f, window->InnerRect.GetHeight() * 0.5f);
+    for (float scroll = 0;; scroll += step)
+    {
+        const float distance = std::min(scroll, window->ScrollMax.y);
+        const float target = fromBottom ? window->ScrollMax.y - distance : distance;
+        ImGui::SetScrollY(window, target);
+        DrawLayout();
+        ActivateSettingsId(window, id);
+        if (!GImGui->OpenPopupStack.empty())
+        {
+            auto* popup = GImGui->OpenPopupStack.back().Window;
+            CHECK(popup);
+            return popup;
+        }
+        if (distance >= window->ScrollMax.y) break;
+    }
+    CHECK(false && "Could not reach settings selector.");
+    return nullptr;
+}
+
+static void SelectComboRow(ImGuiWindow* window, ImGuiID id, size_t index, bool fromBottom = false)
+{
+    auto* popup = OpenScrolledCombo(window, id, fromBottom);
+    const auto row = std::string("###row-") + std::to_string(index);
+    ActivateSettingsId(popup, popup->GetID(row.c_str()));
+    CHECK(GImGui->OpenPopupStack.empty());
+}
+
+static ImGuiID UpgradeTabId(ImGuiWindow* fields, const char* label)
+{
+    return ImHashStr((std::string("###") + label).c_str(), 0, fields->GetID("Upgrade settings"));
+}
+
+static void CheckSettingsTabWidths(ImGuiWindow* fields, const char* name)
+{
+    const auto* bar = GImGui->TabBars.GetByKey(fields->GetID(name));
+    CHECK(bar);
+    for (const auto& tab : bar->Tabs)
+    {
+        if (tab.LastFrameVisible < GImGui->FrameCount - 1) continue;
+        if (tab.Width + 1 < tab.ContentWidth)
+            printf("%s tab clipped: %.1f / %.1f\n", name, tab.Width, tab.ContentWidth);
+        CHECK(tab.Width + 1 >= tab.ContentWidth);
+    }
+}
+
+static void SelectNamedCombo(ImGuiWindow* window, ImGuiID id, const char* key, bool fromBottom = false)
+{
+    auto* popup = OpenScrolledCombo(window, id, fromBottom);
+    const auto row = std::string("###") + key;
+    for (float scroll = 0;; scroll += std::max(1.0f, popup->InnerRect.GetHeight() * 0.5f))
+    {
+        const float target = std::min(scroll, popup->ScrollMax.y);
+        ImGui::SetScrollY(popup, target);
+        ActivateSettingsId(popup, popup->GetID(row.c_str()));
+        if (GImGui->OpenPopupStack.empty()) return;
+        if (target >= popup->ScrollMax.y) break;
+    }
+    CHECK(false && "Could not select the settings choice.");
+}
+
 static void CheckDefaultUiSettings()
 {
     using namespace editorapp;
@@ -937,43 +1027,91 @@ static void CheckShortcuts()
 
 static void CheckConfigSearch()
 {
+    constexpr const char* name = "modded-content.json";
+    hfjson::Value original, fixture;
+    std::string error;
+    CHECK(ReadEditableConfig(name, original, error));
+    CHECK(hfjson::Parse(R"({"fixture-mod":{"weapons":{"rifle":12,"pistol":30}},
+        "other-mod":{"weapons":{"rifle":15}}})", &fixture, &error));
+    CHECK(SaveEditableConfig(name, fixture, error));
     ToggleSettingsFixture();
     DrawLayout();
     DrawLayout();
     auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
-    const ImGuiID destroyer = SettingsTabId(window, "destroyer-upgrades.json");
-    SelectSettingsSection(window, "destroyer-upgrades.json");
+    const ImGuiID page = SettingsTabId(window, name);
+    SelectSettingsSection(window, name);
     DrawLayout();
-    auto* fields = SettingsChild(window, destroyer, "Settings fields");
-    const ImGuiID eagle = ImHashStr("section", 0, fields->GetID("eagle"));
-    const ImGuiID search = ImHashStr("##settings-search", 0, destroyer);
-    const ImGuiID clear = ImHashStr("Clear##settings-search", 0, destroyer);
+    const ImGuiID search = ImHashStr("##settings-search", 0, page);
+    const ImGuiID clear = ImHashStr("Clear##settings-search", 0, page);
+    const ImGuiID group = ImHashStr("##settings-group", 0, page);
     const auto typeSearch = [&](const char* query) {
         ActivateSettingsId(SettingsContent(window), search);
         CHECK(ImGui::GetActiveID() == search);
         ImGui::GetIO().AddInputCharactersUTF8(query);
         return DrawSettingsText();
     };
-    auto text = typeSearch(" ReARM SeConds ");
-    CHECK(text.find("Rearm seconds") != std::string::npos && text.find("Cooldown seconds") == std::string::npos);
+    auto text = DrawSettingsText();
+    CHECK(text.find("Fixture-mod") != std::string::npos && text.find("Other-mod") != std::string::npos &&
+        text.find("Pistol") != std::string::npos);
+    auto* groups = OpenScrolledCombo(SettingsContent(window), group);
+    ActivateSettingsId(groups, groups->GetID("Fixture-mod###fixture-mod"));
+    text = DrawSettingsText();
+    CHECK(text.find("Pistol") != std::string::npos && text.find("Other-mod") == std::string::npos);
+    text = typeSearch(" WeAPons RiFLe ");
+    CHECK(text.find("Rifle") != std::string::npos && text.find("Pistol") == std::string::npos);
     CHECK(text.find("Unsaved changes") == std::string::npos);
 
     SelectSettingsSection(window, "exchange-rates.json");
     CHECK(DrawSettingsText().find("Forge credits") != std::string::npos);
-    SelectSettingsSection(window, "destroyer-upgrades.json");
-    CHECK(DrawSettingsText().find("Rearm seconds") != std::string::npos);
+    SelectSettingsSection(window, name);
+    CHECK(DrawSettingsText().find("Rifle") != std::string::npos);
 
     ActivateSettingsId(SettingsContent(window), clear);
     text = DrawSettingsText();
-    CHECK(text.find("Orbital") != std::string::npos && text.find("Rearm seconds") == std::string::npos);
-    CHECK(fields->StateStorage.GetInt(eagle, 0) == 0);
-    text = typeSearch("EAGLE");
-    CHECK(text.find("Rearm seconds") != std::string::npos && text.find("Cooldown seconds") != std::string::npos);
-    CHECK(text.find("Orbital") == std::string::npos);
+    CHECK(text.find("Other-mod") == std::string::npos && text.find("Pistol") != std::string::npos);
+    groups = OpenScrolledCombo(SettingsContent(window), group);
+    ActivateSettingsId(groups, groups->GetID("All groups"));
+    text = typeSearch("OTHER-MOD rifle");
+    CHECK(text.find("Other-mod") != std::string::npos && text.find("Rifle") != std::string::npos &&
+        text.find("Pistol") == std::string::npos && text.find("Fixture-mod") == std::string::npos);
     ImGui::GetIO().AddInputCharactersUTF8("zz");
-    CHECK(DrawSettingsText().find("No settings match your search.") != std::string::npos);
+    CHECK(DrawSettingsText().find("No settings match. Try another group or search.") != std::string::npos);
     PressSettingsEscape();
     CHECK(!modalShown);
+    CHECK(SaveEditableConfig(name, original, error));
+}
+
+static void CheckShipOnlyConfigEditing()
+{
+    using namespace editorapp;
+    constexpr const char* name = "exchange-rates.json";
+    hfjson::Value original, saved;
+    std::string error;
+    CHECK(ReadEditableConfig(name, original, error));
+    ToggleSettingsFixture();
+    DrawLayout();
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID tab = SettingsTabId(window, name);
+    SelectSettingsSection(window, name);
+    DrawLayout();
+    auto* fields = SettingsChild(window, tab, "Settings fields");
+    auto* toolbar = SettingsChild(window, tab, "Settings toolbar");
+    const ImGuiID row = fields->GetID("common_samples");
+    ActivateSettingsId(fields, ImHashStr("##value", 0, row));
+    ImGui::GetIO().AddInputCharactersUTF8("125");
+    DrawLayout();
+    CHECK(ConfigHasUnsavedChanges());
+    fixtureState = HF_STATE_MISSION;
+    ImGui::GetIO().AddInputCharactersUTF8("9");
+    DrawLayout();
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, row));
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(ReadEditableConfig(name, saved, error) && hfjson::Write(saved) == hfjson::Write(original));
+    fixtureState = HF_STATE_SHIP;
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(ReadEditableConfig(name, saved, error) && saved.GetNumber("common_samples") == 125);
+    PressSettingsEscape();
+    CHECK(SaveEditableConfig(name, original, error));
 }
 
 static void CheckConfigEditing()
@@ -998,8 +1136,10 @@ static void CheckConfigEditing()
     DrawLayout();
     ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
     ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
-    const ImGuiID section = ImHashStr("section", 0, fields->GetID("orbital"));
-    ActivateSettingsId(fields, section);
+    const ImGuiID upgrades = UpgradeTabId(fields, "Destroyer upgrades");
+    ActivateSettingsId(fields, upgrades);
+    DrawLayout();
+    const ImGuiID section = ImHashStr("orbital", 0, upgrades);
     const ImGuiID fieldRow = ImHashStr("cooldown_percent", 0, section);
     const ImGuiID field = ImHashStr("##value", 0, fieldRow);
     const ImGuiID reset = ImHashStr("###reset-setting", 0, fieldRow);
@@ -1012,9 +1152,9 @@ static void CheckConfigEditing()
     CHECK(toolbar->Pos.y + toolbar->Size.y <= fieldPos.y);
     auto* navigation = SettingsPane(window, "Settings navigation");
     const ImVec2 navigationSize = navigation->Size;
-    const auto checkLayout = [&] {
-        CHECK(fields->Pos.x == fieldPos.x && fields->Pos.y == fieldPos.y &&
-            fields->Size.x == fieldSize.x && fields->Size.y == fieldSize.y);
+    const auto checkLayout = [&](bool stableFields) {
+        CHECK(fields->Pos.x == fieldPos.x && fields->Size.x == fieldSize.x);
+        if (stableFields) CHECK(fields->Pos.y == fieldPos.y && fields->Size.y == fieldSize.y);
         CHECK(toolbar->Pos.x == toolbarPos.x && toolbar->Pos.y == toolbarPos.y);
         CHECK(navigation->Size.x == navigationSize.x && navigation->Size.y == navigationSize.y);
     };
@@ -1030,11 +1170,11 @@ static void CheckConfigEditing()
     ImGui::GetIO().AddInputCharactersUTF8("-125.5");
     DrawLayout();
     CHECK(DrawSettingsText().find("Unsaved changes") != std::string::npos);
-    checkLayout();
+    checkLayout(true);
     ActivateSettingsId(toolbar, save);
     CHECK(fixtureLog.find("orbital.cooldown_percent must be a number") != std::string::npos);
     CHECK(DrawSettingsText().find("orbital.cooldown_percent must be a number") != std::string::npos);
-    checkLayout();
+    checkLayout(false);
     SmrUpgradeTuning values[SMR_UPGRADE_COUNT];
     char detail[256];
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -66);
@@ -1049,17 +1189,19 @@ static void CheckConfigEditing()
     ToggleSettingsFixture();
     DrawLayout();
     SelectSettingsSection(window, name);
+    ActivateSettingsId(fields, upgrades);
     ActivateSettingsId(toolbar, save);
     CHECK(SmrLoadUpgradeConfig(values, detail, sizeof detail) && values[SMR_UPGRADE_ORBITAL].cooldown_percent == -62.5);
     CHECK(values[SMR_UPGRADE_EAGLE].rearm_seconds == 30);
     CHECK(DrawSettingsText().find("Saved and applied on the ship.") != std::string::npos);
-    checkLayout();
+    checkLayout(false);
 
     PressSettingsEscape();
     CHECK(menuScreen == MenuScreen::Closed && !modalShown);
     ToggleSettingsFixture();
     DrawLayout();
     SelectSettingsSection(window, name);
+    ActivateSettingsId(fields, upgrades);
     text = DrawSettingsText();
     CHECK(text.find("Cooldown percent (modified)") != std::string::npos);
     CHECK(text.find("Unsaved changes") == std::string::npos);
@@ -1092,6 +1234,110 @@ static void CheckConfigEditing()
     CHECK(menuScreen == MenuScreen::Closed && !modalShown);
 }
 
+static void CheckDestroyerPriceForm()
+{
+    constexpr const char* name = "destroyer-upgrades.json";
+    hfjson::Value original, saved;
+    std::string error;
+    CHECK(ReadEditableConfig(name, original, error));
+    ToggleSettingsFixture();
+    DrawLayout();
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID page = SettingsTabId(window, name);
+    SelectSettingsSection(window, name);
+    DrawLayout();
+    auto* fields = SettingsChild(window, page, "Settings fields");
+    auto* toolbar = SettingsChild(window, page, "Settings toolbar");
+    const ImGuiID prices = UpgradeTabId(fields, "Upgrade prices");
+    const ImGuiID upgrades = UpgradeTabId(fields, "Destroyer upgrades");
+    ActivateSettingsId(fields, prices);
+    DrawLayout();
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, prices), "eagle");
+    const ImGuiID eagle = ImHashStr("eagle", 0, prices);
+    const ImGuiID row = ImHashStr("requisition", 0, eagle);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, row));
+    ImGui::GetIO().AddInputCharactersUTF8("1375");
+    DrawLayout();
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(ReadEditableConfig(name, saved, error) && saved.At("eagle").GetNumber("requisition") == 1375);
+    CHECK(hfjson::Write(saved.At("orbital")) == hfjson::Write(original.At("orbital")));
+    ImGui::SetScrollY(fields, 0);
+    DrawLayout();
+    ActivateSettingsId(fields, upgrades);
+    CHECK(DrawSettingsText().find("Rearm seconds") != std::string::npos);
+    ActivateSettingsId(fields, prices);
+    DrawLayout();
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, row));
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(ReadEditableConfig(name, saved, error) && hfjson::Write(saved) == hfjson::Write(original));
+    PressSettingsEscape();
+}
+
+static void CheckHelldiverUpgradeForm()
+{
+    constexpr const char* name = "helldiver-upgrades.json";
+    hfjson::Value original, fixture, saved;
+    std::string error;
+    CHECK(ReadEditableConfig(name, original, error));
+    fixture = original;
+    fixture.At("plus").At("forge_credits") = hfjson::Value::MakeNumber(3, true);
+    CHECK(SaveEditableConfig(name, fixture, error));
+    ToggleSettingsFixture();
+    DrawLayout();
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Settings");
+    const ImGuiID page = SettingsTabId(window, name);
+    SelectSettingsSection(window, name);
+    DrawLayout();
+    auto* fields = SettingsChild(window, page, "Settings fields");
+    auto* toolbar = SettingsChild(window, page, "Settings toolbar");
+    const ImGuiID prices = UpgradeTabId(fields, "Tier prices");
+    const ImGuiID options = UpgradeTabId(fields, "Helldiver upgrades");
+    ActivateSettingsId(fields, prices);
+    DrawLayout();
+    CHECK(DrawSettingsText().find("Plus - Forge credits (custom)") != std::string::npos);
+    const auto custom = ImHashStr("forge_credits", 0, ImHashStr("plus", 0, prices));
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, custom));
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, custom));
+    const auto priceRow = ImHashStr("common_samples", 0, ImHashStr("plus", 0, prices));
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, priceRow));
+    ImGui::GetIO().AddInputCharactersUTF8("16");
+    DrawLayout();
+    ImGui::SetScrollY(fields, 0);
+    DrawLayout();
+    ActivateSettingsId(fields, options);
+    DrawLayout();
+    const ImGuiID tierPicker = ImHashStr("##upgrade-tier", 0, options);
+    const ImGuiID optionPicker = ImHashStr("##upgrade-option", 0, options);
+    SelectNamedCombo(fields, tierPicker, "super");
+    SelectNamedCombo(fields, optionPicker, "field_medic");
+    CHECK(DrawSettingsText().find("Heal per second") != std::string::npos);
+    SelectNamedCombo(fields, optionPicker, "auto_stim");
+    const ImGuiID perk = ImHashStr("auto_stim", 0, ImHashStr("super", 0, options));
+    const ImGuiID health = ImHashStr("health_percent", 0, perk);
+    const ImGuiID healthInput = ImHashStr("##value", 0, health);
+    ActivateScrolledInput(fields, healthInput);
+    ImGui::GetIO().AddInputCharactersUTF8("41");
+    DrawLayout();
+    fixtureState = HF_STATE_MISSION;
+    ImGui::GetIO().AddInputCharactersUTF8("9");
+    DrawLayout();
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, health));
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(ReadEditableConfig(name, saved, error) && hfjson::Write(saved) == hfjson::Write(fixture));
+    SelectNamedCombo(fields, tierPicker, "plus");
+    CHECK(DrawSettingsText().find("Primary Ammo Trade-off") != std::string::npos);
+    SelectNamedCombo(fields, tierPicker, "super");
+    fixtureState = HF_STATE_SHIP;
+    ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
+    CHECK(ReadEditableConfig(name, saved, error));
+    auto expected = original;
+    expected.At("plus").At("common_samples") = hfjson::Value::MakeNumber(16, true);
+    expected.At("super").At("auto_stim").At("health_percent") = hfjson::Value::MakeNumber(41, true);
+    CHECK(hfjson::Write(saved) == hfjson::Write(expected));
+    PressSettingsEscape();
+    CHECK(SaveEditableConfig(name, original, error));
+}
+
 static void CheckSettingsDiscard()
 {
     using namespace editorapp;
@@ -1117,8 +1363,10 @@ static void CheckSettingsDiscard()
     SelectSettingsSection(window, upgradesName);
     DrawLayout();
     auto* upgradeFields = SettingsChild(window, upgradesPage, "Settings fields");
-    const ImGuiID orbital = ImHashStr("section", 0, upgradeFields->GetID("orbital"));
-    if (!upgradeFields->StateStorage.GetInt(orbital, 0)) ActivateSettingsId(upgradeFields, orbital);
+    const ImGuiID upgradesTab = UpgradeTabId(upgradeFields, "Destroyer upgrades");
+    ActivateSettingsId(upgradeFields, upgradesTab);
+    DrawLayout();
+    const ImGuiID orbital = ImHashStr("orbital", 0, upgradesTab);
     const ImGuiID cooldown = ImHashStr("##value", 0, ImHashStr("cooldown_percent", 0, orbital));
     ActivateSettingsId(upgradeFields, cooldown);
     CHECK(ImGui::GetActiveID() == cooldown);
@@ -1161,7 +1409,7 @@ static void CheckSettingsDiscard()
     SelectSettingsSection(window, upgradesName);
     DrawLayout();
     upgradeFields = SettingsChild(window, upgradesPage, "Settings fields");
-    if (!upgradeFields->StateStorage.GetInt(orbital, 0)) ActivateSettingsId(upgradeFields, orbital);
+    ActivateSettingsId(upgradeFields, upgradesTab);
     ActivateSettingsId(upgradeFields, cooldown);
     CHECK(ImGui::GetActiveID() == cooldown);
     ImGui::GetIO().AddInputCharactersUTF8("-42");
@@ -1328,7 +1576,259 @@ static int EquipmentSettingsLive(HfMod*, HfRef id, const HfField* field, HfLiveV
     return 1;
 }
 
-static void CheckEquipmentConfigEditing()
+struct EquipmentImportFixture
+{
+    std::wstring mods, editor, stats, sandbox;
+    std::wstring oldSandbox;
+    bool hadSandbox;
+};
+
+static const char kEquipmentSaved[] = R"({
+    "format":1,
+    "weapons":{
+        "JAR-5 Dominator":{
+            "weapon.fire_rate":200,
+            "weapon.sway":-1.1,
+            "attachment.magazine.jet_assisted_rifle_15mm_drum_standard.spare_magazines":5,
+            "weapon_function.left":2
+        },
+        "P-2 Peacemaker":{"damage.standard_damage":275}
+    }
+})";
+
+static void AddExampleCatalogRows(const std::wstring& path)
+{
+    using hfjson::Value;
+    std::string text, why;
+    Value root;
+    CHECK(hfjson::ReadFile(path, &text) && hfjson::Parse(text, &root, &why));
+    auto& rows = root.At("objects").items[0].At("page").items[0].At("subs").items[0].At("rows").items;
+    const struct { const char* key; const char* component; unsigned offset; const char* type; } fields[] = {
+        {"fire_mode.modes.2", "WeaponDataComponentData", 148, "u32"},
+        {"magazine.magazines_from_supply", "WeaponMagazineComponentData", 144, "u32"},
+        {"magazine.spare_magazines", "WeaponMagazineComponentData", 148, "u32"},
+        {"presentation.traits.1", "LoadoutEntryComponentData", 12, "u32"},
+        {"presentation.traits.2", "LoadoutEntryComponentData", 16, "u32"},
+        {"weapon.ergonomics", "WeaponDataComponentData", 356, "f32"},
+        {"weapon.horizontal_spread", "WeaponDataComponentData", 84, "f32"},
+        {"weapon.recoil_climb_horizontal", "WeaponDataComponentData", 28, "f32"},
+        {"weapon.recoil_climb_vertical", "WeaponDataComponentData", 32, "f32"},
+        {"weapon.recoil_drift_horizontal", "WeaponDataComponentData", 0, "f32"},
+        {"weapon.recoil_drift_vertical", "WeaponDataComponentData", 4, "f32"},
+        {"weapon.vertical_spread", "WeaponDataComponentData", 88, "f32"}
+    };
+    for (const auto& field : fields)
+    {
+        Value row;
+        row.kind = Value::Object;
+        row.At("cat") = Value::MakeString("weapons");
+        row.At("target") = Value::MakeString("JAR-5 Dominator");
+        row.At("key") = Value::MakeString(field.key);
+        row.At("component") = Value::MakeString(field.component);
+        row.At("ref") = Value::MakeString("0x80F1A156D9FA1E36");
+        row.At("offset") = Value::MakeNumber(field.offset, true);
+        row.At("type") = Value::MakeString(field.type);
+        rows.push_back(std::move(row));
+    }
+    Value attachment;
+    CHECK(hfjson::Parse(R"({"cat":"weapons","target":"JAR-5 Dominator",
+        "key":"attachment.magazine.jet_assisted_rifle_15mm_drum_standard.magazines_from_supply",
+        "stat":["EntityDelta","5:144","0xD246831EFD370FA8",187],"offset":174729,"type":"u32","shared":true})",
+        &attachment, &why));
+    rows.push_back(std::move(attachment));
+    CHECK(hfjson::WriteAtomically(path, hfjson::Write(root)));
+}
+
+static EquipmentImportFixture CreateEquipmentImportFixture(const std::wstring& folder)
+{
+    EquipmentImportFixture fixture;
+    fixture.mods = folder + L"\\mods";
+    fixture.editor = fixture.mods + L"\\hellforge-editor";
+    fixture.stats = fixture.mods + L"\\zz.local.stats";
+    fixture.sandbox = folder + L"\\sandbox";
+    CHECK(CreateDirectoryW(fixture.mods.c_str(), nullptr) && CreateDirectoryW(fixture.editor.c_str(), nullptr) &&
+        CreateDirectoryW(fixture.stats.c_str(), nullptr) && CreateDirectoryW(fixture.sandbox.c_str(), nullptr));
+    const DWORD needed = GetEnvironmentVariableW(L"HELLFORGE_SANDBOX_STATS", nullptr, 0);
+    fixture.hadSandbox = needed != 0;
+    if (needed)
+    {
+        fixture.oldSandbox.resize(needed);
+        const DWORD length = GetEnvironmentVariableW(L"HELLFORGE_SANDBOX_STATS", &fixture.oldSandbox[0], needed);
+        CHECK(length && length < needed);
+        fixture.oldSandbox.resize(length);
+    }
+    CHECK(SetEnvironmentVariableW(L"HELLFORGE_SANDBOX_STATS", nullptr));
+    CHECK(hfjson::WriteAtomically(fixture.stats + L"\\hellforge-stats.json", kEquipmentSaved));
+    CHECK(hfjson::WriteAtomically(fixture.editor + L"\\editor-catalog.json", R"({
+        "format":2,"build":"25480438","schema":"fixture",
+        "files":["editor-catalog-primary.json","editor-catalog-secondary.json"]
+    })"));
+    CHECK(hfjson::WriteAtomically(fixture.editor + L"\\editor-catalog-primary.json", R"({
+        "format":2,"build":"25480438","schema":"fixture","objects":[{"name":"JAR-5 Dominator","page":[{"subs":[{"rows":[
+            {"cat":"weapons","target":"JAR-5 Dominator","key":"weapon.fire_rate",
+                "component":"ProjectileWeaponComponentData","ref":"0x80F1A156D9FA1E36","offset":8,"type":"f32"},
+            {"cat":"weapons","target":"JAR-5 Dominator","key":"weapon.sway",
+                "component":"WeaponDataComponentData","ref":"0x80F1A156D9FA1E36","offset":104,"type":"f32"},
+            {"cat":"weapons","target":"JAR-5 Dominator",
+                "key":"attachment.magazine.jet_assisted_rifle_15mm_drum_standard.spare_magazines",
+                "stat":["EntityDelta","5:148","0xD246831EFD370FA8",187],"offset":174725,"type":"u32","shared":true},
+            {"cat":"weapons","target":"JAR-5 Dominator","key":"fire_mode.modes.1",
+                "component":"WeaponDataComponentData","ref":"0x80F1A156D9FA1E36","offset":144,"type":"u32"}
+        ]}]}]}]
+    })"));
+    AddExampleCatalogRows(fixture.editor + L"\\editor-catalog-primary.json");
+    CHECK(hfjson::WriteAtomically(fixture.editor + L"\\editor-catalog-secondary.json", R"({
+        "format":2,"build":"25480438","schema":"fixture","objects":[{"name":"P-2 Peacemaker","page":[{"subs":[{"rows":[
+            {"cat":"weapons","target":"P-2 Peacemaker","key":"damage.standard_damage",
+                "component":"DamageInfo","ref":"75","offset":4,"type":"i32","shared":true}
+        ]}]}]}]
+    })"));
+    return fixture;
+}
+
+static void RemoveEquipmentImportFixture(const EquipmentImportFixture& fixture)
+{
+    CHECK(SetEnvironmentVariableW(L"HELLFORGE_SANDBOX_STATS", fixture.hadSandbox ? fixture.oldSandbox.c_str() : nullptr));
+    CHECK(DeleteFileW((fixture.stats + L"\\hellforge-stats.json").c_str()));
+    CHECK(DeleteFileW((fixture.editor + L"\\editor-catalog.json").c_str()));
+    CHECK(DeleteFileW((fixture.editor + L"\\editor-catalog-primary.json").c_str()));
+    CHECK(DeleteFileW((fixture.editor + L"\\editor-catalog-secondary.json").c_str()));
+    CHECK(RemoveDirectoryW(fixture.stats.c_str()) && RemoveDirectoryW(fixture.editor.c_str()) &&
+        RemoveDirectoryW(fixture.mods.c_str()) && RemoveDirectoryW(fixture.sandbox.c_str()));
+}
+
+static const hfjson::Value* ImportedField(const hfjson::Value& option, const char* field)
+{
+    const auto& edits = option.Find("edits")->items;
+    const auto found = std::find_if(edits.begin(), edits.end(), [&](const auto& row) {
+        return row.GetString("field") == field;
+    });
+    return found == edits.end() ? nullptr : &*found;
+}
+
+static void CheckEquipmentImports(const EquipmentImportFixture& fixture)
+{
+    using namespace hfjson;
+    Value targets, option;
+    std::string message;
+    CHECK(Parse(R"({"damage":"153","entity":"0x80F1A156D9FA1E36"})", &targets, &message));
+    CHECK(Parse(R"({"id":"test","name":"Test","description":"","edits":[
+        {"field":"weapon.fire_rate.1","operation":"percent","value":33},
+        {"field":"damage.durable_damage","operation":"set","value":77}
+    ]})", &option, &message));
+    const auto import = [&]() {
+        return ImportEquipmentChanges(fixture.mods, "25480438", "JAR-5 Dominator", targets, option, message);
+    };
+    CHECK(import() && option.Find("edits")->items.size() == 5);
+    CHECK(!ImportedField(option, "weapon.fire_rate.1") &&
+        ImportedField(option, "weapon.fire_rate")->GetNumber("value") == 200 &&
+        ImportedField(option, "damage.durable_damage")->GetNumber("value") == 77 &&
+        ImportedField(option, "weapon.sway")->GetNumber("value") == -1.1 &&
+        ImportedField(option, "weapon_function.left")->GetNumber("value") == 2);
+    const auto* attachment = ImportedField(option, "attachment.magazine.jet_assisted_rifle_15mm_drum_standard.spare_magazines");
+    CHECK(attachment && attachment->Find("binding")->GetNumber("offset") == 174725 &&
+        attachment->Find("binding")->GetBool("shared"));
+    CHECK(import() && option.Find("edits")->items.size() == 5);
+    std::string original;
+    CHECK(ReadFile(fixture.stats + L"\\hellforge-stats.json", &original) && original == kEquipmentSaved);
+
+    Value root;
+    CHECK(Parse(R"({"tier_prices":{"plus":{"common_samples":5},"elite":{"rare_samples":5},"super":{"super_samples":5}},
+        "weapons":[{"primary":2121387072,"name":"Custom display name","targets":{},"tiers":[{"id":"plus","options":[]}]}]})",
+        &root, &message));
+    auto& weapon = root.At("weapons").items[0];
+    weapon.At("targets") = targets;
+    weapon.At("tiers").items[0].At("options").items.push_back(option);
+    const auto text = Write(root);
+    SmrEquipmentCatalogue* loaded = nullptr;
+    char detail[256];
+    const SmrConfigInput input = {text.c_str(), nullptr};
+    CHECK(SmrLoadEquipmentConfig(&loaded, detail, sizeof detail, &input));
+    size_t count = 0;
+    const auto* groups = SmrEquipmentGroups(loaded, &count);
+    CHECK(count == 1 && groups[0].choices[0].edit_count == 5);
+    const EquipmentEdit* stat = nullptr;
+    for (size_t i = 0; i < groups[0].choices[0].edit_count; ++i)
+        if (groups[0].choices[0].edits[i].stat_edit) stat = &groups[0].choices[0].edits[i];
+    CHECK(stat && !strcmp(stat->stat.kind, "EntityDelta") && !strcmp(stat->stat.component, "5:148") &&
+        stat->stat.offset == 174725 && stat->stat.record == 187 && stat->value == 5);
+    Value reference;
+    CHECK(Parse(R"({"field":"projectile.impact","operation":"set","value":293,"binding":{
+        "layout":25480438,"component":"ProjectileSettings","target":"177","offset":40,"type":"u32","pick":"explosion"}})",
+        &reference, &message));
+    const HfRef targetIds[4] = {};
+    EquipmentEdit refEdit;
+    CHECK(ParseEquipmentEdit(reference, targetIds, refEdit, message) && refEdit.reference &&
+        refEdit.package == UINT64_C(0x9BFA7EB1324C29A5) && refEdit.package2 == UINT64_C(0xCF1B36D0765B57A5));
+    reference.At("value") = Value::MakeNumber(999999, true);
+    CHECK(ParseEquipmentEdit(reference, targetIds, refEdit, message) && !refEdit.package && !refEdit.package2);
+
+    const auto before = Write(option);
+    CHECK(!ImportEquipmentChanges(fixture.mods, "wrong build", "JAR-5 Dominator", targets, option, message) &&
+        message.find("does not match") != std::string::npos && Write(option) == before);
+    CHECK(WriteAtomically(fixture.stats + L"\\hellforge-stats.json",
+        R"({"weapons":{"JAR-5 Dominator":{"weapon.fire_rate":201,"unmapped.field":1}}})"));
+    CHECK(!import() && message.find("unmapped.field") != std::string::npos && Write(option) == before);
+    const std::string example = R"({"weapons":{"JAR-5 Dominator":{
+        "attachment.magazine.jet_assisted_rifle_15mm_drum_standard.magazines_from_supply":5,
+        "attachment.magazine.jet_assisted_rifle_15mm_drum_standard.spare_magazines":5,
+        "fire_mode.modes.2":0,"magazine.magazines_from_supply":5,"magazine.spare_magazines":5,
+        "presentation.traits.1":658390125,"presentation.traits.2":1325312028,"weapon.ergonomics":25,
+        "weapon.fire_rate":200,"weapon.horizontal_spread":15,"weapon.recoil_climb_horizontal":45,
+        "weapon.recoil_climb_vertical":170,"weapon.recoil_drift_horizontal":45,"weapon.recoil_drift_vertical":45,
+        "weapon.sway":1.1,"weapon.vertical_spread":15,"fire_mode.modes.1":1
+    }}})";
+    CHECK(WriteAtomically(fixture.stats + L"\\hellforge-stats.json", example));
+    Value sample;
+    CHECK(Parse(R"({"id":"example","name":"Example","description":"","edits":[]})", &sample, &message));
+    CHECK(ImportEquipmentChanges(fixture.mods, "25480438", "JAR-5 Dominator", targets, sample, message) &&
+        sample.Find("edits")->items.size() == 17 && ImportedField(sample, "weapon.fire_rate")->GetNumber("value") == 200);
+    weapon.At("tiers").items[0].At("options").items[0] = sample;
+    const auto sampleText = Write(root);
+    const SmrConfigInput sampleInput = {sampleText.c_str(), nullptr};
+    CHECK(SmrLoadEquipmentConfig(&loaded, detail, sizeof detail, &sampleInput));
+    groups = SmrEquipmentGroups(loaded, &count);
+    CHECK(count == 1 && groups[0].choices[0].edit_count == 17);
+    CHECK(ReadFile(fixture.stats + L"\\hellforge-stats.json", &original) && original == example);
+    CHECK(WriteAtomically(fixture.stats + L"\\hellforge-stats.json", kEquipmentSaved));
+
+    CHECK(SetEnvironmentVariableW(L"HELLFORGE_SANDBOX_STATS", fixture.sandbox.c_str()));
+    CHECK(WriteAtomically(fixture.sandbox + L"\\changes.json", R"({"format":1,"changes":[
+        {"category":"weapons","target":"JAR-5 Dominator","key":"weapon.fire_rate","remove":true},
+        {"category":"weapons","target":"JAR-5 Dominator","key":"weapon.sway","value":-2.5},
+        {"category":"weapons","target":"JAR-5 Dominator","key":"fire_mode.modes.1","value":1}
+    ]})"));
+    Value fresh;
+    CHECK(Parse(R"({"edits":[]})", &fresh, &message));
+    CHECK(ImportEquipmentChanges(fixture.mods, "25480438", "JAR-5 Dominator", targets, fresh, message));
+    CHECK(!ImportedField(fresh, "weapon.fire_rate") && ImportedField(fresh, "weapon.sway")->GetNumber("value") == -2.5 &&
+        ImportedField(fresh, "fire_mode.modes.1")->GetNumber("value") == 1);
+    CHECK(ReadFile(fixture.stats + L"\\hellforge-stats.json", &original) && original == kEquipmentSaved);
+    CHECK(DeleteFileW((fixture.stats + L"\\hellforge-stats.json").c_str()));
+    CHECK(Parse(R"({"edits":[]})", &fresh, &message));
+    CHECK(ImportEquipmentChanges(fixture.mods, "25480438", "JAR-5 Dominator", targets, fresh, message) &&
+        fresh.Find("edits")->items.size() == 2);
+    CHECK(WriteAtomically(fixture.stats + L"\\hellforge-stats.json", kEquipmentSaved));
+    CHECK(DeleteFileW((fixture.sandbox + L"\\changes.json").c_str()));
+    CHECK(SetEnvironmentVariableW(L"HELLFORGE_SANDBOX_STATS", nullptr));
+
+    CHECK(Parse(R"({"edits":[]})", &fresh, &message));
+    for (int i = 0; i < SMR_MAX_EQUIPMENT_EDITS; ++i)
+    {
+        Value edit;
+        CHECK(Parse(R"({"field":"full","operation":"set","value":1,"binding":{"layout":25480438,
+            "component":"WeaponDataComponentData","target":"0x80F1A156D9FA1E36","offset":0,"type":"f32"}})",
+            &edit, &message));
+        edit.At("field") = Value::MakeString("full." + std::to_string(i));
+        edit.At("binding").At("offset") = Value::MakeNumber(1000 + i * 4, true);
+        fresh.At("edits").items.push_back(std::move(edit));
+    }
+    const auto full = Write(fresh);
+    CHECK(!ImportEquipmentChanges(fixture.mods, "25480438", "JAR-5 Dominator", targets, fresh, message) &&
+        message.find("at most 256") != std::string::npos && Write(fresh) == full);
+}
+
+static void CheckEquipmentConfigEditing(const EquipmentImportFixture& importFixture)
 {
     using namespace editorapp;
     constexpr const char* name = "equipment-upgrades.json";
@@ -1340,11 +1840,18 @@ static void CheckEquipmentConfigEditing()
         "weapons":[{"primary":2246547985,"name":"Slugger","targets":{"entity":"0x4F749E2EE26F532D"},
             "tiers":[{"id":"super","options":[{"id":"bolt","name":"Bolt","description":"",
                 "edits":[{"field":"rounds.primary_projectile","operation":"set","value":202}]}]}]}]
-    })", &fixture, &error) && SaveEditableConfig(name, fixture, error));
+    })", &fixture, &error));
+    fixture.At("weapons").items[0].At("targets").At("impact") =
+        hfjson::Value::MakeString(std::to_string(HF_DAMAGE_SG8S_SLUGGER));
+    CHECK(SaveEditableConfig(name, fixture, error));
     const auto previousContent = fixtureApi.content;
     const auto previousLive = fixtureApi.get_live;
+    const auto previousBuild = fixtureApi.build_id;
+    const auto previousMods = modsFolder;
     fixtureApi.content = EquipmentCopyContent;
     fixtureApi.get_live = EquipmentSettingsLive;
+    fixtureApi.build_id = []() { return HF_MAPPINGS_BUILD; };
+    modsFolder = importFixture.mods;
     ToggleSettingsFixture();
     DrawLayout();
     ImGuiWindow* window = ImGui::FindWindowByName("Spend My Resources - Settings");
@@ -1353,28 +1860,33 @@ static void CheckEquipmentConfigEditing()
     DrawLayout();
     auto* fields = SettingsChild(window, tab, "Settings fields");
     auto* toolbar = SettingsChild(window, tab, "Settings toolbar");
-    const ImGuiID tiers = fields->GetID("Tiers");
-    const ImGuiID weapons = fields->GetID("Weapon upgrades");
+    const ImGuiID tabs = fields->GetID("Equipment settings");
+    const ImGuiID prices = ImHashStr("###Tier prices", 0, tabs);
+    const ImGuiID weapons = ImHashStr("###Weapon upgrades", 0, tabs);
+    const ImGuiID guide = ImHashStr("###Guide", 0, tabs);
     const auto rowId = [](ImGuiID parent, int index = 0) {
-        return ImHashStr("row", 0, ImHashData(&index, sizeof index, parent));
+        return ImHashData(&index, sizeof index, parent);
     };
-    fields->StateStorage.SetInt(tiers, 1);
-    const ImGuiID plus = ImHashStr("plus", 0, tiers);
-    fields->StateStorage.SetInt(plus, 1);
+    ActivateSettingsId(fields, prices);
     DrawLayout();
-    const ImGuiID price = ImHashStr("###Common samples", 0, plus);
-    ActivateSettingsId(fields, price);
+    const ImGuiID plus = ImHashStr("plus", 0, prices);
+    const ImGuiID price = ImHashStr("###Plus - Common samples", 0, plus);
+    ActivateScrolledInput(fields, price);
     CHECK(ImGui::GetActiveID() == price);
     ImGui::GetIO().AddInputCharactersUTF8("7");
     DrawLayout();
     const auto plusText = DrawSettingsText();
-    CHECK(plusText.find("Add tier") == std::string::npos && plusText.find("Field mappings") == std::string::npos &&
-        plusText.find("Common samples") != std::string::npos && plusText.find("Rare samples") == std::string::npos &&
-        plusText.find("Super samples") == std::string::npos && plusText.find("Requisition") == std::string::npos &&
-        plusText.find("Forge Credits") == std::string::npos);
-    fields->StateStorage.SetInt(tiers, 0);
-    const ImGuiID weapon = rowId(weapons), tier = ImHashStr("super", 0, weapon), option = rowId(tier);
-    fields->StateStorage.SetInt(weapons, 1);
+    CHECK(plusText.find("Plus - Common samples") != std::string::npos &&
+        plusText.find("Elite - Rare samples") != std::string::npos &&
+        plusText.find("Super - Super samples") != std::string::npos);
+    ImGui::SetScrollY(fields, 0);
+    DrawLayout();
+    ActivateSettingsId(fields, guide);
+    const auto guideText = DrawSettingsText();
+    CHECK(guideText.find("RESET ITEM") != std::string::npos && guideText.find("Only testing confirms") != std::string::npos &&
+        guideText.find("mods\\zz.local.stats\\hellforge-stats.json") != std::string::npos);
+    ActivateSettingsId(fields, weapons);
+    DrawLayout();
     const struct { const char* name; uint32_t id; } picks[] = {
         {"R-36 Eruptor", HF_ITEM_R36_ERUPTOR},
         {"P-2 Peacemaker", HF_ITEM_P2_PEACEMAKER},
@@ -1407,58 +1919,51 @@ static void CheckEquipmentConfigEditing()
     ActivateSettingsId(picker, picker->GetID(throwable.c_str()));
     CHECK(!GImGui->OpenPopupStack.empty());
     ImGui::ClosePopupToLevel(0, true);
-    fields->StateStorage.SetInt(weapon, 1);
-    fields->StateStorage.SetInt(tier, 1);
-    const ImGuiID overridePrice = ImHashStr("Price", 0, tier);
-    fields->StateStorage.SetInt(overridePrice, 1);
+    const ImGuiID weaponPicker = ImHashStr("##equipment-weapon", 0, weapons);
+    SelectComboRow(fields, weaponPicker, 0);
+    const ImGuiID weapon = rowId(weapons), tier = ImHashStr("super", 0, weapon), option = rowId(tier);
     const auto superText = DrawSettingsText();
-    CHECK(superText.find("Super samples") != std::string::npos && superText.find("Common samples") == std::string::npos &&
-        superText.find("Rare samples") == std::string::npos && superText.find("Requisition") == std::string::npos &&
-        superText.find("Forge Credits") == std::string::npos);
-    fields->StateStorage.SetInt(overridePrice, 0);
-    fields->StateStorage.SetInt(option, 1);
-    DrawLayout();
+    CHECK(superText.find("Super samples") != std::string::npos &&
+        superText.find("Common samples") == std::string::npos && superText.find("Rare samples") == std::string::npos);
     const ImGuiID description = ImHashStr("##description", 0, option);
     ActivateScrolledInput(fields, description);
     CHECK(ImGui::GetActiveID() == description);
     ImGui::GetIO().AddInputCharactersUTF8("Editable upgrade description.");
     DrawLayout();
 
-    fields->StateStorage.SetInt(weapon, 0);
+    SelectComboRow(fields, weaponPicker, 2);
     const ImGuiID pistol = rowId(weapons, 2), pistolTier = ImHashStr("plus", 0, pistol);
-    fields->StateStorage.SetInt(pistol, 1);
-    fields->StateStorage.SetInt(pistolTier, 1);
     ActivateSettingsId(fields, ImHashStr("Add option", 0, pistolTier));
-    const ImGuiID pistolOption = rowId(pistolTier), addField = ImHashStr("Add field", 0, pistolOption);
-    fields->StateStorage.SetInt(pistolOption, 1);
-    const ImGuiID targets = ImHashStr("Target record IDs", 0, pistol);
-    fields->StateStorage.SetInt(targets, 1);
+    const ImGuiID pistolOption = rowId(pistolTier);
     const auto targetText = DrawSettingsText();
     CHECK(targetText.find("damage: " + std::to_string(HF_DAMAGE_P2_PEACEMAKER)) != std::string::npos);
     CHECK(targetText.find("entity: " + std::to_string(HF_ENTITY_P2_PEACEMAKER)) != std::string::npos);
-    for (const char* key : {"damage", "entity"})
-    {
-        const auto id = ImHashStr(key, 0, targets);
-        ActivateSettingsId(fields, id);
-        CHECK(ImGui::GetActiveID() != id);
-    }
-    ActivateSettingsId(fields, addField);
-    fields->StateStorage.SetInt(targets, 0);
-    const ImGuiID pistolEdit = rowId(pistolOption);
-    fields->StateStorage.SetInt(pistolEdit, 1);
-    CHECK(DrawSettingsText().find("Current: 277") != std::string::npos);
-    DrawLayout();
+    CHECK(targetText.find("Import editor changes") != std::string::npos &&
+        targetText.find("Add field") == std::string::npos);
     ImGui::SetScrollY(fields, fields->ScrollMax.y);
-    const auto selectField = [&](const char* path) {
-        ActivateSettingsId(fields, ImHashStr("###Field path", 0, pistolEdit));
-        CHECK(!GImGui->OpenPopupStack.empty());
-        ActivateLayoutItem(GImGui->OpenPopupStack.back().Window, path);
-        CHECK(GImGui->OpenPopupStack.empty());
-    };
-    selectField("damage.durable_damage");
-    CHECK(DrawSettingsText().find("Current: 0") != std::string::npos);
-    selectField("damage.armor_penetration.0");
-    CHECK(DrawSettingsText().find("Current: unavailable") != std::string::npos);
+    DrawLayout();
+    ActivateSettingsId(fields, ImHashStr("Import editor changes", 0, pistolOption));
+    const auto editText = DrawSettingsText();
+    CHECK(editText.find("Imported 1 field(s)") != std::string::npos &&
+        editText.find("damage.standard_damage") != std::string::npos && editText.find("Current: 277") != std::string::npos);
+    const ImGuiID damageEdit = rowId(pistolOption);
+    ActivateScrolledInput(fields, ImHashStr("###Value", 0, damageEdit));
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    DrawLayout();
+    io.AddInputCharactersUTF8("280");
+    DrawLayout();
+
+    ActivateSettingsId(fields, ImHashStr("Add weapon", 0, weapons));
+    CHECK(!GImGui->OpenPopupStack.empty());
+    picker = GImGui->OpenPopupStack.back().Window;
+    ActivateLayoutItem(picker, "Enter weapon manually");
+    CHECK(GImGui->OpenPopupStack.empty());
+    ActivateSettingsId(fields, ImHashStr("Remove weapon", 0, weapons));
 
     ActivateSettingsId(toolbar, toolbar->GetID("Save this file"));
     CHECK(ReadEditableConfig(name, fixture, error) &&
@@ -1481,24 +1986,49 @@ static void CheckEquipmentConfigEditing()
     CHECK(fixture.At("weapons").items[0].At("tiers").items[0].At("options").items[0].GetString("description") ==
         "Editable upgrade description.");
     const auto& pistolEdits = fixture.At("weapons").items[2].At("tiers").items[0].At("options").items[0].At("edits").items;
-    CHECK(pistolEdits.size() == 1 && pistolEdits[0].GetString("field") == "damage.armor_penetration.0" &&
-        pistolEdits[0].GetNumber("value", -1) == 0);
+    CHECK(pistolEdits.size() == 1 && pistolEdits[0].GetString("field") == "damage.standard_damage" &&
+        pistolEdits[0].GetString("operation") == "set" && pistolEdits[0].GetNumber("value", -1) == 280 &&
+        pistolEdits[0].Find("binding") && pistolEdits[0].Find("binding")->GetBool("shared"));
+    SmrEnsureConfigFiles(&fixtureMod);
+    hfjson::Value reconciled;
+    CHECK(ReadEditableConfig(name, reconciled, error) && hfjson::Write(reconciled) == hfjson::Write(fixture));
+    fixtureState = HF_STATE_MISSION;
+    SelectComboRow(fields, weaponPicker, 2);
+    auto* tiers = OpenScrolledCombo(fields, ImHashStr("##equipment-tier", 0, pistol));
+    ActivateLayoutItem(tiers, "Super");
+    CHECK(GImGui->OpenPopupStack.empty());
+    CHECK(DrawSettingsText().find("Browse here; edit and save configuration on the ship.") != std::string::npos);
+    const ImGuiID weaponName = ImHashStr("###Name", 0, pistol);
+    ActivateSettingsId(fields, weaponName);
+    ImGui::GetIO().AddInputCharactersUTF8("blocked");
+    DrawLayout();
+    ActivateSettingsId(fields, ImHashStr("Add weapon", 0, weapons));
+    ActivateSettingsId(fields, ImHashStr("Remove weapon", 0, weapons));
+    CHECK(GImGui->OpenPopupStack.empty() && !ConfigHasUnsavedChanges());
+    hfjson::Value stillSaved;
+    CHECK(ReadEditableConfig(name, stillSaved, error) && hfjson::Write(stillSaved) == hfjson::Write(fixture));
+    fixtureState = HF_STATE_SHIP;
     PressSettingsEscape();
     fixtureApi.content = previousContent;
     fixtureApi.get_live = previousLive;
+    fixtureApi.build_id = previousBuild;
+    modsFolder = previousMods;
     CHECK(!modalShown && SaveEditableConfig(name, defaults, error));
 }
 
 static void CheckInheritedEffectEditing()
 {
     constexpr const char* name = "stratagem-upgrades.json";
-    hfjson::Value config;
+    hfjson::Value config, original, defaults;
     std::string error;
-    CHECK(ReadEditableConfig(name, config, error));
+    CHECK(ReadEditableConfig(name, original, error) && ReadDefaultConfig(name, defaults, error));
+    config = original;
+    config.At("plus").At("sentry_ammo_percent") = hfjson::Value::MakeNumber(23, true);
     const auto followUp = [&]() -> hfjson::Value& {
         return config.At("super").At("effects").At("Eagle 110mm Rocket Pods").At("follow_up_run");
     };
-    followUp().At("delay_ms") = hfjson::Value{};
+    config.At("super").At("effects").Erase("Eagle 110mm Rocket Pods");
+    config.At("super").At("sample_costs").Erase("Eagle 110mm Rocket Pods");
     CHECK(SaveEditableConfig(name, config, error));
     ToggleSettingsFixture();
     DrawLayout();
@@ -1508,27 +2038,131 @@ static void CheckInheritedEffectEditing()
     DrawLayout();
     ImGuiWindow* fields = SettingsChild(window, tab, "Settings fields");
     ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
-    ImGuiID section = fields->ID;
-    for (const char* key : {"super", "effects", "Eagle 110mm Rocket Pods", "follow_up_run"})
-    {
-        section = ImHashStr("section", 0, ImHashStr(key, 0, section));
-        ActivateSettingsId(fields, section);
-    }
-    const ImGuiID row = ImHashStr("delay_ms", 0, section);
+    const ImGuiID upgrades = UpgradeTabId(fields, "Stratagem upgrades");
+    ActivateSettingsId(fields, upgrades);
+    DrawLayout();
+    const auto initialText = DrawSettingsText();
+    CHECK(initialText.find("Shared effects") == std::string::npos &&
+        initialText.find("Add option") == std::string::npos && initialText.find("Add field") == std::string::npos);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Eagle 110mm Rocket Pods");
+    SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "plus");
+    CHECK(DrawSettingsText().find("No upgrades are configured for this stratagem and tier.") != std::string::npos &&
+        !editorapp::ConfigHasUnsavedChanges());
+    SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "super");
+    CHECK(!editorapp::ConfigHasUnsavedChanges());
+    ImGuiID section = upgrades;
+    for (const char* key : {"super", "Eagle 110mm Rocket Pods", "follow_up_run"})
+        section = ImHashStr(key, 0, section);
+    const ImGuiID effects = ImHashStr("effects", 0, section);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, effects), "delay_ms", true);
+    const ImGuiID row = ImHashStr("delay_ms", 0, effects);
     const ImGuiID field = ImHashStr("##value", 0, row);
-    ActivateSettingsId(fields, field);
+    ActivateScrolledInput(fields, field);
     CHECK(ImGui::GetActiveID() == field);
     ImGui::GetIO().AddInputCharactersUTF8("3250");
+    DrawLayout();
+    const ImGuiID cost = ImHashStr("sample_cost", 0, section);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, cost));
+    ImGui::GetIO().AddInputCharactersUTF8("7");
     DrawLayout();
     const ImGuiID save = toolbar->GetID("Save this file");
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error));
-    CHECK(followUp().GetNumber("delay_ms") == 3250);
+    CHECK(followUp().GetNumber("delay_ms") == 3250 && followUp().At("call_in_extra_seconds").IsNull() &&
+        config.At("super").At("sample_costs").At("Eagle 110mm Rocket Pods").GetNumber("follow_up_run") == 7);
     ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, row));
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, cost));
     ActivateSettingsId(toolbar, save);
-    CHECK(ReadEditableConfig(name, config, error) && followUp().GetNumber("delay_ms") == 2000);
+    CHECK(ReadEditableConfig(name, config, error) && followUp().GetNumber("delay_ms") == 2000 &&
+        config.At("super").At("sample_costs").At("Eagle 110mm Rocket Pods").GetNumber("follow_up_run") == 10);
+
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "EXO-45 Patriot Exosuit");
+    section = upgrades;
+    for (const char* key : {"elite", "EXO-45 Patriot Exosuit", "up_armored"})
+        section = ImHashStr(key, 0, section);
+    const ImGuiID health = ImHashStr("health_percent", 0, ImHashStr("effects", 0, section));
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, health));
+    auto& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_Backspace, true);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_Backspace, false);
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        config.At("elite").At("effects").At("EXO-45 Patriot Exosuit").At("up_armored").At("health_percent").IsNull());
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, health));
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        config.At("elite").At("effects").At("EXO-45 Patriot Exosuit").At("up_armored").GetNumber("health_percent") ==
+        defaults.At("elite").At("effects").At("EXO-45 Patriot Exosuit").At("up_armored").GetNumber("health_percent"));
+
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "A/AC-8 Autocannon Sentry");
+    CHECK(DrawSettingsText().find("Leave blank to inherit 23. Edits affect only this option.") != std::string::npos);
+    section = upgrades;
+    for (const char* key : {"plus", "A/AC-8 Autocannon Sentry", "extra_ammo", "effects", "ammo_percent"})
+        section = ImHashStr(key, 0, section);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, section));
+    io.AddInputCharactersUTF8("31");
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) && config.At("plus").GetNumber("sentry_ammo_percent") == 23 &&
+        config.At("plus").At("effects").At("A/AC-8 Autocannon Sentry").At("extra_ammo").GetNumber("ammo_percent") == 31 &&
+        config.At("plus").At("effects").At("A/FLAM-40 Flame Sentry").At("extra_ammo").At("ammo_percent").IsNull());
+
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Orbital Laser");
+    CHECK(DrawSettingsText().find("Leave blank to inherit 33. Edits affect only this option.") != std::string::npos);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-option", 0, upgrades), "duration");
+    CHECK(DrawSettingsText().find("Leave blank to inherit -15. Edits affect only this option.") != std::string::npos);
+    section = upgrades;
+    for (const char* key : {"super", "Orbital Laser", "duration", "effects"})
+        section = ImHashStr(key, 0, section);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "duration_percent", true);
+    CHECK(DrawSettingsText().find("Leave blank to inherit 33. Edits affect only this option.") != std::string::npos &&
+        !editorapp::ConfigHasUnsavedChanges());
+
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Orbital Gatling Barrage");
+    CHECK(DrawSettingsText().find("Steady Spread") != std::string::npos);
+    section = upgrades;
+    for (const char* key : {"plus", "Orbital Gatling Barrage", "steady_spread", "effects"})
+        section = ImHashStr(key, 0, section);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "orbital.scatter", true);
+    CHECK(DrawSettingsText().find("Leave blank to inherit 10. Edits affect only this option.") != std::string::npos);
+
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Eagle Airstrike");
+    SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "super");
+    section = upgrades;
+    for (const char* key : {"super", "Eagle Airstrike", "follow_up_run", "effects"})
+        section = ImHashStr(key, 0, section);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "distance_min", true);
+    const ImGuiID distance = ImHashStr("distance_min", 0, section);
+    CHECK(DrawSettingsText().find("Leave blank to inherit 5. Edits affect only this option.") != std::string::npos);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, distance));
+    io.AddInputCharactersUTF8("6");
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) && config.At("super").GetNumber("eagle_follow_up_distance_min") == 5 &&
+        config.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run").GetNumber("distance_min") == 6 &&
+        config.At("super").At("effects").At("Eagle 500kg Bomb").At("follow_up_run").At("distance_min").IsNull());
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, distance));
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        config.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run").At("distance_min").IsNull());
+    fixtureState = HF_STATE_MISSION;
+    DrawLayout();
+    ActivateSettingsId(fields, ImHashStr("##value", 0, distance));
+    io.AddInputCharactersUTF8("8");
+    DrawLayout();
+    CHECK(!editorapp::ConfigHasUnsavedChanges());
+    fixtureState = HF_STATE_SHIP;
     PressSettingsEscape();
     CHECK(!modalShown);
+    CHECK(SaveEditableConfig(name, original, error));
 }
 
 static void CheckCustomConfigReset()
@@ -1536,7 +2170,8 @@ static void CheckCustomConfigReset()
     constexpr const char* name = "modded-content.json";
     hfjson::Value config;
     std::string error;
-    CHECK(hfjson::Parse(R"({"test-mod":{"weapons":{"rifle":12,"pistol":30}}})", &config, &error));
+    CHECK(hfjson::Parse(R"({"test-mod":{"weapons":{"rifle":12,"pistol":30}},"other-mod":{"weapons":{"rifle":15}}})",
+        &config, &error));
     CHECK(SaveEditableConfig(name, config, error));
     ToggleSettingsFixture();
     DrawLayout();
@@ -1548,8 +2183,8 @@ static void CheckCustomConfigReset()
     ImGuiWindow* toolbar = SettingsChild(window, tab, "Settings toolbar");
     const ImGuiID mod = ImHashStr("section", 0, fields->GetID("test-mod"));
     const ImGuiID weapons = ImHashStr("section", 0, ImHashStr("weapons", 0, mod));
-    ActivateSettingsId(fields, mod);
-    ActivateSettingsId(fields, weapons);
+    auto* groups = OpenScrolledCombo(SettingsContent(window), ImHashStr("##settings-group", 0, tab));
+    ActivateSettingsId(groups, groups->GetID("Test-mod###test-mod"));
     CHECK(DrawSettingsText().find("Rifle (custom)") != std::string::npos);
     ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, ImHashStr("rifle", 0, weapons)));
     const ImGuiID save = toolbar->GetID("Save this file");
@@ -1557,7 +2192,11 @@ static void CheckCustomConfigReset()
     CHECK(ReadEditableConfig(name, config, error));
     const auto* group = config.Find("test-mod");
     const auto* items = group ? group->Find("weapons") : nullptr;
-    CHECK(items && !items->Find("rifle") && items->GetNumber("pistol") == 30);
+    CHECK(items && !items->Find("rifle") && items->GetNumber("pistol") == 30 && config.Find("other-mod"));
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, ImHashStr("pistol", 0, weapons)));
+    CHECK(DrawSettingsText().find("Other-mod / Weapons") != std::string::npos);
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) && !config.Find("test-mod") && config.Find("other-mod"));
     ActivateLayoutItem(toolbar, "Reset file to defaults");
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) && config.members.empty());
@@ -2074,11 +2713,17 @@ static void CheckSettingsLayout(const char* screenshot)
         CHECK(navigation->NavRectRel[ImGuiNavLayer_Main].GetHeight() >= 24);
         DrawLayout();
         auto* fields = SettingsChild(window, page, "Settings fields");
-        const ImGuiID orbital = ImHashStr("section", 0, fields->GetID("orbital"));
-        if (!fields->StateStorage.GetInt(orbital, 0)) ActivateSettingsId(fields, orbital);
+        const ImGuiID upgrades = UpgradeTabId(fields, "Destroyer upgrades");
+        ActivateSettingsId(fields, upgrades);
+        const ImGuiID orbital = ImHashStr("orbital", 0, upgrades);
         DrawLayout();
+        CHECK(DrawSettingsText().find("Cooldown percent") != std::string::npos);
+        CheckSettingsTabWidths(fields, "Upgrade settings");
         auto* toolbar = SettingsChild(window, page, "Settings toolbar");
         CHECK(toolbar->ContentSize.x <= toolbar->InnerRect.GetWidth() + 1);
+        if (fields->ContentSize.x > fields->InnerRect.GetWidth() + 1)
+            printf("Destroyer overflow at %.0fx%.0f: fields %.1f/%.1f\n",
+                size.x, size.y, fields->ContentSize.x, fields->InnerRect.GetWidth());
         CHECK(fields->ContentSize.x <= fields->InnerRect.GetWidth() + 1);
         if (screenshot && size.x == 1280)
         {
@@ -2116,30 +2761,55 @@ static void CheckSettingsLayout(const char* screenshot)
             ImGuiID equipmentDescription = 0;
             if (!strcmp(section, "equipment-upgrades.json"))
             {
-                const auto row = [](ImGuiID parent) {
-                    constexpr int index = 0;
-                    return ImHashStr("row", 0, ImHashData(&index, sizeof index, parent));
-                };
-                const ImGuiID weapons = sectionFields->GetID("Weapon upgrades");
-                const ImGuiID weapon = row(weapons);
+                const ImGuiID tabs = sectionFields->GetID("Equipment settings");
+                const ImGuiID weapons = ImHashStr("###Weapon upgrades", 0, tabs);
+                ActivateSettingsId(sectionFields, weapons);
+                DrawLayout();
+                constexpr int index = 0;
+                const ImGuiID weapon = ImHashData(&index, sizeof index, weapons);
                 const ImGuiID tier = ImHashStr("super", 0, weapon);
-                const ImGuiID option = row(tier);
+                const ImGuiID option = ImHashData(&index, sizeof index, tier);
                 equipmentDescription = ImHashStr("##description", 0, option);
-                for (const ImGuiID id : {weapons, weapon, tier, option, row(option)})
-                    sectionFields->StateStorage.SetInt(id, 1);
-                DrawLayout();
-                DrawLayout();
-            }
-            if (!strcmp(section, "stratagem-upgrades.json"))
-            {
-                ImGuiID node = sectionFields->ID;
-                for (const char* key : {"elite", "effects", "EXO-49 Emancipator Exosuit", "up_armored"})
+                if (screenshot && (size.x == 1280 || size.x == 800))
                 {
-                    node = ImHashStr("section", 0, ImHashStr(key, 0, node));
-                    sectionFields->StateStorage.SetInt(node, 1);
+                    const auto file = std::string(screenshot) +
+                        (size.x == 800 ? ".settings-equipment-top-800.bmp" : ".settings-equipment-top.bmp");
+                    SaveFrontendScreenshot(file.c_str(), false, false, true);
                 }
+                CheckSettingsTabWidths(sectionFields, "Equipment settings");
+            }
+            else if (!strcmp(section, "helldiver-upgrades.json") || !strcmp(section, "stratagem-upgrades.json"))
+            {
+                const bool stratagem = !strcmp(section, "stratagem-upgrades.json");
+                ActivateSettingsId(sectionFields, UpgradeTabId(sectionFields,
+                    stratagem ? "Stratagem upgrades" : "Helldiver upgrades"));
                 DrawLayout();
-                DrawLayout();
+                CHECK(DrawSettingsText().find(stratagem ? "Extra Ammo" : "Primary Ammo Trade-off") != std::string::npos);
+                if (screenshot && (size.x == 1280 || size.x == 800))
+                {
+                    const auto file = std::string(screenshot) +
+                        (stratagem ? ".settings-stratagem" : ".settings-helldiver") +
+                        (size.x == 800 ? "-800.bmp" : ".bmp");
+                    SaveFrontendScreenshot(file.c_str(), false, false, true);
+                }
+                if (stratagem)
+                {
+                    CHECK(DrawSettingsText().find("Shared effects") == std::string::npos);
+                    const auto* bar = GImGui->TabBars.GetByKey(sectionFields->GetID("Upgrade settings"));
+                    CHECK(bar && bar->Tabs.Size == 2);
+                    if (size.x == 1280)
+                    {
+                        io.DisplaySize = ImVec2(800, 600);
+                        DrawLayout();
+                        DrawLayout();
+                        CHECK(DrawSettingsText().find("Extra Ammo") != std::string::npos);
+                        io.DisplaySize = size;
+                        DrawLayout();
+                        DrawLayout();
+                        CHECK(DrawSettingsText().find("Extra Ammo") != std::string::npos);
+                    }
+                }
+                CheckSettingsTabWidths(sectionFields, "Upgrade settings");
             }
             ImGui::SetScrollY(content, content->ScrollMax.y);
             DrawLayout();
@@ -3068,10 +3738,66 @@ static void CheckModalText(const char* text, const char* second, const char* thi
     ImGui::Render();
 }
 
+static void CheckInvoiceSummaryLayout()
+{
+    Draw();
+    ImGuiWindow* panel = PanelWindow();
+    const ImGuiTable* invoice = ImGui::TableFindByID(panel->GetID("Invoice"));
+    CHECK(invoice);
+    ImFont* font = ImGui::GetFont();
+    const ImFontGlyph* slash = font->FindGlyph('/');
+    const ImFontGlyph* title = font->FindGlyph('T');
+    CHECK(slash && title);
+    float titleX = FLT_MAX, minSlashX = FLT_MAX, maxSlashX = -FLT_MAX;
+    unsigned slashCount = 0;
+    for (const ImDrawVert& vertex : panel->DrawList->VtxBuffer)
+    {
+        if (vertex.pos.y <= invoice->OuterRect.Max.y || !panel->InnerClipRect.Contains(vertex.pos)) continue;
+        if (vertex.uv.x == title->U0 && vertex.uv.y == title->V0)
+            titleX = std::min(titleX, vertex.pos.x - title->X0 * ImGui::GetFontSize() / font->FontSize);
+        if (vertex.uv.x == slash->U0 && vertex.uv.y == slash->V0 && slashCount++)
+        {
+            minSlashX = std::min(minSlashX, vertex.pos.x);
+            maxSlashX = std::max(maxSlashX, vertex.pos.x);
+        }
+    }
+    CHECK(slashCount >= 3 && maxSlashX - minSlashX < 1.0f);
+    CHECK(std::abs(titleX - invoice->Columns[0].WorkMinX) < 1.0f && maxSlashX < invoice->Columns[1].MinX);
+}
+
+static void CheckInvoiceSummaryFonts()
+{
+    using namespace editorapp;
+    std::string saved, error;
+    CHECK(hfjson::ReadFile(panelPositionsPath, &saved, &error));
+    for (const char* settings : {
+        "{\"version\":1,\"scale_percent\":120,\"font\":\"Verdana\",\"font_size_px\":23}",
+        "{\"version\":1,\"scale_percent\":150,\"font\":\"Verdana\",\"font_size_px\":30}"})
+    {
+        CHECK(hfjson::WriteAtomically(panelPositionsPath, settings));
+        panelPositionsLoaded = false;
+        LoadPanelPositions();
+        Draw();
+        Draw();
+        ImGuiWindow* panel = PanelWindow();
+        ImGui::SetScrollY(panel, panel->ScrollMax.y);
+        CheckInvoiceSummaryLayout();
+        CHECK(panel->ContentSize.x <= panel->InnerRect.GetWidth() + 1);
+    }
+    CHECK(hfjson::WriteAtomically(panelPositionsPath, saved));
+    panelPositionsLoaded = false;
+    LoadPanelPositions();
+    ImGui::SetScrollY(PanelWindow(), 0);
+    Draw();
+    Draw();
+}
+
 static void CheckPurchaseInvoice(const char* screenshot, bool expectGameIcons)
 {
-    CheckModalText("Purchase invoice", "| R-36 Eruptor | 750 |", "| MS-11 Solo Silo | 2000 |");
+    CheckModalText("Purchase invoice", "| R-36 Eruptor | 750 |", "| MS-11 Solo Silo | 2000 |", "Wallet balance:");
     CheckModalText("Restricted item access", "Mission upgrades", "Extra stratagem: Eagle Airstrike | 2000");
+    CheckInvoiceSummaryLayout();
+    CheckInvoiceSummaryFonts();
     SaveCheckoutTabScreenshot(screenshot, ".invoice.bmp", expectGameIcons);
 
     invoiceAccessRows = 12;
@@ -3099,6 +3825,83 @@ static void CheckPurchaseInvoice(const char* screenshot, bool expectGameIcons)
     CHECK(after.Min.x == before.Min.x && after.Min.y == before.Min.y && !purchaseCalls);
     ImGui::SetScrollY(panel, 0);
     invoiceAccessRows = 0;
+    Draw();
+}
+
+static void CheckPurchaseCostWarning(bool expected)
+{
+    ImGuiWindow* panel = PanelWindow();
+    Draw();
+    CHECK(panel->ScrollMax.y > 0);
+    ImGui::SetScrollY(panel, panel->ScrollMax.y);
+    Draw();
+    bool warning = false;
+    for (const ImDrawVert& vertex : panel->DrawList->VtxBuffer)
+        if (vertex.col == editorapp::kWarning && panel->InnerClipRect.Contains(vertex.pos)) warning = true;
+    CHECK(warning == expected);
+}
+
+static void CheckPurchaseRequisition()
+{
+    const unsigned savedBalance = upgrade.balance[REQUISITION_SLIPS];
+    const unsigned savedPrice = tuning[SMR_UPGRADE_SUPPORT].price[REQUISITION_SLIPS];
+    CHECK(due == 2750 && upgrade.selected == SMR_UPGRADE_SUPPORT);
+    invoiceAccessRows = 12;
+
+    overrideRequisitionBalance = true;
+    requisitionBalanceOverride = 4749;
+    CheckModalText("4750 / 4749", "2 / 40", nullptr, "Not enough requisition for this purchase.");
+    CheckModalText("Total costs / wallet balance", "4750 / 4749");
+    CheckPurchaseCostWarning(true);
+    PressModalButton("Purchase");
+    CHECK(!purchaseCalls);
+    requisitionBalanceOverride = 4750;
+    CheckModalText("4750 / 4750", nullptr, nullptr, "Not enough requisition for this purchase.");
+    CheckPurchaseCostWarning(false);
+    PressModalButton("Purchase");
+    CHECK(purchaseCalls == 1 && transactionPending);
+    purchaseCalls = transactionPending = 0;
+
+    requisitionReady = false;
+    CheckModalText("4750 / unavailable", nullptr, nullptr, "Requisition slips: unavailable");
+    CheckPurchaseCostWarning(true);
+    PressModalButton("Purchase");
+    CHECK(!purchaseCalls);
+    requisitionReady = true;
+    overrideRequisitionBalance = false;
+
+    upgrade.selected = SMR_UPGRADE_NONE;
+    upgrade.balance[REQUISITION_SLIPS] = 2749;
+    CheckModalText("2750 / 2749", nullptr, nullptr, "Not enough requisition for this purchase.");
+    CheckPurchaseCostWarning(true);
+    PressModalButton("Purchase");
+    CHECK(!purchaseCalls);
+    upgrade.balance[REQUISITION_SLIPS] = 2750;
+    CheckModalText("2750 / 2750", nullptr, nullptr, "Not enough requisition for this purchase.");
+    CheckPurchaseCostWarning(false);
+    PressModalButton("Purchase");
+    CHECK(purchaseCalls == 1 && transactionPending);
+    purchaseCalls = transactionPending = 0;
+
+    upgrade.selected = SMR_UPGRADE_SUPPORT;
+    due = 0;
+    upgrade.balance[REQUISITION_SLIPS] = 1999;
+    CheckModalText("2000 / 1999", nullptr, nullptr, "Not enough requisition for this purchase.");
+    PressModalButton("Purchase");
+    CHECK(!purchaseCalls);
+
+    due = UINT32_MAX;
+    tuning[SMR_UPGRADE_SUPPORT].price[REQUISITION_SLIPS] = UINT32_MAX;
+    upgrade.balance[REQUISITION_SLIPS] = UINT32_MAX;
+    CheckModalText("8589934590 / 4294967295", nullptr, nullptr, "Not enough requisition for this purchase.");
+    PressModalButton("Purchase");
+    CHECK(!purchaseCalls);
+
+    due = 2750;
+    tuning[SMR_UPGRADE_SUPPORT].price[REQUISITION_SLIPS] = savedPrice;
+    upgrade.balance[REQUISITION_SLIPS] = savedBalance;
+    invoiceAccessRows = 0;
+    ImGui::SetScrollY(PanelWindow(), 0);
     Draw();
 }
 
@@ -3255,15 +4058,24 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     PressModalButton("Stratagems");
     row = {};
     row.type = HF_STRATAGEM_ORBITAL_GATLING_BARRAGE;
+    row.first[SMR_TIER_PLUS] = row.last[SMR_TIER_PLUS] = SMR_STRAT_GATLING_STEADY;
     row.first[SMR_TIER_ELITE] = SMR_STRAT_GATLING_SLOW;
     row.last[SMR_TIER_ELITE] = SMR_STRAT_GATLING_COOLDOWN;
+    CheckModalText("Plus: Steady Spread", "Aim step: 0-0, salvo scatter: 2, shell scatter: 10.");
+    PressModalButton(details, "###UpgradeStats");
+    CheckModalText("Plus: Steady Spread",
+        "Gatling barrage is stabilized on a point and zeroed nearer, causing a slightly larger shell spread");
+    PressModalButton(details, "###UpgradeStats");
+    PressModalButton(list, "SS", SMR_TIER_PLUS, row.type);
+    CHECK(row.selected[SMR_TIER_PLUS] == SMR_STRAT_GATLING_STEADY);
+    PressModalButton(list, "FR-", SMR_TIER_ELITE, row.type);
     CheckModalText("Elite: Reduce Fire Rate", "+50% time between shells");
     PressModalButton(list, "FR+", SMR_TIER_ELITE, row.type);
     CheckModalText("Elite: Increase Fire Rate", "-50% time between shells");
     PressModalButton(list, "CD", SMR_TIER_ELITE, row.type);
     CheckModalText("Elite: Reduce Cooldown", "-50% salvos, -50% cooldown");
     PressModalButton("Review purchase");
-    CheckModalText("Orbital Gatling Barrage - Elite: Reduce Cooldown");
+    CheckModalText("Orbital Gatling Barrage - Plus: Steady Spread", "Orbital Gatling Barrage - Elite: Reduce Cooldown");
     stratagems = {};
     PressModalButton("Destroyer");
     Draw(0.20f);
@@ -3335,7 +4147,7 @@ static void CheckCheckoutExchange()
 
     const unsigned savedBalance = upgrade.balance[REQUISITION_SLIPS];
     upgrade.balance[REQUISITION_SLIPS] = 4749;
-    CheckModalText("Not enough requisition for this purchase.");
+    CheckModalText("4750 / 4749", nullptr, nullptr, "Not enough requisition for this purchase.");
     OpenMenuPage("Currency Exchange");
     CHECK(menuScreen == MenuScreen::Exchange && shopOpen && modalShown);
     CheckExchangeText("Currency exchange (ship only)");
@@ -3467,10 +4279,16 @@ int main(int argc, char** argv)
     editorapp::LoadPanelPositions();
     CheckMenuNavigation();
     CheckConfigSearch();
+    CheckShipOnlyConfigEditing();
     CheckConfigEditing();
+    CheckDestroyerPriceForm();
+    CheckHelldiverUpgradeForm();
     CheckSettingsDiscard();
     CheckPricePicker();
-    CheckEquipmentConfigEditing();
+    const auto equipmentFixture = CreateEquipmentImportFixture(fixtureData);
+    CheckEquipmentImports(equipmentFixture);
+    CheckEquipmentConfigEditing(equipmentFixture);
+    RemoveEquipmentImportFixture(equipmentFixture);
     CheckInheritedEffectEditing();
     CheckCustomConfigReset();
     const char* screenshot = argc >= 2 ? argv[1] : nullptr;
@@ -3566,11 +4384,7 @@ int main(int argc, char** argv)
     PressModalButton("Review purchase");
     CheckModalText("Total due:", "4750", "7");
     CheckModalText("2 / 40", "1 / 3");
-    upgrade.balance[REQUISITION_SLIPS] = 4749;
-    CheckModalText("Not enough requisition for this purchase.", "2000 / 4749");
-    PressModalButton("Purchase");
-    CHECK(!purchaseCalls);
-    upgrade.balance[REQUISITION_SLIPS] = 5000;
+    CheckPurchaseRequisition();
     upgrade.balance[SUPER_SAMPLES] = 0;
     CheckModalText("1 / 0");
     PressModalButton("Purchase");

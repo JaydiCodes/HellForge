@@ -12,14 +12,8 @@ enum {
     MAX_STRATAGEMS = 32,
     READY_MENU = 0x347CE38,
     READY_SCREEN = 0xB0,
-    READY_CARD = 0x53A78,
     READY_SELECTION = 0x1EDF0,
-    READY_PEER = 0x1EE00,
-    PLAYER_SLOT_DESCRIPTOR = 0xE8,
-    PLAYER_SLOT_PEER = 0x2C8,
-    PLAYER_SLOT_PEER_STRIDE = 0x38,
-    PLAYER_SLOT_AVATAR_NETWORK = 0x3A8,
-    PLAYER_SLOT_AVATAR_STRIDE = 0x20
+    READY_PEER = 0x1EE00
 };
 _Static_assert(PRICE_COUNT <= SMR_MAX_RESTRICTED_ITEMS, "Built-in restricted items must fit the item table.");
 
@@ -27,16 +21,16 @@ typedef struct PlayerSlot {
     uint32_t index, entity, avatar_network;
 } PlayerSlot;
 
-static int ReadPlayerSlot(const HfApi* api, uintptr_t players, uint64_t peer, PlayerSlot* slot)
+static int ReadPlayerSlot(const HfApi* api, const PlayerLayout* layout, uintptr_t players, uint64_t peer, PlayerSlot* slot)
 {
     uint32_t count;
-    if (!players || !peer ||
-        api->read(players + offsetof(HfPlayerManager, count), &count, sizeof count) || count > 4)
+    if (!layout || !players || !peer ||
+        api->read(players + offsetof(HfPlayerManager, count), &count, sizeof count) || count > layout->capacity)
         return 0;
     for (uint32_t i = 0; i < count; ++i)
     {
         uint64_t candidate;
-        if (api->read(players + PLAYER_SLOT_PEER + i * PLAYER_SLOT_PEER_STRIDE, &candidate, sizeof candidate))
+        if (api->read(players + layout->peers + i * PLAYER_SLOT_PEER_STRIDE, &candidate, sizeof candidate))
             return 0;
         if (candidate != peer) continue;
         uintptr_t descriptor = Pointer(api, players + PLAYER_SLOT_DESCRIPTOR + i * sizeof descriptor);
@@ -82,8 +76,10 @@ static const char* ReadLocalFollowupAvatar(HfMod* mod, uint32_t thrower, uint32_
 {
     const HfApi* api = HF_API(mod);
     if (!thrower || thrower == UINT32_MAX) return "the beacon has no thrower";
+    const PlayerLayout* layout = FindPlayerLayout(mod, api->module_base("game.dll", NULL));
+    if (!layout) return "the player manager layout is not recognized";
     PlayerSlot slot;
-    if (!ReadPlayerSlot(api, (uintptr_t)hf_global_PlayerManager(mod), LocalPeer(mod), &slot))
+    if (!ReadPlayerSlot(api, layout, (uintptr_t)hf_global_PlayerManager(mod), LocalPeer(mod), &slot))
         return "the local player is not available";
     if (slot.entity != thrower) return "the beacon was not thrown by the local player";
     if (!slot.avatar_network) return "the local Helldiver is not available";
@@ -130,7 +126,8 @@ static uintptr_t ReadPickerLoadout(HfMod* mod, uintptr_t game)
     const HfApi* api = HF_API(mod);
     uintptr_t menu = api->game_state(mod) == HF_STATE_SHIP ? BriefingMenu(api, game) : 0;
     uintptr_t screen = menu ? Pointer(api, menu + READY_SCREEN) : 0;
-    return screen ? ReadCardLoadout(mod, screen + READY_CARD) : 0;
+    const BriefingLayout* layout = screen ? FindBriefingLayout(mod, game) : NULL;
+    return layout ? ReadCardLoadout(mod, screen + layout->card_offset) : 0;
 }
 
 static int ReadStratagems(const HfApi* api, uintptr_t loadout, uint32_t* stratagems, uint32_t* count)

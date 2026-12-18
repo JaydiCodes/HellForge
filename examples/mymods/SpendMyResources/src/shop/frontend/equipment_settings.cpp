@@ -1,5 +1,6 @@
 #include "equipment_settings.h"
 #include "frontend_internal.h"
+#include "../../config/equipment_import.h"
 #include "../../text/settings.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include <algorithm>
@@ -98,25 +99,27 @@ static std::string FieldId(const char* label)
     return std::string("###") + label;
 }
 
-static bool EditText(Value& row, const char* key, const char* label, bool multiline = false)
+static bool EditText(Value& row, const char* key, const char* label, bool editable, bool multiline = false)
 {
     const auto* old = row.Find(key);
     std::string text = old ? old->text : "";
     const auto id = FieldId(label);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (!(multiline ? ImGui::InputTextMultiline(id.c_str(), &text, ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 3)) :
-        ImGui::InputText(id.c_str(), &text))) return false;
+    const ImGuiInputTextFlags flags = editable ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_ReadOnly;
+    if (!(multiline ? ImGui::InputTextMultiline(id.c_str(), &text, ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 3), flags) :
+        ImGui::InputText(id.c_str(), &text, flags))) return false;
     row.At(key) = Value::MakeString(text);
     return true;
 }
 
-static bool EditNumber(Value& row, const char* key, const char* label, const char* hint = "")
+static bool EditNumber(Value& row, const char* key, const char* label, bool editable, const char* hint = "")
 {
     const auto* old = row.Find(key);
     std::string text = old ? old->text : "";
     const auto id = FieldId(label);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (!ImGui::InputTextWithHint(id.c_str(), hint, &text, ImGuiInputTextFlags_CharsScientific)) return false;
+    const ImGuiInputTextFlags flags = ImGuiInputTextFlags_CharsScientific | (editable ? 0 : ImGuiInputTextFlags_ReadOnly);
+    if (!ImGui::InputTextWithHint(id.c_str(), hint, &text, flags)) return false;
     if (text.empty()) row.Erase(key);
     else
     {
@@ -128,7 +131,7 @@ static bool EditNumber(Value& row, const char* key, const char* label, const cha
 }
 
 template<typename Draw>
-static bool Pick(Value& row, const char* key, const char* label, Draw draw)
+static bool Pick(Value& row, const char* key, const char* label, bool editable, Draw draw)
 {
     const auto current = row.GetString(key);
     const auto id = FieldId(label);
@@ -138,7 +141,8 @@ static bool Pick(Value& row, const char* key, const char* label, Draw draw)
     if (!open) return false;
     bool changed = false;
     draw([&](const char* item) {
-        if (ImGui::Selectable(item, current == item) && current != item)
+        const bool selected = ImGui::Selectable(item, current == item);
+        if (editable && selected && current != item)
         {
             row.At(key) = Value::MakeString(item);
             changed = true;
@@ -163,150 +167,254 @@ static std::string NextId(const std::vector<Value>& rows, const char* prefix)
     }
 }
 
-template<typename Draw, typename Add>
-static bool Rows(std::vector<Value>& rows, const char* labelKey, Draw draw, Add add)
+static bool SelectRow(const char* id, const char* label, const std::vector<Value>& rows,
+    const char* labelKey, size_t& selected)
 {
+    selected = std::min(selected, rows.size() - 1);
+    auto title = rows[selected].GetString(labelKey, rows[selected].GetString("id"));
+    if (title.empty()) title = SMR_TEXT_EQUIPMENT_UNNAMED;
+    ImGui::TextWrapped("%s", label);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (!ImGui::BeginCombo(id, title.c_str())) return false;
     bool changed = false;
     for (size_t i = 0; i < rows.size(); ++i)
     {
-        ImGui::PushID(static_cast<int>(i));
-        auto& row = rows[i];
-        const auto label = row.GetString(labelKey, row.GetString("id"));
-        const char* title = label.empty() ? SMR_TEXT_EQUIPMENT_UNNAMED : label.c_str();
-        const auto& style = ImGui::GetStyle();
-        const float available = ImGui::GetContentRegionAvail().x;
-        const float arrowWidth = ImGui::GetFontSize() + 2 * style.FramePadding.x;
-        const float removeWidth = ImGui::CalcTextSize(SMR_TEXT_EQUIPMENT_REMOVE).x + 2 * style.FramePadding.x;
-        const bool inlineRemove = arrowWidth + ImGui::CalcTextSize(title).x + style.ItemSpacing.x + removeWidth <= available;
-        const auto wrapped = WrapLabel(title, std::max(1.0f, available - arrowWidth));
-        const bool open = ImGui::TreeNodeEx("row", ImGuiTreeNodeFlags_AllowOverlap, "%s",
-            wrapped.c_str());
-        if (inlineRemove) ImGui::SameLine();
-        const bool erase = ShopButton(SMR_TEXT_EQUIPMENT_REMOVE, true);
-        if (open)
+        auto name = rows[i].GetString(labelKey, rows[i].GetString("id"));
+        if (name.empty()) name = SMR_TEXT_EQUIPMENT_UNNAMED;
+        const auto choice = name + "###row-" + std::to_string(i);
+        if (ImGui::Selectable(choice.c_str(), selected == i) && selected != i)
         {
-            if (!erase) changed |= draw(row);
-            ImGui::TreePop();
-        }
-        ImGui::PopID();
-        if (erase)
-        {
-            rows.erase(rows.begin() + i);
-            return true;
+            selected = i;
+            changed = true;
         }
     }
-    return add() || changed;
+    ImGui::EndCombo();
+    if (changed) DiscardDeactivatedInput();
+    return changed;
 }
 
-static bool DrawPriceOverride(Value& row, unsigned currency)
+static void SameLineIfRoom(const char* label)
 {
-    if (!ImGui::TreeNode(SMR_TEXT_EQUIPMENT_PRICE)) return false;
+    const auto& style = ImGui::GetStyle();
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float width = ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x;
+    if (right - ImGui::GetItemRectMax().x >= width + style.ItemSpacing.x) ImGui::SameLine();
+}
+
+static bool DrawPriceOverride(Value& row, unsigned currency, bool editable)
+{
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_TIER_PRICE_OVERRIDE);
     auto* price = row.Find("price");
     auto draft = price ? *price : Object();
-    const bool changed = EditNumber(draft, kEquipmentCurrencies[currency], kCurrencies[currency].name,
+    const bool changed = EditNumber(draft, kEquipmentCurrencies[currency], kCurrencies[currency].name, editable,
         SMR_TEXT_SETTING_INHERIT);
     if (changed) row.At("price") = std::move(draft);
-    ImGui::TreePop();
     return changed;
 }
 
-static bool DrawTierPrices(Value& prices)
+static bool DrawTierPrices(Value& prices, bool editable)
 {
     bool changed = false;
+    ImGui::BeginDisabled(!editable);
     for (const auto& tier : kEquipmentTiers)
-        if (ImGui::TreeNode(tier.id, "%s", tier.name))
-        {
-            changed |= EditNumber(prices.At(tier.id), kEquipmentCurrencies[tier.sample], kCurrencies[tier.sample].name, "0");
-            ImGui::TreePop();
-        }
+    {
+        ImGui::PushID(tier.id);
+        const auto label = std::string(tier.name) + " - " + kCurrencies[tier.sample].name;
+        changed |= EditNumber(prices.At(tier.id), kEquipmentCurrencies[tier.sample], label.c_str(), editable, "0");
+        ImGui::PopID();
+    }
+    ImGui::EndDisabled();
     return changed;
 }
 
-static bool DrawOption(Value& option, const Value& bindings, const HfContent& custom)
+static bool HasOwnCustomComponent(const Value& row, const HfContent& custom, const EquipmentEdit& edit)
 {
-    bool changed = EditText(option, "id", SMR_TEXT_EQUIPMENT_ID);
-    changed |= EditText(option, "name", SMR_TEXT_EQUIPMENT_NAME);
-    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_DESCRIPTION);
-    changed |= EditText(option, "description", "##description", true);
-    changed |= EditNumber(option, "sample_cost", SMR_TEXT_EQUIPMENT_SAMPLE_COST, "-1");
-    auto& edits = option.At("edits").items;
-    const auto editableTarget = [&](const EquipmentFieldPath& path) -> HfRef {
-        const auto* target = bindings.Find(kEquipmentTargets[path.target]);
-        HfRef id;
-        if (!target || !ParseEquipmentTarget(*target, path.target, id) || !id) return 0;
-        if (!custom.entity || id != custom.entity || path.target != 3) return id;
-        if (!custom.base_entity || !api->component_record) return 0;
-        uint32_t stride;
-        const auto own = api->component_record(path.field.component, id, &stride);
-        return own && own != api->component_record(path.field.component, custom.base_entity, &stride) ? id : 0;
-    };
-    changed |= Rows(edits, "field", [&](Value& edit) {
-        bool edited = Pick(edit, "field", SMR_TEXT_EQUIPMENT_FIELD, [&](auto item) {
-            for (size_t i = 0; const auto* path = EquipmentPath(i); ++i)
-                if (editableTarget(*path)) item(path->path);
+    const auto* path = FindEquipmentPath(row.GetString("field"));
+    if (!path || path->target != 3 || !custom.entity || edit.target != custom.entity) return true;
+    if (!custom.base_entity || !api->component_record) return false;
+    uint32_t stride;
+    const auto own = api->component_record(edit.field.component, edit.target, &stride);
+    return own && own != api->component_record(edit.field.component, custom.base_entity, &stride);
+}
+
+static bool CurrentEquipmentValue(const Value& row, const Value& bindings, const HfContent& custom, HfLiveValue& value)
+{
+    HfRef targets[4] = {};
+    for (size_t i = 0; i < std::size(kEquipmentTargets); ++i)
+        if (const auto* target = bindings.Find(kEquipmentTargets[i]))
+            if (!ParseEquipmentTarget(*target, static_cast<unsigned>(i), targets[i])) return false;
+    EquipmentEdit edit;
+    std::string why;
+    if (!ParseEquipmentEdit(row, targets, edit, why)) return false;
+    if (edit.stat_edit) return api->get_stat && api->get_stat(mod, &edit.stat, &value);
+    return HasOwnCustomComponent(row, custom, edit) && api->get_live &&
+        api->get_live(mod, edit.target, &edit.field, &value);
+}
+
+static bool ImportOption(Value& option, const Value& bindings, const CatalogWeapon* weapon, EquipmentSettingsState& state)
+{
+    bool imported = false;
+    if (!weapon) state.importMessage = SMR_TEXT_EQUIPMENT_IMPORT_UNSUPPORTED;
+    else if (!api->build_id || !api->build_id()) state.importMessage = SMR_TEXT_EQUIPMENT_IMPORT_NO_BUILD;
+    else imported = ImportEquipmentChanges(modsFolder, api->build_id(), weapon->name, bindings, option, state.importMessage);
+    state.importError = !imported;
+    if (!imported && api->log) api->log(mod, "Could not import equipment changes: %s", state.importMessage.c_str());
+    if (imported)
+    {
+        state.edit = option.At("edits").items.size() - 1;
+        DiscardDeactivatedInput();
+    }
+    return imported;
+}
+
+static bool DrawOptionEdit(Value& edit, const Value& bindings, const HfContent& custom, bool editable)
+{
+    ImGui::BeginDisabled(!editable);
+    const auto* path = FindEquipmentPath(edit.GetString("field"));
+    const auto* binding = edit.Find("binding", Value::Object);
+    const bool projectile = binding ? !binding->GetString("pick").empty() : path && path->projectile;
+    bool changed = false;
+    if (!projectile)
+        changed |= Pick(edit, "operation", SMR_TEXT_EQUIPMENT_OPERATION, editable, [&](auto item) {
+            for (const char* op : kEquipmentOperations) item(op);
         });
-        const auto* path = FindEquipmentPath(edit.GetString("field"));
-        const bool projectile = path && path->projectile;
-        if (projectile && edited) edit.At("operation") = Value::MakeString("set");
-        if (!projectile)
-            edited |= Pick(edit, "operation", SMR_TEXT_EQUIPMENT_OPERATION, [&](auto item) {
-                for (const char* op : kEquipmentOperations) item(op);
-            });
-        edited |= EditNumber(edit, "value", SMR_TEXT_EQUIPMENT_VALUE);
-        if (projectile)
-        {
-            ImGui::TextDisabled("?");
-            ImGui::SetItemTooltip(SMR_TEXT_EQUIPMENT_PROJECTILE_HELP);
-        }
-        const HfRef target = path ? editableTarget(*path) : 0;
-        HfLiveValue current{};
-        ImGui::PushTextWrapPos(0);
-        if (target && api->get_live && api->get_live(mod, target, &path->field, &current) &&
-            std::isfinite(current.now.number))
-            ImGui::TextDisabled(SMR_TEXT_EQUIPMENT_CURRENT_VALUE, path->field.type == HF_TYPE_F32 ? 9 : 10,
-                current.now.number);
-        else
-            ImGui::TextDisabled("%s", SMR_TEXT_EQUIPMENT_CURRENT_UNAVAILABLE);
-        ImGui::PopTextWrapPos();
-        return edited;
-    }, [&] {
-        size_t i = 0;
-        const auto* field = EquipmentPath(i);
-        while (field && !editableTarget(*field)) field = EquipmentPath(++i);
-        const bool add = ShopButton(SMR_TEXT_EQUIPMENT_ADD_EDIT, field && edits.size() < SMR_MAX_EQUIPMENT_EDITS);
-        if (!field)
-        {
-            ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_ADD_EDIT_NEEDS_TARGET);
-            return false;
-        }
-        if (!add) return false;
-        edits.push_back(Object({{"field", Value::MakeString(field->path)}, {"operation", Value::MakeString("set")},
-            {"value", Value::MakeNumber(0, true)}}));
-        return true;
-    });
+    changed |= EditNumber(edit, "value", SMR_TEXT_EQUIPMENT_VALUE, editable);
+    ImGui::EndDisabled();
+    if (projectile)
+    {
+        ImGui::TextDisabled("?");
+        ImGui::SetItemTooltip(SMR_TEXT_EQUIPMENT_PROJECTILE_HELP);
+    }
+    HfLiveValue current{};
+    ImGui::PushTextWrapPos(0);
+    if (CurrentEquipmentValue(edit, bindings, custom, current) && std::isfinite(current.now.number))
+        ImGui::TextDisabled(SMR_TEXT_EQUIPMENT_CURRENT_VALUE, current.now.type == HF_TYPE_F32 ? 9 : 10,
+            current.now.number);
+    else
+        ImGui::TextDisabled("%s", SMR_TEXT_EQUIPMENT_CURRENT_UNAVAILABLE);
+    ImGui::TextDisabled("%s", SMR_TEXT_EQUIPMENT_FIELD_HELP);
+    ImGui::PopTextWrapPos();
     return changed;
 }
 
-static bool DrawWeaponTier(Value& application, const Value& bindings, const HfContent& custom, const EquipmentTier& tier)
+static bool DrawOption(Value& option, const Value& bindings, const HfContent& custom,
+    const CatalogWeapon* weapon, EquipmentSettingsState& state, bool editable)
 {
-    const bool price = DrawPriceOverride(application, tier.sample);
+    ImGui::BeginDisabled(!editable);
+    bool changed = EditText(option, "id", SMR_TEXT_EQUIPMENT_ID, editable);
+    changed |= EditText(option, "name", SMR_TEXT_EQUIPMENT_NAME, editable);
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_DESCRIPTION);
+    changed |= EditText(option, "description", "##description", editable, true);
+    changed |= EditNumber(option, "sample_cost", SMR_TEXT_EQUIPMENT_SAMPLE_COST, editable, "-1");
+    ImGui::EndDisabled();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("%s", SMR_TEXT_EQUIPMENT_SAMPLE_COST_HELP);
+    ImGui::PopTextWrapPos();
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_EDITS);
+    if (ShopButton(SMR_TEXT_EQUIPMENT_IMPORT, editable))
+        changed |= ImportOption(option, bindings, weapon, state);
+    auto& edits = option.At("edits").items;
+    if (!edits.empty())
+    {
+        SameLineIfRoom(SMR_TEXT_EQUIPMENT_REMOVE_EDIT);
+        if (ShopButton(SMR_TEXT_EQUIPMENT_REMOVE_EDIT, editable))
+        {
+            edits.erase(edits.begin() + std::min(state.edit, edits.size() - 1));
+            if (!edits.empty()) state.edit = std::min(state.edit, edits.size() - 1);
+            DiscardDeactivatedInput();
+            changed = true;
+        }
+    }
+    if (!state.importMessage.empty())
+    {
+        if (state.importError) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+        ImGui::TextWrapped("%s", state.importMessage.c_str());
+        if (state.importError) ImGui::PopStyleColor();
+    }
+    if (edits.empty())
+    {
+        ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_NO_EDITS);
+        return changed;
+    }
+    SelectRow("##equipment-edit", SMR_TEXT_EQUIPMENT_EDIT, edits, "field", state.edit);
+    ImGui::PushID(static_cast<int>(state.edit));
+    changed |= DrawOptionEdit(edits[state.edit], bindings, custom, editable);
+    ImGui::PopID();
+    return changed;
+}
+
+static bool DrawWeaponTier(Value& application, const Value& bindings, const HfContent& custom, const CatalogWeapon* weapon,
+    const EquipmentTier& tier, EquipmentSettingsState& state, bool editable)
+{
+    ImGui::BeginDisabled(!editable);
+    bool changed = DrawPriceOverride(application, tier.sample, editable);
+    ImGui::EndDisabled();
     auto& options = application.At("options").items;
-    return Rows(options, "name", [&](Value& option) {
-        return DrawOption(option, bindings, custom);
-    }, [&] {
-        if (!ShopButton(SMR_TEXT_EQUIPMENT_ADD_OPTION, true)) return false;
+    if (ShopButton(SMR_TEXT_EQUIPMENT_ADD_OPTION, editable))
+    {
         const auto id = NextId(options, "option_");
         options.push_back(Object({{"id", Value::MakeString(id)}, {"name", Value::MakeString(id)},
             {"description", Value::MakeString("")}, {"edits", List()}}));
-        return true;
-    }) || price;
+        state.option = options.size() - 1;
+        state.edit = 0;
+        state.importMessage.clear();
+        DiscardDeactivatedInput();
+        changed = true;
+    }
+    if (!options.empty())
+    {
+        SameLineIfRoom(SMR_TEXT_EQUIPMENT_REMOVE_OPTION);
+        if (ShopButton(SMR_TEXT_EQUIPMENT_REMOVE_OPTION, editable))
+        {
+            options.erase(options.begin() + std::min(state.option, options.size() - 1));
+            if (!options.empty()) state.option = std::min(state.option, options.size() - 1);
+            state.edit = 0;
+            state.importMessage.clear();
+            DiscardDeactivatedInput();
+            changed = true;
+        }
+    }
+    if (options.empty())
+    {
+        ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_NO_OPTIONS);
+        return changed;
+    }
+    if (SelectRow("##equipment-option", SMR_TEXT_EQUIPMENT_OPTION, options, "name", state.option))
+    {
+        state.edit = 0;
+        state.importMessage.clear();
+    }
+    ImGui::PushID(static_cast<int>(state.option));
+    changed |= DrawOption(options[state.option], bindings, custom, weapon, state, editable);
+    ImGui::PopID();
+    return changed;
 }
 
-static bool DrawWeapon(Value& weapon)
+static void SelectWeapon(EquipmentSettingsState& state, const Value& weapon, size_t index)
 {
-    bool changed = EditText(weapon, "name", SMR_TEXT_EQUIPMENT_NAME);
+    state.weapon = index;
+    state.tier = state.option = state.edit = 0;
+    state.initialized = true;
+    state.importMessage.clear();
+    if (const auto* applications = weapon.Find("tiers"))
+        for (size_t i = 0; i < std::size(kEquipmentTiers); ++i)
+            if (std::any_of(applications->items.begin(), applications->items.end(), [&](const Value& row) {
+                return row.GetString("id") == kEquipmentTiers[i].id;
+            }))
+            {
+                state.tier = i;
+                break;
+            }
+}
+
+static bool DrawWeapon(Value& weapon, EquipmentSettingsState& state, bool editable)
+{
+    ImGui::BeginDisabled(!editable);
+    bool changed = EditText(weapon, "name", SMR_TEXT_EQUIPMENT_NAME, editable);
     const double previous = weapon.GetNumber("primary");
-    const bool itemEdited = EditNumber(weapon, "primary", SMR_TEXT_EQUIPMENT_ITEM_ID);
+    const bool itemEdited = EditNumber(weapon, "primary", SMR_TEXT_EQUIPMENT_ITEM_ID, editable);
+    ImGui::EndDisabled();
     const double item = weapon.GetNumber("primary");
     auto& bindings = weapon.At("targets");
     if (itemEdited)
@@ -315,40 +423,52 @@ static bool DrawWeapon(Value& weapon)
         FillWeaponTargets(bindings, item);
         changed = true;
     }
-    const auto custom = item >= 1 && item <= UINT32_MAX && item == std::floor(item) && !FindCatalogWeapon(static_cast<uint32_t>(item)) ?
+    const auto* catalog = item >= 1 && item <= UINT32_MAX && item == std::floor(item) ?
+        FindCatalogWeapon(static_cast<uint32_t>(item)) : nullptr;
+    const auto custom = item >= 1 && item <= UINT32_MAX && item == std::floor(item) && !catalog ?
         FindContent(HF_KIND_ITEM, static_cast<uint32_t>(item)) : HfContent{};
-    if (ImGui::TreeNode(SMR_TEXT_EQUIPMENT_TARGETS))
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_TARGETS);
+    for (const char* target : kEquipmentTargets)
+        if (const auto* binding = bindings.Find(target); binding && !binding->IsNull())
+            ImGui::TextWrapped("%s: %s", target, binding->text.c_str());
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_TIER);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##equipment-tier", kEquipmentTiers[state.tier].name))
     {
-        for (const char* target : kEquipmentTargets)
-            if (const auto* binding = bindings.Find(target); binding && !binding->IsNull())
-                ImGui::TextWrapped("%s: %s", target, binding->text.c_str());
-        ImGui::TreePop();
+        for (size_t i = 0; i < std::size(kEquipmentTiers); ++i)
+            if (ImGui::Selectable(kEquipmentTiers[i].name, state.tier == i) && state.tier != i)
+            {
+                state.tier = i;
+                state.option = state.edit = 0;
+                state.importMessage.clear();
+                DiscardDeactivatedInput();
+            }
+        ImGui::EndCombo();
     }
     auto& applications = weapon.At("tiers").items;
-    for (const auto& tier : kEquipmentTiers)
-        if (ImGui::TreeNode(tier.id, "%s", tier.name))
+    const auto& tier = kEquipmentTiers[state.tier];
+    ImGui::PushID(tier.id);
+    const auto application = std::find_if(applications.begin(), applications.end(),
+        [&](const Value& row) { return row.GetString("id") == tier.id; });
+    if (application != applications.end()) changed |= DrawWeaponTier(*application, bindings, custom, catalog, tier, state, editable);
+    else
+    {
+        auto draft = Object({{"id", Value::MakeString(tier.id)}, {"options", List()}});
+        if (DrawWeaponTier(draft, bindings, custom, catalog, tier, state, editable))
         {
-            const auto application = std::find_if(applications.begin(), applications.end(),
-                [&](const Value& row) { return row.GetString("id") == tier.id; });
-            if (application != applications.end()) changed |= DrawWeaponTier(*application, bindings, custom, tier);
-            else
-            {
-                auto draft = Object({{"id", Value::MakeString(tier.id)}, {"options", List()}});
-                if (DrawWeaponTier(draft, bindings, custom, tier))
-                {
-                    applications.push_back(std::move(draft));
-                    changed = true;
-                }
-            }
-            ImGui::TreePop();
+            applications.push_back(std::move(draft));
+            changed = true;
         }
+    }
+    ImGui::PopID();
     return changed;
 }
 
-static bool AddWeapon(std::vector<Value>& weapons)
+static bool AddWeapon(std::vector<Value>& weapons, bool editable)
 {
     static ImGuiTextFilter filter;
-    if (!BeginLoadoutPicker(SMR_TEXT_EQUIPMENT_ADD_WEAPON, "weapon-picker", SMR_TEXT_EQUIPMENT_FIND_WEAPON, filter))
+    if (!BeginLoadoutPicker(SMR_TEXT_EQUIPMENT_ADD_WEAPON, "weapon-picker", SMR_TEXT_EQUIPMENT_FIND_WEAPON, filter, editable))
         return false;
     uint32_t chosen = 0;
     const char* name = nullptr;
@@ -379,22 +499,85 @@ static bool AddWeapon(std::vector<Value>& weapons)
     return true;
 }
 
-bool DrawEquipmentSettings(Value& root)
+static bool DrawWeapons(Value& root, EquipmentSettingsState& state, bool editable)
 {
-    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_SETTINGS_HELP);
-    bool changed = false;
-    if (ImGui::TreeNode(SMR_TEXT_EQUIPMENT_TIERS))
+    auto& weapons = root.At("weapons").items;
+    bool changed = AddWeapon(weapons, editable);
+    if (changed)
     {
-        changed |= DrawTierPrices(root.At("tier_prices"));
-        ImGui::TreePop();
+        SelectWeapon(state, weapons.back(), weapons.size() - 1);
+        DiscardDeactivatedInput();
     }
-    if (ImGui::TreeNode(SMR_TEXT_EQUIPMENT_WEAPONS))
+    if (!weapons.empty())
     {
-        auto& weapons = root.At("weapons").items;
-        changed |= Rows(weapons, "name", [&](Value& weapon) {
-            return DrawWeapon(weapon);
-        }, [&] { return AddWeapon(weapons); });
-        ImGui::TreePop();
+        if (!state.initialized || state.weapon >= weapons.size())
+            SelectWeapon(state, weapons[std::min(state.weapon, weapons.size() - 1)],
+                std::min(state.weapon, weapons.size() - 1));
+        SameLineIfRoom(SMR_TEXT_EQUIPMENT_REMOVE_WEAPON);
+        if (ShopButton(SMR_TEXT_EQUIPMENT_REMOVE_WEAPON, editable))
+        {
+            weapons.erase(weapons.begin() + state.weapon);
+            DiscardDeactivatedInput();
+            changed = true;
+            state.initialized = false;
+            if (!weapons.empty())
+            {
+                const auto next = std::min(state.weapon, weapons.size() - 1);
+                SelectWeapon(state, weapons[next], next);
+            }
+        }
+    }
+    if (weapons.empty())
+    {
+        ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_NO_WEAPONS);
+        return changed;
+    }
+    if (SelectRow("##equipment-weapon", SMR_TEXT_EQUIPMENT_WEAPON, weapons, "name", state.weapon))
+        SelectWeapon(state, weapons[state.weapon], state.weapon);
+    ImGui::Separator();
+    ImGui::PushID(static_cast<int>(state.weapon));
+    changed |= DrawWeapon(weapons[state.weapon], state, editable);
+    ImGui::PopID();
+    return changed;
+}
+
+bool DrawEquipmentSettings(Value& root, EquipmentSettingsState& state, bool editable)
+{
+    bool changed = false;
+    const bool compact = CompactSettingsTabs({SMR_TEXT_EQUIPMENT_TIERS, SMR_TEXT_EQUIPMENT_WEAPONS, SMR_TEXT_EQUIPMENT_GUIDE});
+    const auto prices = SettingsTabLabel(SMR_TEXT_EQUIPMENT_TIERS, SMR_TEXT_SETTINGS_TAB_PRICES, compact);
+    const auto weapons = SettingsTabLabel(SMR_TEXT_EQUIPMENT_WEAPONS, SMR_TEXT_SETTINGS_TAB_UPGRADES, compact);
+    const auto guide = SettingsTabLabel(SMR_TEXT_EQUIPMENT_GUIDE, SMR_TEXT_EQUIPMENT_GUIDE, compact);
+    if (ImGui::BeginTabBar("Equipment settings"))
+    {
+        const bool showPrices = ImGui::BeginTabItem(prices.c_str());
+        if (compact) ImGui::SetItemTooltip("%s", SMR_TEXT_EQUIPMENT_TIERS);
+        if (showPrices)
+        {
+            ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_PRICES_HELP);
+            changed |= DrawTierPrices(root.At("tier_prices"), editable);
+            ImGui::EndTabItem();
+        }
+        const bool showWeapons = ImGui::BeginTabItem(weapons.c_str());
+        if (compact) ImGui::SetItemTooltip("%s", SMR_TEXT_EQUIPMENT_WEAPONS);
+        if (showWeapons)
+        {
+            ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_WEAPONS_HELP);
+            changed |= DrawWeapons(root, state, editable);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(guide.c_str()))
+        {
+            for (const char* text : {SMR_TEXT_EQUIPMENT_GUIDE_1, SMR_TEXT_EQUIPMENT_GUIDE_2, SMR_TEXT_EQUIPMENT_GUIDE_3,
+                    SMR_TEXT_EQUIPMENT_GUIDE_4, SMR_TEXT_EQUIPMENT_GUIDE_5, SMR_TEXT_EQUIPMENT_GUIDE_6,
+                    SMR_TEXT_EQUIPMENT_GUIDE_SHARED, SMR_TEXT_EQUIPMENT_GUIDE_SHARING, SMR_TEXT_EQUIPMENT_GUIDE_PATH})
+            {
+                ImGui::TextWrapped("%s", text);
+                ImGui::Spacing();
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
     return changed;
 }

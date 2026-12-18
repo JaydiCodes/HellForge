@@ -1,3 +1,5 @@
+#include "stratagem_catalog.h"
+
 enum {
     EAGLE_TARGET_PLAN = 0x8A01A0, EAGLE_APPROACH_PLAN = 0x89EF70,
     EAGLE_MANAGER_LOAD = 0x6ACB89, EAGLE_MANAGER_CELL = 0x3326650,
@@ -257,6 +259,10 @@ static int EaglePlanApproach(void* manager, const EagleCall* call, float offset,
 
 static const char* EagleDispatch(const EagleCall* call, const SmrStratagemTuning* tuning, uint32_t* entity)
 {
+    size_t index = 0;
+    while (index < STRATAGEM_UPGRADE_COUNT && (kStratagemUpgrades[index].type != call->type ||
+        kStratagemUpgrades[index].first[SMR_TIER_SUPER] != SMR_STRAT_EAGLE_REPEAT)) ++index;
+    if (index == STRATAGEM_UPGRADE_COUNT) return "the follow-up has no configured upgrade";
     void* manager;
     if (!EagleRead((const void*)game_base, EAGLE_MANAGER_CELL, &manager, sizeof manager) || !manager)
         return "the Eagle manager is unavailable";
@@ -265,12 +271,16 @@ static const char* EagleDispatch(const EagleCall* call, const SmrStratagemTuning
 
     uint32_t random = ((uint32_t)call->due ^ call->jet) | 1u;
     const float offset = PseudoRandomFloatUnit(&random) * (360 / eagle_degrees);
-    const float distance_min = (float)tuning->eagle_follow_up_distance_min;
-    const float distance_max = (float)tuning->eagle_follow_up_distance_max;
+    const float distance_min = (float)SmrStratagemEffectValue(tuning, index, SMR_STRAT_EAGLE_REPEAT,
+        SMR_STRAT_VALUE_DISTANCE_MIN);
+    const float distance_max = (float)SmrStratagemEffectValue(tuning, index, SMR_STRAT_EAGLE_REPEAT,
+        SMR_STRAT_VALUE_DISTANCE_MAX);
     const float distance = distance_min + (distance_max - distance_min) * PseudoRandomFloatUnit(&random);
     const float direction = PseudoRandomFloatUnit(&random) < 0.5f ? -1 : 1;
-    const float angle_min = (float)tuning->eagle_follow_up_angle_min_degrees;
-    const float angle_max = (float)tuning->eagle_follow_up_angle_max_degrees;
+    const float angle_min = (float)SmrStratagemEffectValue(tuning, index, SMR_STRAT_EAGLE_REPEAT,
+        SMR_STRAT_VALUE_ANGLE_MIN);
+    const float angle_max = (float)SmrStratagemEffectValue(tuning, index, SMR_STRAT_EAGLE_REPEAT,
+        SMR_STRAT_VALUE_ANGLE_MAX);
     const float angle = direction * (angle_min + (angle_max - angle_min) * PseudoRandomFloatUnit(&random)) / eagle_degrees;
     float target[3], origin[3], start[3], turn;
     if (!EaglePlanApproach(manager, call, offset, distance, angle, target, start, &turn))

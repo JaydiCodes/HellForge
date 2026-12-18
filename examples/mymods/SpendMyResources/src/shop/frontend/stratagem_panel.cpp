@@ -23,6 +23,7 @@ static constexpr struct {
     {SMR_TEXT_SLOWER_FIRE_TILE, SMR_TEXT_SLOWER_FIRE_NAME, SMR_TEXT_SLOWER_FIRE_DESCRIPTION},
     {SMR_TEXT_FASTER_FIRE_TILE, SMR_TEXT_FASTER_FIRE_NAME, SMR_TEXT_FASTER_FIRE_DESCRIPTION},
     {SMR_TEXT_COOLDOWN_TILE, SMR_TEXT_COOLDOWN_NAME, SMR_TEXT_COOLDOWN_DESCRIPTION},
+    {SMR_TEXT_STEADY_SPREAD_TILE, SMR_TEXT_STEADY_SPREAD_NAME, SMR_TEXT_STEADY_SPREAD_DESCRIPTION},
 };
 
 const char* StratagemEffectName(SmrStratagemEffect effect)
@@ -60,6 +61,12 @@ static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect
         ImGui::TextWrapped(SMR_TEXT_BARRAGE_STATS,
             amount, SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN));
         ImGui::TextWrapped(SMR_TEXT_BARRAGE_SALVO_HELP);
+        break;
+    case SMR_STRAT_GATLING_STEADY:
+        ImGui::TextWrapped(SMR_TEXT_STEADY_SPREAD_STATS, amount,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_AIM_STEP_MAX),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_SALVO_SCATTER),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_SHELL_SCATTER));
         break;
     case SMR_STRAT_EAGLE_REPEAT:
         ImGui::TextWrapped(SMR_TEXT_EAGLE_CALL_IN_STATS, amount);

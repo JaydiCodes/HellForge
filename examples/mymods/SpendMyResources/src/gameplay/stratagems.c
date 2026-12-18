@@ -16,6 +16,10 @@ static const HfField kPatriotCapacity = HF_FIELD(WeaponMagazine, capacity);
 static const HfField kGatlingInterval = HF_FIELD(Bombardment, shell_interval);
 static const HfField kGatlingRandomInterval = HF_FIELD(Bombardment, shell_interval_random);
 static const HfField kGatlingSalvos = HF_FIELD(Bombardment, salvos);
+static const HfField kGatlingAimMin = HF_FIELD(Bombardment, aim_step_min);
+static const HfField kGatlingAimMax = HF_FIELD(Bombardment, aim_step_max);
+static const HfField kGatlingSalvoScatter = HF_FIELD(Bombardment, salvo_scatter);
+static const HfField kGatlingScatter = HF_FIELD(Bombardment, scatter);
 static const HfField kLaserDuration = HF_FIELD(OrbitalAbility, duration);
 static const HfField kLaserTracking = HF_FIELD(OrbitalAbility, movement_speed);
 static const HfField kLaserDamage = HF_FIELD(DamageInfo, standard_damage);
@@ -220,6 +224,14 @@ static int PlanStratagem(HfMod* mod, size_t index, SmrStratagemEffect effect,
         return AddStratagemEdit(mod, payload, &kGatlingSalvos, 1 + amount / 100, 0, edits, count) &&
             AddStratagemEdit(mod, upgrade->type, &kCooldown, 1 + cooldown / 100, 0, edits, count);
     }
+    case SMR_STRAT_GATLING_STEADY:
+        return AddStratagemEdit(mod, payload, &kGatlingAimMin, 0, amount, edits, count) &&
+            AddStratagemEdit(mod, payload, &kGatlingAimMax, 0,
+                SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_AIM_STEP_MAX), edits, count) &&
+            AddStratagemEdit(mod, payload, &kGatlingSalvoScatter, 0,
+                SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_SALVO_SCATTER), edits, count) &&
+            AddStratagemEdit(mod, payload, &kGatlingScatter, 0,
+                SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_SHELL_SCATTER), edits, count);
     case SMR_STRAT_LASER_DAMAGE:
     case SMR_STRAT_LASER_DURATION:
     case SMR_STRAT_LASER_TRACKING:

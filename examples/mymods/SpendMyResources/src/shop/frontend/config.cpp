@@ -2,6 +2,7 @@
 #include "../../text/settings.h"
 #include "../../config/config_path.h"
 #include "equipment_settings.h"
+#include "upgrade_settings.h"
 #include "json.h"
 #include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
@@ -15,7 +16,9 @@ struct ConfigDraft
     const char* name;
     const char* title;
     hfjson::Value values, defaults;
-    std::string error, savedText, defaultText, search;
+    std::string error, savedText, defaultText, search, group;
+    EquipmentSettingsState equipment;
+    UpgradeSettingsState upgrades;
     bool loaded = false;
     bool editable = false;
     bool dirty = false;
@@ -48,10 +51,10 @@ static const char* ConfigSectionTitle(const char* name)
     return name;
 }
 
-static bool ResetSettingButton(const hfjson::Value* original, bool modified)
+static bool ResetSettingButton(const hfjson::Value* original, bool modified, bool editable)
 {
     const char* label = original ? SMR_TEXT_SETTING_RESET "###reset-setting" : SMR_TEXT_SETTING_REMOVE "###reset-setting";
-    const bool pressed = ShopButton(label, modified);
+    const bool pressed = ShopButton(label, modified && editable);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
     {
         if (original) ImGui::SetTooltip(SMR_TEXT_SETTING_RESET_TO_DEFAULT,
@@ -61,7 +64,7 @@ static bool ResetSettingButton(const hfjson::Value* original, bool modified)
     return pressed;
 }
 
-static void DiscardDeactivatedInput()
+void DiscardDeactivatedInput()
 {
     // ImGui can replay the last text edit after focus moves from the field to a reset button.
     GImGui->InputTextDeactivatedState.ID = 0;
@@ -74,14 +77,7 @@ static bool MatchesSetting(std::string_view name, std::string_view query)
         [fold](char left, char right) { return fold(left) == fold(right); }) != name.end();
 }
 
-static bool HasSettingMatch(const hfjson::Value& object, std::string_view query)
-{
-    return std::any_of(object.members.begin(), object.members.end(), [query](const auto& member) {
-        return MatchesSetting(member.first, query) || HasSettingMatch(member.second, query);
-    });
-}
-
-static std::string SettingName(const std::string& key)
+std::string SettingName(const std::string& key)
 {
     std::string name = key;
     std::replace(name.begin(), name.end(), '_', ' ');
@@ -89,85 +85,130 @@ static std::string SettingName(const std::string& key)
     return name;
 }
 
+static bool MatchesSettingPath(const std::string& path, const std::string& key, std::string_view query)
+{
+    const std::string fullName = path + " " + key;
+    while (!query.empty())
+    {
+        while (!query.empty() && ImCharIsBlankA(query.front())) query.remove_prefix(1);
+        const auto end = query.find_first_of(" \t");
+        const auto word = query.substr(0, end);
+        if (!word.empty() && !MatchesSetting(fullName, word)) return false;
+        if (end == std::string_view::npos) break;
+        query.remove_prefix(end + 1);
+    }
+    return true;
+}
+
+static void DrawSettingHeading(const std::string& path)
+{
+    ImGui::Separator();
+    ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+    ImGui::TextWrapped("%s", path.c_str());
+    ImGui::PopStyleColor();
+}
+
+bool DrawConfigField(const std::string& key, const std::string& label, hfjson::Value& value,
+    const hfjson::Value* original, bool editable, bool form, bool inherit, bool& remove, const char* inheritedHint)
+{
+    const bool canInherit = inherit || (original && (original->IsNull() || key == "delay_ms"));
+    if (value.kind != hfjson::Value::Number && !(canInherit && value.IsNull()))
+    {
+        ImGui::TextWrapped(SMR_TEXT_SETTING_UNSUPPORTED_VALUE, key.c_str());
+        return false;
+    }
+    const ImGuiInputTextFlags flags = ImGuiInputTextFlags_CharsScientific |
+        ImGuiInputTextFlags_AutoSelectAll | (editable ? 0 : ImGuiInputTextFlags_ReadOnly);
+    const auto& style = ImGui::GetStyle();
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float resetWidth = std::max(ImGui::CalcTextSize(SMR_TEXT_SETTING_RESET).x,
+        ImGui::CalcTextSize(SMR_TEXT_SETTING_REMOVE).x) + 2 * style.FramePadding.x;
+    const bool inlineReset = available >= UiPixels(50) + resetWidth + style.ItemSpacing.x;
+    const float inputWidth = form ? std::max(1.0f, available - (inlineReset ? resetWidth + style.ItemSpacing.x : 0)) :
+        std::min(UiPixels(125), std::max(UiPixels(50), available - resetWidth - style.ItemSpacing.x));
+    const float labelWidth = available - inputWidth - resetWidth - 2 * style.ItemSpacing.x;
+    const bool inlineField = !form && labelWidth >= UiPixels(100);
+    const float labelX = ImGui::GetCursorPosX();
+    bool modified = !original || original->kind != value.kind || original->text != value.text;
+    if (modified) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+    if (inlineField) ImGui::PushTextWrapPos(labelX + labelWidth);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s%s", label.c_str(),
+        modified ? (original ? SMR_TEXT_SETTING_MODIFIED_SUFFIX : SMR_TEXT_SETTING_CUSTOM_SUFFIX) : "");
+    if (inlineField) ImGui::PopTextWrapPos();
+    if (modified) ImGui::PopStyleColor();
+    if (label != key) ImGui::SetItemTooltip(SMR_TEXT_SETTING_KEY, key.c_str());
+    if (inlineField) ImGui::SameLine(labelX + labelWidth + style.ItemSpacing.x);
+    ImGui::SetNextItemWidth(inputWidth);
+    bool changed = false;
+    if (canInherit)
+    {
+        if (ImGui::InputTextWithHint("##value", inheritedHint ? inheritedHint : SMR_TEXT_SETTING_INHERIT,
+                &value.text, flags))
+        {
+            value.kind = value.text.empty() ? hfjson::Value::Null : hfjson::Value::Number;
+            changed = true;
+        }
+    }
+    else changed = ImGui::InputText("##value", &value.text, flags);
+    modified = !original || original->kind != value.kind || original->text != value.text;
+    if (form ? inlineReset : available >= inputWidth + resetWidth + style.ItemSpacing.x) ImGui::SameLine();
+    if (ResetSettingButton(original, modified, editable))
+    {
+        DiscardDeactivatedInput();
+        if (original) value = *original;
+        else remove = true;
+        changed = true;
+    }
+    return changed;
+}
+
 static bool DrawSettings(hfjson::Value& object, const hfjson::Value* defaults,
-    std::string_view query, bool includeAll, bool& hasMatches)
+    std::string_view query, const std::string& path, const std::string& group, bool& hasMatches, bool editable)
 {
     bool changed = false;
+    bool headingShown = false;
     for (auto it = object.members.begin(); it != object.members.end();)
     {
         auto& member = *it;
         auto& value = member.second;
-        const bool matches = includeAll || MatchesSetting(member.first, query);
-        if (!matches && !HasSettingMatch(value, query))
+        if (!group.empty() && member.first != group)
         {
             ++it;
             continue;
         }
-        hasMatches = true;
         ImGui::PushID(member.first.c_str());
         const auto* original = defaults ? defaults->Find(member.first) : nullptr;
-        const bool canInherit = original && (original->IsNull() || member.first == "delay_ms");
         const auto name = SettingName(member.first);
         bool remove = false;
         if (value.kind == hfjson::Value::Object)
         {
-            // Show matching branches without changing their normal expansion state.
-            const auto flags = query.empty() ? ImGuiTreeNodeFlags_None : ImGuiTreeNodeFlags_Leaf;
-            const float arrowWidth = ImGui::GetFontSize() + 2 * ImGui::GetStyle().FramePadding.x;
-            const auto label = WrapLabel(name, std::max(1.0f, ImGui::GetContentRegionAvail().x - arrowWidth));
-            const bool open = ImGui::TreeNodeEx("section", flags, "%s", label.c_str());
-            if (name != member.first) ImGui::SetItemTooltip(SMR_TEXT_SETTING_KEY, member.first.c_str());
-            if (open)
+            const auto childPath = path.empty() ? name : path + " / " + name;
+            ImGui::PushID("section");
+            if (value.members.empty() && query.empty())
             {
-                const bool childChanged = DrawSettings(value, original, query, matches, hasMatches);
-                changed |= childChanged;
-                remove = childChanged && !original && value.members.empty();
-                ImGui::TreePop();
+                DrawSettingHeading(childPath);
+                ImGui::PushTextWrapPos(0);
+                ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_EMPTY_GROUP);
+                ImGui::PopTextWrapPos();
+                hasMatches = true;
             }
+            const bool childChanged = DrawSettings(value, original, query, childPath, {}, hasMatches, editable);
+            changed |= childChanged;
+            remove = childChanged && !original && value.members.empty();
+            ImGui::PopID();
+            headingShown = false;
         }
-        else if (value.kind == hfjson::Value::Number || (canInherit && value.IsNull()))
+        else if (MatchesSettingPath(path, member.first, query))
         {
-            constexpr ImGuiInputTextFlags flags = ImGuiInputTextFlags_CharsScientific | ImGuiInputTextFlags_AutoSelectAll;
-            const auto& style = ImGui::GetStyle();
-            const float available = ImGui::GetContentRegionAvail().x;
-            const float resetWidth = std::max(ImGui::CalcTextSize(SMR_TEXT_SETTING_RESET).x,
-                ImGui::CalcTextSize(SMR_TEXT_SETTING_REMOVE).x) + 2 * style.FramePadding.x;
-            const float inputWidth = std::min(UiPixels(125), std::max(UiPixels(50), available - resetWidth - style.ItemSpacing.x));
-            const float labelWidth = available - inputWidth - resetWidth - 2 * style.ItemSpacing.x;
-            const bool inlineField = labelWidth >= UiPixels(100);
-            const float labelX = ImGui::GetCursorPosX();
-            bool modified = !original || original->kind != value.kind || original->text != value.text;
-            if (modified) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
-            if (inlineField) ImGui::PushTextWrapPos(labelX + labelWidth);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextWrapped("%s%s", name.c_str(),
-                modified ? (original ? SMR_TEXT_SETTING_MODIFIED_SUFFIX : SMR_TEXT_SETTING_CUSTOM_SUFFIX) : "");
-            if (inlineField) ImGui::PopTextWrapPos();
-            if (modified) ImGui::PopStyleColor();
-            if (name != member.first) ImGui::SetItemTooltip(SMR_TEXT_SETTING_KEY, member.first.c_str());
-            if (inlineField) ImGui::SameLine(labelX + labelWidth + style.ItemSpacing.x);
-            ImGui::SetNextItemWidth(inputWidth);
-            if (canInherit)
+            if (!path.empty() && !headingShown)
             {
-                if (ImGui::InputTextWithHint("##value", SMR_TEXT_SETTING_INHERIT, &value.text, flags))
-                {
-                    value.kind = value.text.empty() ? hfjson::Value::Null : hfjson::Value::Number;
-                    changed = true;
-                }
+                DrawSettingHeading(path);
+                headingShown = true;
             }
-            else changed |= ImGui::InputText("##value", &value.text, flags);
-            modified = !original || original->kind != value.kind || original->text != value.text;
-            if (available >= inputWidth + resetWidth + style.ItemSpacing.x) ImGui::SameLine();
-            if (ResetSettingButton(original, modified))
-            {
-                DiscardDeactivatedInput();
-                if (original) value = *original;
-                else remove = true;
-                changed = true;
-            }
+            hasMatches = true;
+            changed |= DrawConfigField(member.first, name, value, original, editable, false, false, remove);
         }
-        else
-            ImGui::TextWrapped(SMR_TEXT_SETTING_UNSUPPORTED_VALUE, member.first.c_str());
         ImGui::PopID();
         if (remove) it = object.members.erase(it);
         else ++it;
@@ -185,11 +226,9 @@ static bool DrawFileToolbar(ConfigDraft& draft, bool onShip)
     const auto& style = ImGui::GetStyle();
     const float saveWidth = ImGui::CalcTextSize(SMR_TEXT_SETTINGS_SAVE_FILE).x + 2 * style.FramePadding.x;
     const float resetWidth = ImGui::CalcTextSize(SMR_TEXT_SETTINGS_RESET_FILE).x + 2 * style.FramePadding.x;
-    const float statusWidth = ImGui::CalcTextSize(SMR_TEXT_SETTINGS_UNSAVED).x;
     const float available = ImGui::GetContentRegionAvail().x - 2 * style.WindowPadding.x;
     const bool inlineActions = available >= saveWidth + resetWidth + style.ItemSpacing.x;
-    const bool inlineStatus = inlineActions && available >= saveWidth + resetWidth + statusWidth + 2 * style.ItemSpacing.x;
-    const int rows = (inlineActions ? 1 : 2) + (inlineStatus ? 0 : 1);
+    const int rows = inlineActions ? 1 : 2;
     const float height = rows * ImGui::GetFrameHeight() + (rows - 1) * style.ItemSpacing.y + 2 * style.WindowPadding.y;
     bool resetFile = false;
     if (ImGui::BeginChild("Settings toolbar", ImVec2(0, height), ImGuiChildFlags_Borders,
@@ -209,12 +248,6 @@ static bool DrawFileToolbar(ConfigDraft& draft, bool onShip)
         if (inlineActions) ImGui::SameLine();
         resetFile = ShopButton(SMR_TEXT_SETTINGS_RESET_FILE, draft.editable && draft.modified && onShip);
         ImGui::SetItemTooltip(SMR_TEXT_SETTINGS_RESET_FILE_HELP);
-        if (draft.dirty)
-        {
-            if (inlineStatus) ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), SMR_TEXT_SETTINGS_UNSAVED);
-        }
     }
     ImGui::EndChild();
     return resetFile;
@@ -222,31 +255,25 @@ static bool DrawFileToolbar(ConfigDraft& draft, bool onShip)
 
 static void DrawFileStatus(const ConfigDraft& draft, bool onShip)
 {
-    // Messages can wrap or appear after saving without moving the editor beneath them.
-    const float height = 2 * ImGui::GetTextLineHeightWithSpacing();
-    if (ImGui::BeginChild("Settings status", ImVec2(0, height)))
+    if (!draft.error.empty())
     {
-        if (!draft.error.empty())
+        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+        ImGui::TextWrapped("%s", draft.error.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (draft.editable)
+    {
+        if (!onShip) ImGui::TextWrapped(SMR_TEXT_SETTINGS_SHIP_ONLY);
+        char status[384];
+        const auto state = SmrConfigApplyStatus(draft.name, status, sizeof status);
+        if (draft.error.empty() && state != SMR_CONFIG_UNCHANGED)
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-            ImGui::TextWrapped("%s", draft.error.c_str());
-            ImGui::PopStyleColor();
-        }
-        if (draft.editable)
-        {
-            if (!onShip) ImGui::TextWrapped(SMR_TEXT_SETTINGS_SHIP_ONLY);
-            char status[384];
-            const auto state = SmrConfigApplyStatus(draft.name, status, sizeof status);
-            if (state != SMR_CONFIG_UNCHANGED)
-            {
-                const bool warning = state == SMR_CONFIG_FAILED || state == SMR_CONFIG_RESTART;
-                if (warning) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-                ImGui::TextWrapped("%s", status);
-                if (warning) ImGui::PopStyleColor();
-            }
+            const bool warning = state == SMR_CONFIG_FAILED || state == SMR_CONFIG_RESTART;
+            if (warning) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+            ImGui::TextWrapped("%s", status);
+            if (warning) ImGui::PopStyleColor();
         }
     }
-    ImGui::EndChild();
 }
 
 static bool DrawSettingsSearch(std::string& search)
@@ -261,10 +288,44 @@ static bool DrawSettingsSearch(std::string& search)
     return true;
 }
 
-static const char* PickPrice(const hfjson::Value& prices)
+static bool DrawSettingsGroup(ConfigDraft& draft, float width)
+{
+    const auto isGroup = [](const auto& member) { return member.second.kind == hfjson::Value::Object; };
+    const auto selected = std::find_if(draft.values.members.begin(), draft.values.members.end(), [&](const auto& member) {
+        return isGroup(member) && member.first == draft.group;
+    });
+    const bool removed = !draft.group.empty() && selected == draft.values.members.end();
+    if (selected == draft.values.members.end()) draft.group.clear();
+    if (std::none_of(draft.values.members.begin(), draft.values.members.end(), isGroup)) return removed;
+    ImGui::SetNextItemWidth(width);
+    const auto preview = draft.group.empty() ? std::string(SMR_TEXT_SETTINGS_ALL_GROUPS) : SettingName(draft.group);
+    const bool open = ImGui::BeginCombo("##settings-group", preview.c_str());
+    ImGui::SetItemTooltip("%s", SMR_TEXT_SETTINGS_GROUP_HELP);
+    if (!open) return removed;
+    bool changed = false;
+    if (ImGui::Selectable(SMR_TEXT_SETTINGS_ALL_GROUPS, draft.group.empty()) && !draft.group.empty())
+    {
+        draft.group.clear();
+        changed = true;
+    }
+    for (const auto& member : draft.values.members)
+    {
+        if (!isGroup(member)) continue;
+        const auto label = SettingName(member.first) + "###" + member.first;
+        if (ImGui::Selectable(label.c_str(), draft.group == member.first) && draft.group != member.first)
+        {
+            draft.group = member.first;
+            changed = true;
+        }
+    }
+    ImGui::EndCombo();
+    return changed || removed;
+}
+
+static const char* PickPrice(const hfjson::Value& prices, bool editable)
 {
     static ImGuiTextFilter filter;
-    if (!BeginLoadoutPicker(SMR_TEXT_PRICES_ADD_ITEM, "price-picker", SMR_TEXT_PRICES_FIND_ITEM, filter)) return nullptr;
+    if (!BeginLoadoutPicker(SMR_TEXT_PRICES_ADD_ITEM, "price-picker", SMR_TEXT_PRICES_FIND_ITEM, filter, editable)) return nullptr;
     constexpr const char* categories[] = {nullptr, SMR_TEXT_PRICES_PRIMARIES, SMR_TEXT_PRICES_SECONDARIES,
         SMR_TEXT_PRICES_THROWABLES, SMR_TEXT_PRICES_STRATAGEMS};
     std::vector<SmrPriceChoice> choices;
@@ -329,6 +390,8 @@ static void DrawFile(ConfigDraft& draft)
     DrawFileStatus(draft, onShip);
     if (!draft.editable) return;
     const bool equipment = !strcmp(draft.name, kEquipmentFile);
+    const bool upgrades = IsUpgradeSettings(draft.name);
+    const bool structured = equipment || upgrades;
     bool changed = false;
     if (!strcmp(draft.name, "prices.json"))
     {
@@ -336,18 +399,31 @@ static void DrawFile(ConfigDraft& draft)
         const float buttonWidth = ImGui::CalcTextSize(SMR_TEXT_PRICES_ADD_ITEM).x +
             2 * ImGui::GetStyle().FramePadding.x;
         const bool inlineHelp = ImGui::GetContentRegionAvail().x >= helpWidth + buttonWidth + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::BeginDisabled(!onShip);
-        if (const char* key = PickPrice(draft.values))
+        if (const char* key = PickPrice(draft.values, onShip))
         {
             draft.values.At(key) = hfjson::Value::MakeNumber(0, true);
             draft.search = key;
             changed = true;
         }
-        ImGui::EndDisabled();
         if (inlineHelp) ImGui::SameLine();
         ImGui::TextWrapped("%s", SMR_TEXT_PRICES_ADD_HELP);
     }
-    if (!equipment && (DrawSettingsSearch(draft.search) || changed)) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
+    bool filterChanged = false;
+    if (!structured)
+    {
+        const auto& style = ImGui::GetStyle();
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float groupWidth = std::min(UiPixels(210), available * 0.4f);
+        const float clearWidth = ImGui::CalcTextSize(SMR_TEXT_SETTINGS_CLEAR_SEARCH).x + 2 * style.FramePadding.x;
+        const bool groups = std::any_of(draft.values.members.begin(), draft.values.members.end(),
+            [](const auto& member) { return member.second.kind == hfjson::Value::Object; });
+        const bool inlineFilters = groups &&
+            available >= groupWidth + UiPixels(140) + clearWidth + 2 * style.ItemSpacing.x;
+        filterChanged = DrawSettingsGroup(draft, inlineFilters ? groupWidth : -FLT_MIN);
+        if (inlineFilters) ImGui::SameLine();
+        filterChanged |= DrawSettingsSearch(draft.search);
+    }
+    if (filterChanged || changed) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
     std::string_view query = draft.search;
     while (!query.empty() && ImCharIsBlankA(query.front())) query.remove_prefix(1);
     while (!query.empty() && ImCharIsBlankA(query.back())) query.remove_suffix(1);
@@ -356,14 +432,16 @@ static void DrawFile(ConfigDraft& draft)
     {
         if (draft.values.members.empty())
             ImGui::TextWrapped(SMR_TEXT_SETTINGS_EMPTY_FILE);
-        ImGui::BeginDisabled(!onShip);
         bool hasMatches = false;
-        ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, std::min(ImGui::GetStyle().IndentSpacing, UiPixels(10)));
-        changed |= equipment ? DrawEquipmentSettings(draft.values) :
-            DrawSettings(draft.values, &draft.defaults, query, query.empty(), hasMatches);
-        ImGui::PopStyleVar();
-        ImGui::EndDisabled();
-        if (!equipment && !query.empty() && !hasMatches && !draft.values.members.empty())
+        if (equipment) changed |= DrawEquipmentSettings(draft.values, draft.equipment, onShip);
+        else if (upgrades) changed |= DrawUpgradeSettings(draft.name, draft.values, draft.defaults, draft.upgrades, onShip);
+        else
+        {
+            ImGui::BeginDisabled(!onShip);
+            changed |= DrawSettings(draft.values, &draft.defaults, query, {}, draft.group, hasMatches, onShip);
+            ImGui::EndDisabled();
+        }
+        if (!structured && !query.empty() && !hasMatches && !draft.values.members.empty())
             ImGui::TextUnformatted(SMR_TEXT_SETTINGS_SEARCH_NO_MATCH);
     }
     ImGui::EndChild();
@@ -371,6 +449,8 @@ static void DrawFile(ConfigDraft& draft)
     {
         DiscardDeactivatedInput();
         draft.values = draft.defaults;
+        draft.equipment = {};
+        draft.upgrades = {};
     }
     if (changed || resetFile)
     {
@@ -508,7 +588,12 @@ void ConfigFrame(float width, float height)
                 auto& draft = drafts[selectedSection - 3];
                 ImGui::PushID(draft.name);
                 ImGui::SeparatorText(draft.title);
-                ImGui::TextDisabled("%s", draft.name);
+                if (draft.dirty)
+                {
+                    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", SMR_TEXT_SETTINGS_UNSAVED);
+                    ImGui::SetItemTooltip("%s", draft.name);
+                }
+                else ImGui::TextDisabled("%s", draft.name);
                 DrawFile(draft);
                 ImGui::PopID();
             }

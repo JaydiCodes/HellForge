@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include "app.h"
 #include "icons.h"
@@ -12,6 +13,7 @@ namespace editorapp
 {
 extern const HfApi* api;
 extern HfMod* mod;
+extern std::wstring modsFolder;
 extern bool shopOpen;
 enum class MenuScreen { Closed, Home, Exchange, Config, Layout };
 extern MenuScreen menuScreen;
@@ -28,6 +30,7 @@ void BackMenu();
 void CloseCheckout(bool ready = false);
 void ResetConfigDrafts();
 bool ConfigHasUnsavedChanges();
+void DiscardDeactivatedInput();
 bool ConfigExitPending();
 void ConfirmConfigExit();
 void CancelConfigExit();
@@ -107,7 +110,9 @@ private:
 void HoverHighlight(const char* label, bool enabled = true);
 bool ShopButton(const char* label, bool enabled, bool primary = false);
 std::string WrapLabel(std::string text, float width);
-bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter);
+bool CompactSettingsTabs(std::initializer_list<const char*> labels);
+std::string SettingsTabLabel(const char* label, const char* compact, bool useCompact);
+bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter, bool enabled);
 struct TileIcon
 {
     const icons::Icon* mask = nullptr;
@@ -124,6 +129,8 @@ void DrawCurrencyGraphic(size_t currency, ImVec2 min, float side);
 void DrawCurrencyIcon(size_t currency, const char* detail = SMR_TEXT_WALLET_BALANCE_COST);
 void DrawCurrencyAmount(size_t currency, uint64_t amount);
 void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT], bool stacked = false);
+void CheckoutCostValues(uint64_t requisition, bool requisitionReady,
+    const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT]);
 
 enum class CheckoutPanel { Destroyer, Helldiver, Equipment, Stratagems, Purchase };
 extern CheckoutPanel checkoutPanel;

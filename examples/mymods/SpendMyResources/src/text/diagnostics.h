@@ -76,9 +76,15 @@
 #define SMR_TEXT_INVALID_STRATAGEM_PRICE "Invalid stratagem price: %s.%s."
 #define SMR_TEXT_INVALID_STRATAGEM_SETTING "Missing or invalid stratagem setting: %s.%s."
 #define SMR_TEXT_INVALID_STRATAGEM_TIER_PRICE "Missing positive price or unknown setting in stratagem tier: %s."
+#define SMR_TEXT_STEADY_SPREAD_AIM_BOUNDS \
+    "plus.effects.%s.steady_spread.orbital.aim_step_min must not exceed orbital.aim_step_max."
 #define SMR_TEXT_FOLLOWUP_DISTANCE_BOUNDS \
     "super.eagle_follow_up_distance_min must not exceed eagle_follow_up_distance_max."
 #define SMR_TEXT_FOLLOWUP_ANGLE_BOUNDS \
     "super.eagle_follow_up_angle_min_degrees must not exceed eagle_follow_up_angle_max_degrees."
+#define SMR_TEXT_FOLLOWUP_OPTION_DISTANCE_BOUNDS \
+    "super.effects.%s.follow_up_run.distance_min must not exceed distance_max."
+#define SMR_TEXT_FOLLOWUP_OPTION_ANGLE_BOUNDS \
+    "super.effects.%s.follow_up_run.angle_min_degrees must not exceed angle_max_degrees."
 #define SMR_TEXT_EXPECTED_MODDED_CONTENT "Expected a modded-content object: %s"
 #define SMR_TEXT_INVALID_MODDED_CONTENT "Invalid modded-content category or value."

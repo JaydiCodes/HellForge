@@ -1,5 +1,5 @@
 /* Build 25480438: 0x189C250 queries this button before validating slots or changing readiness.
- * The local loadout card is [[game + 0x347CE38] + 0xB0] + 0x53A78; Ready is at card + 0x28B0.
+ * The local loadout card is on the briefing screen; Ready is at card + 0x28B0.
  * Only intercept that widget, never the other buttons using the shared input function. */
 enum {
     READY_INPUT = 0x1891850,
@@ -8,6 +8,20 @@ enum {
 
 static HfMod* ready_mod;
 static int (*ready_input_original)(uintptr_t button, uintptr_t input);
+static const BriefingLayout* reported_ready_layout;
+
+static void PauseReadyLayout(HfMod* mod)
+{
+    AcquireSRWLockExclusive(&shop_lock);
+    LONG gate = CheckoutGate();
+    inventory_ready = exchange_ready = upgrade_funds_ready = checkout_valid = 0;
+    exchange.pending = 0;
+    charge.state = CHARGE_IDLE;
+    ReleaseSRWLockExclusive(&shop_lock);
+    /* Preserve an open review so the player can retry after the layout is available again. */
+    if (gate != CHECKOUT_OPEN && gate != CHECKOUT_REQUESTED) SmrFinishCheckout(0);
+    ShopMessage(mod, SMR_TEXT_READY_LAYOUT_UNAVAILABLE);
+}
 
 static int ReadReadyLoadout(HfMod* mod, uintptr_t card, SmrItemSet* selected)
 {
@@ -61,35 +75,57 @@ static int ReadyInput(uintptr_t button, uintptr_t input)
         return activated;
     }
     uintptr_t screen = Pointer(api, menu + READY_SCREEN);
-    if (!screen || button != screen + READY_CARD + READY_BUTTON) return activated;
+    if (!screen) return activated;
+    const BriefingLayout* layout = FindBriefingLayout(ready_mod, game_base);
+    if (!layout)
+    {
+        LONG gate = CheckoutGate();
+        PauseReadyLayout(ready_mod);
+        return gate == CHECKOUT_RESUME ? 0 : activated;
+    }
+    uintptr_t card = screen + layout->card_offset;
+    if (button != card + READY_BUTTON) return activated;
     if (InterlockedCompareExchange(&checkout_gate, CHECKOUT_IDLE, CHECKOUT_RESUME) == CHECKOUT_RESUME)
         /* Re-enter the normal Ready path once; the game still checks missing stratagem slots. */
-        return ResumeReady(ready_mod, screen + READY_CARD);
+        return ResumeReady(ready_mod, card);
     if (activated != 1) return activated;
     if (CheckoutGate() == CHECKOUT_IDLE)
-        RequestCheckout(ready_mod, screen + READY_CARD);
+        RequestCheckout(ready_mod, card);
     return 0;
 }
 
 static int InstallReadyGate(HfMod* mod)
 {
     const HfApi* api = HF_API(mod);
+    const BriefingLayout* layout = FindBriefingLayout(mod, game_base);
+    if (!layout)
+    {
+        reported_ready_layout = NULL;
+        PauseReadyLayout(mod);
+        return 0;
+    }
+    if (layout != reported_ready_layout)
+    {
+        api->log(mod, "Briefing layout verified: %s (card offset 0x%llX).",
+            layout->name, (unsigned long long)layout->card_offset);
+        reported_ready_layout = layout;
+    }
     if (ready_input_original) return 1;
     if (!api->hook ||
         !api->code_matches(game_base + READY_INPUT,
             "40 53 48 83 EC 20 83 B9 84 2F 00 00 01 48 8B DA 4C 8B D9 0F 84 A7 00 00 00") ||
         !api->code_matches(game_base + 0x189C27F,
-            "48 81 C1 B0 28 00 00 E8 C5 55 FF FF 83 F8 01") ||
-        !api->code_matches(game_base + 0x146DA08,
-            "48 8D 8B 78 3A 05 00 49 8B D7 E8 39 E8 42 00"))
+            "48 81 C1 B0 28 00 00 E8 C5 55 FF FF 83 F8 01"))
     {
-        ShopMessage(mod, SMR_TEXT_READY_BUILD_UNAVAILABLE);
+        StopShop(mod, SMR_TEXT_READY_BUILD_UNAVAILABLE);
+        SmrFinishCheckout(0);
         return 0;
     }
     ready_mod = mod;
     if (api->hook(mod, game_base + READY_INPUT, (void*)ReadyInput, (void**)&ready_input_original))
     {
-        ShopMessage(mod, SMR_TEXT_READY_CHECK_UNAVAILABLE);
+        StopShop(mod, SMR_TEXT_READY_CHECK_UNAVAILABLE);
+        SmrFinishCheckout(0);
         return 0;
     }
     api->log(mod, "Ready access check installed (local loadout Ready input only).");

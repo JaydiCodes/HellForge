@@ -5,6 +5,8 @@
  * Game and mod catalogue names still come from their catalogues. */
 
 #define SMR_TEXT_WALLET_BALANCE_COST "wallet balance / cost"
+#define SMR_TEXT_COST_WALLET_BALANCE "cost / wallet balance"
+#define SMR_TEXT_BALANCE_UNAVAILABLE "unavailable"
 #define SMR_TEXT_EXTRA_STRATAGEM_FORMAT "Extra stratagem: %s"
 #define SMR_TEXT_COST "Cost:"
 #define SMR_TEXT_PROCESSING "Processing..."

@@ -1,21 +1,21 @@
 TODO:
 - Release new version
-- New UI in F2 - F3 menu combination:
+- New UI options in F2 menu combination:
   - Pre select upgrade paths as a tab
-  - Medal buff purchase and info screen as a tab
+    - Upgrade loadouts?
   - General information on mod as a tab
-  - Medals (Needs new UI above)
-  - If you die, you lose 10 medals
-  - If you abandon a mission, you lose 15 medals
-  - If you "fail" mission, you lose 20 medals
-  - Give (medal amount / 10)% discount on final purchase amounts
-    - This should be configurable
-  - Allows access to items based on amount of medals
-    - This should be configurable
-  - "Buffs" based on medal amount (stacking)
-    - 50: 1 Free blue strat (config):
-    - 125: 1 Free green strat (config):
-    - 250: SEAF reinforcement called from your destroyer to your location every 5 minutes
+  - Medal buff purchase and info screen as a tab
+    - If you die, you lose 10 medals
+    - If you abandon a mission, you lose 15 medals
+    - If you "fail" mission, you lose 20 medals
+    - Give (medal amount / 10)% discount on final purchase amounts
+      - This should be configurable
+    - Allows access to items based on amount of medals
+      - This should be configurable
+    - "Buffs" based on medal amount (stacking)
+      - 50: 1 Free blue strat (config):
+      - 125: 1 Free green strat (config):
+      - 250: SEAF reinforcement called from your destroyer to your location every 5 minutes
 - Extra mission rewards
   - Samples rewarded for (Dont need to extract)
     - Extract samples
@@ -33,20 +33,30 @@ TODO:
 - Try to use NoesisGUI?
 
 - **Upgrades**
-	- Orbital Gatling
-  	- Super
-    	- Steady spread
-      	- remove aim step
-      	- 20% increase in shell area
-    	- Targeting - Chaff
-      	- Can we make this strat target enemies during its duration, prioritizing smaller enemies first
-    	- Targeting - Heavies
-      	- Can we make this strat target enemies during its duration, prioritizing larger enemies first
-	- Jump pack
-  	- Elite
-    	- faster cooldown, less range
-    	- increased range, longer cooldown
-  	- Super
-    	- Assault Pack
-      	- Shorter quick burst dash jump
-      	- 5 second cooldown
+- Destroyer Upgrade
+  - Overwatch
+    - No orbital strategems available
+    - All equiped strategems have a +66% increased cooldown
+    - Your destroyer will use any 4 pre-configured (chosen in the upgrade menu) orbitals to actively support your helldiver, calling down strikes automatically.
+    - Some orbitals change when chosen as support orbitals
+      - 380mm: Becomes a single round salvo with some deviation
+      - 120mm: 4 quick shots single salvo in an area
+      - Napalm barrage: Same as 120mm
+      - Orbital laser: Same behavior, but only a 20% running time
+      - These chosen orbitals have a 40 second cooldown
+      - Enemies and structures are searched within 100m
+      - Only OPS can target structures
+- Orbital Gatling
+	- Super
+  	- Targeting - Chaff
+    	- Can we make this strat target enemies during its duration, prioritizing smaller enemies first
+  	- Targeting - Heavies
+    	- Can we make this strat target enemies during its duration, prioritizing larger enemies first
+- Jump pack
+	- Elite
+  	- 25% faster cooldown, 25% less range
+  	- 25% increased range, 25% longer cooldown
+	- Super
+  	- Assault Pack
+    	- Shorter quick burst dash jump
+    	- 5 second cooldown

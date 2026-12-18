@@ -4,6 +4,9 @@
  * Compile this entry point, not the included implementation files separately. */
 #include "gameplay/game_inventory.c"
 #include "currency/wallet_runtime.c"
+#include "compat/mods.c"
+#include "compat/briefing_layout.c"
+#include "compat/player_layout.c"
 #include "gameplay/loadout.c"
 #include "gameplay/kill_rewards.c"
 #include "gameplay/extra_slot.c"

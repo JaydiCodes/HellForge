@@ -25,8 +25,10 @@ static double modded_extra_cooldown = 100;
 static unsigned modded_extra_requests;
 static char modded_extra_title[] = "Custom Sentry";
 static uint32_t game_state = HF_STATE_SHIP;
-static int local_ready = 1, pins_match = 1, remove_failed;
+static int local_ready = 1, pins_match = 1, remove_failed, game_module_missing;
 static int relocated_remove_pin, relocated_sort_pin;
+static int compatibility_mod_present, compatibility_mod_loaded, switch_layout_on_state;
+static const char* compatibility_mod_id = "cowboybingus.complex-operations";
 static int wallet_exists, wallet_refused, wallet_writes;
 static SmrWallet stored_wallet;
 #define saved_currency (stored_wallet.amount)
@@ -35,18 +37,22 @@ static int prices_refused, subscription_calls, config_file_checks;
 static HfEventCallback entities_ready_callback;
 static HfStratagemListener stratagem_callback;
 static int input_result = 1, hook_refused;
-static uintptr_t last_button, last_input, unreadable_at;
+static uintptr_t last_button, last_input, unreadable_at, shadow_player_pin;
 static int add_failed, add_calls;
 static uint32_t session_role, refused_type;
 static double orbital_cooldown = 100, barrage_cooldown = 50, support_cooldown = 80, resupply_cooldown = 160;
 static double gatling_cooldown = 50;
 static double eagle_cooldown = 8, second_eagle_cooldown = 10, eagle_call_in = 3, second_eagle_call_in = 4;
+static double strafing_cooldown = 8, strafing_call_in = 3, strafing_uses = 3;
 static double sentry_cooldown = 90, rearm_cooldown = 120, sentry_uses = 4, support_uses = 3;
 static double eagle_uses = 3, second_eagle_uses = 2;
 static unsigned starting_uses_writes;
 static const HfField* refused_field;
 static int live_sets;
-static int stim_limb_refused_logs, stim_limb_unavailable_logs;
+static uint32_t equipment_live_flags;
+static int stim_limb_refused_logs, stim_limb_unavailable_logs, player_layout_unavailable_logs;
+
+static void SetBriefingSignature(int relocated);
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 static size_t PriceIndex(const char* name)
@@ -58,9 +64,20 @@ static size_t PriceIndex(const char* name)
 }
 
 static int Read(uintptr_t at, void* out, size_t size) { if (!at || at == unreadable_at) return 1; memcpy(out, (const void*)at, size); return 0; }
-static uintptr_t Base(const char* name, size_t* size) { return !strcmp(name, "game.dll") ? (uintptr_t)image : 0; }
+static uintptr_t Base(const char* name, size_t* size)
+{
+    return !game_module_missing && !strcmp(name, "game.dll") ? (uintptr_t)image : 0;
+}
 static const char* Build(void) { return "25480438"; }
-static uint32_t State(HfMod* unused) { return game_state; }
+static uint32_t State(HfMod* unused)
+{
+    if (switch_layout_on_state)
+    {
+        switch_layout_on_state = 0;
+        SetBriefingSignature(1);
+    }
+    return game_state;
+}
 static void Session(HfMod* unused, HfSession* out) { out->role = session_role; }
 static double* Cooldown(uint32_t type)
 {
@@ -73,6 +90,7 @@ static double* Cooldown(uint32_t type)
         case HF_STRATAGEM_RESUPPLY: return &resupply_cooldown;
         case HF_STRATAGEM_EAGLE_AIRSTRIKE: return &eagle_cooldown;
         case HF_STRATAGEM_EAGLE_500KG_BOMB: return &second_eagle_cooldown;
+        case HF_STRATAGEM_EAGLE_STRAFING_RUN: return &strafing_cooldown;
         case HF_STRATAGEM_AG16_GATLING_SENTRY: return &sentry_cooldown;
         case HF_STRATAGEM_EAGLE_REARM: return &rearm_cooldown;
         case TEST_MODDED_EXTRA: return &modded_extra_cooldown;
@@ -127,6 +145,10 @@ static double HelldiverBase(const HelldiverValue* key)
     if (key->field == &kGatlingInterval) return 0.5;
     if (key->field == &kGatlingRandomInterval) return 0.25;
     if (key->field == &kGatlingSalvos) return 6;
+    if (key->field == &kGatlingAimMin) return 3;
+    if (key->field == &kGatlingAimMax) return 5;
+    if (key->field == &kGatlingSalvoScatter) return 6;
+    if (key->field == &kGatlingScatter) return 8;
     return 10;
 }
 static HelldiverValue* HelldiverFixtureValue(int stat, uint64_t target, const HfField* field, int64_t record, uint32_t offset)
@@ -151,7 +173,7 @@ static int GetStat(HfMod* unused, const HfStat* stat, HfLiveValue* out)
 {
     CHECK(!strcmp(stat->kind, "EntityDelta") && stat->type == HF_TYPE_U32);
     out->now.number = HelldiverFixtureValue(1, stat->resource, NULL, stat->record, stat->offset)->now;
-    return HF_APPLIES_RESPAWN;
+    return 1;
 }
 static int SetStat(HfMod* unused, const HfStat* stat, const HfValue* value, uint32_t flags)
 {
@@ -171,7 +193,7 @@ static int EquipmentFixtureField(HfRef target, const HfField* field)
     return !strcmp(field->component, "DamageInfo") || !strcmp(field->component, "ExplosionSettings") ||
         !strcmp(field->component, "ProjectileSettings") ||
         (target == HF_ENTITY_SG8S_SLUGGER && (!strcmp(field->component, "WeaponRoundsComponentData") ||
-            !strcmp(field->component, "ProjectileWeaponComponentData")));
+            !strcmp(field->component, "ProjectileWeaponComponentData") || !strcmp(field->component, "WeaponDataComponentData")));
 }
 static HelldiverValue* EquipmentValue(HfRef target, uint32_t offset)
 {
@@ -182,7 +204,8 @@ static int StratagemFixtureField(const HfField* field)
     return field == &kSentryCapacity || field == &kPayloadHealth || field == &kLaserDuration ||
         field == &kLaserTracking || field == &kPatriotProjectile || field == &kPatriotFireRate ||
         field == &kPatriotCapacity || field == &kGatlingInterval || field == &kGatlingRandomInterval ||
-        field == &kGatlingSalvos;
+        field == &kGatlingSalvos || field == &kGatlingAimMin || field == &kGatlingAimMax ||
+        field == &kGatlingSalvoScatter || field == &kGatlingScatter;
 }
 static int GetLive(HfMod* mod, HfRef type, const HfField* field, HfLiveValue* out)
 {
@@ -209,14 +232,18 @@ static int GetLive(HfMod* mod, HfRef type, const HfField* field, HfLiveValue* ou
     else if (field == &kDelivery)
         out->now.number = cooldown == &orbital_cooldown ? DELIVERY_ORBITAL :
             (cooldown == &barrage_cooldown || cooldown == &gatling_cooldown) ? DELIVERY_BARRAGE :
-            (cooldown == &eagle_cooldown || cooldown == &second_eagle_cooldown) ? DELIVERY_EAGLE : 2;
+            (cooldown == &eagle_cooldown || cooldown == &second_eagle_cooldown ||
+                cooldown == &strafing_cooldown) ? DELIVERY_EAGLE : 2;
     else if (field == &kHudType)
         out->now.number = cooldown == &support_cooldown ? HUD_SUPPORT :
             cooldown == &sentry_cooldown ? HUD_DEFENSIVE : 0;
-    else if (field == &kCallIn) out->now.number = cooldown == &eagle_cooldown ? eagle_call_in : second_eagle_call_in;
+    else if (field == &kCallIn)
+        out->now.number = cooldown == &eagle_cooldown ? eagle_call_in :
+            cooldown == &strafing_cooldown ? strafing_call_in : second_eagle_call_in;
     else if (field == &kUses)
         out->now.number = cooldown == &sentry_cooldown ? sentry_uses : cooldown == &eagle_cooldown ? eagle_uses :
-            cooldown == &second_eagle_cooldown ? second_eagle_uses : support_uses;
+            cooldown == &second_eagle_cooldown ? second_eagle_uses :
+            cooldown == &strafing_cooldown ? strafing_uses : support_uses;
     else return 0;
     return field == &kUses ? HF_APPLIES_MISSION : HF_APPLIES_NOW;
 }
@@ -234,6 +261,7 @@ static int SetLive(HfMod* mod, HfRef type, const HfField* field, const HfValue* 
     {
         if (value && field == refused_field) return 0;
         CHECK(!value || value->type == field->type);
+        equipment_live_flags = flags;
         HelldiverValue* v = EquipmentValue(type, field->offset);
         v->now = value ? value->number : HelldiverBase(v);
         return HF_APPLIES_NOW;
@@ -257,12 +285,15 @@ static int SetLive(HfMod* mod, HfRef type, const HfField* field, const HfValue* 
         *cooldown = value ? value->number : cooldown == &orbital_cooldown || cooldown == &modded_extra_cooldown ? 100 :
             (cooldown == &barrage_cooldown || cooldown == &gatling_cooldown) ? 50 :
             cooldown == &support_cooldown ? 80 : cooldown == &sentry_cooldown ? 90 :
-            cooldown == &eagle_cooldown ? 8 : cooldown == &second_eagle_cooldown ? 10 : 120;
+            (cooldown == &eagle_cooldown || cooldown == &strafing_cooldown) ? 8 :
+            cooldown == &second_eagle_cooldown ? 10 : 120;
     else if (field == &kCallIn && cooldown == &eagle_cooldown) eagle_call_in = value ? value->number : 3;
+    else if (field == &kCallIn && cooldown == &strafing_cooldown) strafing_call_in = value ? value->number : 3;
     else if (field == &kCallIn && cooldown == &second_eagle_cooldown) second_eagle_call_in = value ? value->number : 4;
     else if (field == &kUses && cooldown == &sentry_cooldown) sentry_uses = value ? value->number : 4;
     else if (field == &kUses && cooldown == &support_cooldown) support_uses = value ? value->number : 3;
     else if (field == &kUses && cooldown == &eagle_cooldown) eagle_uses = value ? value->number : 3;
+    else if (field == &kUses && cooldown == &strafing_cooldown) strafing_uses = value ? value->number : 3;
     else if (field == &kUses && cooldown == &second_eagle_cooldown) second_eagle_uses = value ? value->number : 2;
     else CHECK(0 && "Unexpected edit");
     live_sets += value != NULL;
@@ -271,12 +302,53 @@ static int SetLive(HfMod* mod, HfRef type, const HfField* field, const HfValue* 
 static int Matches(uintptr_t at, const char* pin)
 {
     if (!pins_match) return 0;
+    if (at == shadow_player_pin) return 1;
+    int player_witness = 0;
+    for (size_t i = 0; i < sizeof kPlayerWitnesses / sizeof kPlayerWitnesses[0]; ++i)
+        player_witness |= at == (uintptr_t)image + kPlayerWitnesses[i].rva;
+    if (at == (uintptr_t)image + BRIEFING_CARD_CHECK || player_witness)
+    {
+        const unsigned char* bytes = (const unsigned char*)at;
+        for (size_t i = 0; *pin; ++i)
+        {
+            unsigned expected;
+            if (sscanf(pin, "%2x", &expected) != 1 || bytes[i] != expected) return 0;
+            pin += 2;
+            if (*pin == ' ') ++pin;
+            else if (*pin) return 0;
+        }
+        return 1;
+    }
     if (at == (uintptr_t)image + 0x136F5E0)
         return (strstr(pin, "F0 2D DA 04") != NULL) == relocated_remove_pin;
     if (at == (uintptr_t)image + 0x136E6C1)
         return (strstr(pin, "F0 2D DA 04") != NULL) == relocated_sort_pin;
     return 1;
 }
+
+static int Mods(HfMod* unused, uint32_t index, HfModInfo* out)
+{
+    if (index == 0)
+    {
+        *out = (HfModInfo){sizeof *out, HF_MOD_CODE, "fixture.unrelated", "", "", 1};
+        return 1;
+    }
+    if (index != 1 || !compatibility_mod_present) return 0;
+    *out = (HfModInfo){sizeof *out, HF_MOD_CODE, compatibility_mod_id, "", "", compatibility_mod_loaded};
+    return 1;
+}
+
+static void SetBriefingSignature(int relocated)
+{
+    static const unsigned char original[] = {
+        0x48, 0x8D, 0x8B, 0x78, 0x3A, 0x05, 0x00, 0x49, 0x8B, 0xD7, 0xE8, 0x39, 0xE8, 0x42, 0x00
+    };
+    static const unsigned char moved[] = {
+        0x48, 0x8D, 0x8B, 0xA8, 0x89, 0x27, 0x00, 0x49, 0x8B, 0xD7, 0xE8, 0x39, 0xE8, 0x42, 0x00
+    };
+    memcpy(image + BRIEFING_CARD_CHECK, relocated ? moved : original, sizeof original);
+}
+
 static unsigned char health_manager[0x1100], *health_manager_pointer = health_manager;
 static uintptr_t Global(HfMod* unused, const char* name)
 {
@@ -337,7 +409,7 @@ static int PickerShowsImage(const unsigned char* element, uint64_t expected, flo
         !memcmp(element + 0x44, &opacity, sizeof opacity);
 }
 static HfFn_SendMissionEndTelemetry telemetry_detour;
-static int telemetry_sent;
+static int telemetry_sent, telemetry_hook_refused, telemetry_fallback_logs;
 static void SendTelemetry(uint64_t player, const uint8_t* outcome, uint8_t r8, uint8_t r9) { ++telemetry_sent; }
 static int Hook(HfMod* unused, uintptr_t target, void* detour, void** original)
 {
@@ -349,6 +421,7 @@ static int Hook(HfMod* unused, uintptr_t target, void* detour, void** original)
     }
     if (target == (uintptr_t)image + MISSION_END_TELEMETRY)
     {
+        if (telemetry_hook_refused) return 1;
         telemetry_detour = (HfFn_SendMissionEndTelemetry)detour;
         *original = (void*)SendTelemetry;
         return 0;
@@ -365,6 +438,10 @@ static void Log(HfMod* unused, const char* format, ...)
 {
     if (!strcmp(format, "Auto-stim: limb %u healing refused.")) ++stim_limb_refused_logs;
     if (!strcmp(format, "Auto-stim: limb healing unavailable.")) ++stim_limb_unavailable_logs;
+    if (!strcmp(format, "Player manager layout unavailable: instruction signatures or required mod do not match."))
+        ++player_layout_unavailable_logs;
+    if (strstr(format, "SendMissionEndTelemetry") && strstr(format, "reduction") && strstr(format, "full"))
+        ++telemetry_fallback_logs;
     va_list arguments;
     va_start(arguments, format);
     vprintf(format, arguments);
@@ -628,6 +705,60 @@ static void WaitFor(int state)
 }
 static void Put32(unsigned char* at, uint32_t value) { memcpy(at, &value, 4); }
 static void PutPointer(unsigned offset, void* pointer) { memcpy(image + offset, &pointer, sizeof pointer); }
+
+static void SetPlayerSignatures(int relocated)
+{
+    static const struct { unsigned rva; const char* bytes; } fixture[] = {
+        {0x5409CA, "48 6B C2 38 0F 57 C0 0F 11 84 18 C8 02 00 00"},
+        {0x62C72B, "45 85 D2 74 17 4C 8D 89 C8 02 00 00"},
+        {0x6094D7, "48 6B C2 38 42 83 BC 20 E0 02 00 00"},
+        {0x5408F3, "4C 89 94 18 E0 02 00 00"},
+        {0x54086A, "41 8D 40 01 83 F8 04"},
+        {0x54093A, "FF C0 83 F8 04"},
+        {0x60CA9A, "FF C0 83 F8 04"},
+        {0x60CBB7, "41 8D 40 01 83 F8 04"},
+        {0x62C721, "41 8B C0 44 8B 91 84 00 00 00"},
+        {0x54094C, "80 3A 00 8B 83 84 00 00 00"},
+        {0xACC622, "41 3B 86 84 00 00 00"},
+        {0x62C751, "48 8B 8C C1 E8 00 00 00"},
+        {0x5408FB, "48 89 94 CB E8 00 00 00"},
+        {0xACC638, "49 8B 84 C6 E8 00 00 00"},
+        {0xACC665, "48 C1 E0 05 4D 03 E6 42 8B 94 30 A8 03 00 00"}
+    };
+    for (size_t i = 0; i < sizeof fixture / sizeof fixture[0]; ++i)
+    {
+        const char* bytes = fixture[i].bytes;
+        size_t at = fixture[i].rva;
+        while (*bytes)
+        {
+            unsigned value;
+            CHECK(sscanf(bytes, "%2x", &value) == 1);
+            image[at++] = (uint8_t)value;
+            bytes += 2;
+            if (*bytes == ' ') ++bytes;
+            else CHECK(!*bytes);
+        }
+    }
+    if (relocated)
+    {
+        Put32(image + 0x5409D5, 0x878);
+        Put32(image + 0x62C733, 0x878);
+        Put32(image + 0x6094DF, 0x890);
+        Put32(image + 0x5408F7, 0x890);
+        image[0x540870] = image[0x54093E] = image[0x60CA9E] = image[0x60CBBD] = 8;
+    }
+}
+
+static void SetFollowupPlayer(uint8_t* players, uint32_t peer_offset, uint32_t index, uint64_t peer,
+    uint8_t* descriptor, uint32_t player, uint32_t network)
+{
+    Put32(descriptor + 8, player);
+    const uintptr_t address = (uintptr_t)descriptor;
+    memcpy(players + PLAYER_SLOT_DESCRIPTOR + index * sizeof address, &address, sizeof address);
+    memcpy(players + peer_offset + index * PLAYER_SLOT_PEER_STRIDE, &peer, sizeof peer);
+    Put32(players + PLAYER_SLOT_AVATAR_NETWORK + index * PLAYER_SLOT_AVATAR_STRIDE, network);
+}
+
 static uintptr_t picker_refused_write;
 static int WriteU32If(HfMod* unused, uintptr_t at, uint32_t expected, uint32_t value)
 {
@@ -642,6 +773,7 @@ static uint32_t NativeStartingUses(uintptr_t customization, uint64_t peer, uint3
 {
     CHECK(customization == (uintptr_t)manager && peer == local.peer && !flag);
     if (type == HF_STRATAGEM_EAGLE_AIRSTRIKE) return (uint32_t)eagle_uses + 1;
+    if (type == HF_STRATAGEM_EAGLE_STRAFING_RUN) return (uint32_t)strafing_uses + 1;
     CHECK(type == HF_STRATAGEM_EAGLE_500KG_BOMB);
     return (uint32_t)second_eagle_uses;
 }
@@ -790,11 +922,146 @@ static void TestReadyGate(void)
     CHECK(!InstallReadyGate(&mod) && !ready_input_original);
     pins_match = 1;
     hook_refused = 1;
-    CHECK(!InstallReadyGate(&mod) && !ready_input_original);
+    CHECK(!InstallReadyGate(&mod) && !ready_input_original && shop_failed);
+    shop_failed = 0;
     hook_refused = 0;
     CHECK(InstallReadyGate(&mod));
     puts("PASS Ready gate: unpurchased selections blocked; purchased, other-player and unrelated inputs preserved");
     Pick(HF_ITEM_AR23_LIBERATOR, 0);
+    Tick();
+}
+
+static void TestBriefingCompatibility(void)
+{
+    enum { COMPLEX_CARD = 0x2789A8 };
+    size_t silo = PriceIndex("MS-11 Solo Silo");
+    unsigned char* screen = calloc(1, COMPLEX_CARD + READY_PEER + sizeof(uint64_t));
+    CHECK(screen);
+    unsigned char* original = screen + READY_CARD;
+    unsigned char* moved = screen + COMPLEX_CARD;
+    unsigned char moved_loadout[STRATAGEM_COUNT + sizeof(uint32_t)] = {0};
+    unsigned char* original_selection = history + LOADOUT;
+    unsigned char* moved_selection = moved_loadout;
+    memcpy(original + READY_SELECTION, &original_selection, sizeof original_selection);
+    memcpy(moved + READY_SELECTION, &moved_selection, sizeof moved_selection);
+    memcpy(original + READY_PEER, &local.peer, sizeof local.peer);
+    memcpy(moved + READY_PEER, &local.peer, sizeof local.peer);
+    uintptr_t screen_pointer = (uintptr_t)screen;
+    memcpy(picker_menu + READY_SCREEN, &screen_pointer, sizeof screen_pointer);
+    uintptr_t original_button = (uintptr_t)original + READY_BUTTON, moved_button = (uintptr_t)moved + READY_BUTTON;
+    Put32(moved_loadout, HF_ITEM_AR23_LIBERATOR);
+
+    compatibility_mod_present = compatibility_mod_loaded = 1;
+    SetBriefingSignature(0);
+    Pick(HF_ITEM_R36_ERUPTOR, HF_STRATAGEM_MS11_SOLO_SILO);
+    Tick();
+    wallet_writes = 0;
+    SmrLoadoutQuote quote;
+    CHECK(SmrQuoteLoadout(&mod, &quote) && quote.total == 2750 && quote.balance_ready && quote.balance == 5000);
+
+    SetBriefingSignature(1);
+    compatibility_mod_present = 0;
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+    compatibility_mod_present = 1;
+    compatibility_mod_loaded = 0;
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+    Tick();
+    unsigned balance;
+    CHECK(!SmrBalance(&balance) && !shop_failed);
+    compatibility_mod_loaded = 1;
+    compatibility_mod_id = "fixture.unrelated";
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+    compatibility_mod_id = NULL;
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+    compatibility_mod_id = "cowboybingus.complex-operations";
+    api.mods = NULL;
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+    api.mods = Mods;
+    uint32_t api_size = api.size;
+    api.size = offsetof(HfApi, mods);
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+    api.size = api_size;
+    Tick();
+    CHECK(SmrBalance(&balance) && balance == 5000);
+    CHECK(SmrQuoteLoadout(&mod, &quote) && quote.total == 0);
+
+    uint64_t other = local.peer + 1;
+    memcpy(moved + READY_PEER, &other, sizeof other);
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+    CHECK(!ReadyInput(moved_button, 1234) && !SmrTakeCheckoutRequest());
+    memcpy(moved + READY_PEER, &local.peer, sizeof local.peer);
+    CHECK(ReadyInput(original_button, 1234) == 1);
+    CHECK(!ReadyInput(moved_button, 1234) && SmrTakeCheckoutRequest());
+    CHECK(SmrConfirmCheckout(&mod, SMR_CHECKOUT_CONTINUE));
+    SmrFinishCheckout(1);
+    CHECK(ReadyInput(moved_button, 1234) == 1 && CheckoutGate() == CHECKOUT_IDLE);
+
+    SetBriefingSignature(0);
+    Tick();
+    CHECK(!ReadyInput(original_button, 1234) && SmrTakeCheckoutRequest());
+    unsigned total;
+    int pending;
+    CHECK(GearCheckout(&total, &pending) && total == 2750 && !pending);
+    CHECK(BuyCheckout() && charge.state == CHARGE_QUEUED);
+    SetBriefingSignature(1);
+    Tick();
+    CHECK(charge.state == CHARGE_IDLE && !shop_failed && !access[0] && !access[silo] &&
+        !wallet_writes && Amount(REQUISITION) == 5000);
+    SmrFinishCheckout(0);
+
+    Put32(moved_loadout, HF_ITEM_R36_ERUPTOR);
+    Put32(moved_loadout + STRATAGEM_COUNT, 1);
+    Put32(moved_loadout + STRATAGEM_SLOTS, HF_STRATAGEM_MS11_SOLO_SILO);
+    SetBriefingSignature(0);
+    Tick();
+    CHECK(!ReadyInput(original_button, 1234) && SmrTakeCheckoutRequest());
+    CHECK(BuyCheckout());
+    switch_layout_on_state = 1;
+    ProcessPurchase(&mod, (uintptr_t)manager, 1, 5000, CHARGE_QUEUED);
+    CHECK(!switch_layout_on_state && charge.state == CHARGE_IDLE && !wallet_writes &&
+        Amount(REQUISITION) == 5000 && !access[0] && !access[silo]);
+    SmrFinishCheckout(0);
+
+    Tick();
+    CHECK(!ReadyInput(moved_button, 1234) && SmrTakeCheckoutRequest());
+    CHECK(BuyCheckout());
+    image[BRIEFING_CARD_CHECK + 14] ^= 1;
+    Tick();
+    CHECK(!shop_failed && !SmrBalance(&balance) && charge.state == CHARGE_IDLE &&
+        CheckoutGate() == CHECKOUT_OPEN && !wallet_writes && Amount(REQUISITION) == 5000);
+    CHECK(!SmrQuoteLoadout(&mod, &quote));
+
+    SetBriefingSignature(1);
+    Tick();
+    CHECK(SmrBalance(&balance) && balance == 5000);
+    CHECK(SmrQuoteLoadout(&mod, &quote) && quote.total == 2750);
+    CHECK(GearCheckout(&total, &pending) && total == 2750 && !pending);
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(access[0] && access[silo] && saved_wallet == 2250 && Amount(REQUISITION) == 2250 &&
+        wallet_writes == 1 && SmrCheckoutComplete());
+    SmrFinishCheckout(1);
+    image[BRIEFING_CARD_CHECK + 14] ^= 1;
+    CHECK(!ReadyInput(moved_button, 1234) && CheckoutGate() == CHECKOUT_IDLE && !SmrBalance(&balance));
+    SetBriefingSignature(1);
+    Tick();
+    CHECK(!ReadyInput(moved_button, 1234) && SmrTakeCheckoutRequest());
+    CHECK(SmrConfirmCheckout(&mod, SMR_CHECKOUT_CONTINUE));
+    SmrFinishCheckout(1);
+    CHECK(ReadyInput(moved_button, 1234) == 1 && CheckoutGate() == CHECKOUT_IDLE && wallet_writes == 1);
+
+    access[0] = access[silo] = 0;
+    SmrFinishCheckout(0);
+    SetBriefingSignature(0);
+    compatibility_mod_present = compatibility_mod_loaded = 0;
+    screen_pointer = (uintptr_t)picker_screen;
+    memcpy(picker_menu + READY_SCREEN, &screen_pointer, sizeof screen_pointer);
+    SetAmount(REQUISITION, 5000);
+    Pick(HF_ITEM_AR23_LIBERATOR, 0);
+    Tick();
+    wallet_writes = 0;
+    free(screen);
+    puts("PASS briefing compatibility: verified layouts, mod identity, late changes and safe checkout recovery");
 }
 
 static void TestLoadoutRefresh(void)
@@ -1816,6 +2083,85 @@ static void TestEquipmentSlots(void)
     puts("PASS equipment slots: weapon upgrades only, throwable access unchanged, and matched deployment and expiry.");
 }
 
+static unsigned imported_package_calls;
+static int LoadImportedPackage(HfMod* unused, uint64_t package)
+{
+    CHECK((imported_package_calls == 0 && package == 101) || (imported_package_calls == 1 && package == 202));
+    ++imported_package_calls;
+    return HF_PACKAGE_RESIDENT;
+}
+
+static void TestImportedEquipment(void)
+{
+    EquipmentEdit edits[2] = {0};
+    edits[0].target = HF_ENTITY_SG8S_SLUGGER;
+    edits[0].field = (HfField)HF_FIELD(WeaponData, sway);
+    edits[0].path = "weapon.sway";
+    edits[0].value = -1.1;
+    edits[0].flags = HF_LIVE_SHARED;
+    edits[1].path = "attachment.magazine.spare_magazines";
+    edits[1].value = 5;
+    edits[1].field.type = HF_TYPE_U32;
+    edits[1].stat_edit = 1;
+    edits[1].stat = (HfStat){"EntityDelta", "5:148", UINT64_C(0xD246831EFD370FA8), 187, 174725, HF_TYPE_U32};
+    EquipmentEdit legacy = edits[0];
+    legacy.flags = 0;
+    SmrEquipmentChoice choices[] = {{"legacy", "Legacy", "", &legacy, 1, {0}}, {"import", "Imported", "", edits, 2, {0}}};
+    SmrEquipmentGroup groups[] = {
+        {HF_ITEM_SG8S_SLUGGER, "Slugger", "Plus", &choices[0], 1},
+        {HF_ITEM_SG8S_SLUGGER, "Slugger", "Elite", &choices[1], 1}
+    };
+    equipment_groups = groups;
+    equipment_group_count = 2;
+    memset(equipment_purchased, 0, sizeof equipment_purchased);
+    equipment_purchased[0] = equipment_purchased[1] = 1;
+
+    edits[1].package = 101;
+    edits[1].package2 = 202;
+    api.load_package = LoadImportedPackage;
+    const unsigned picks[] = {1, 1};
+    CHECK(EquipmentAssets(&mod, picks) == HF_PACKAGE_RESIDENT && imported_package_calls == 2);
+    api.load_package = NULL;
+    edits[1].package = edits[1].package2 = 0;
+
+    const HfValue prior = HF_U32(12);
+    helldiver_stat_sets_before_refusal = -1;
+    CHECK(SetStat(&mod, &edits[1].stat, &prior, 0));
+    helldiver_edits[0] = (HelldiverEdit){.stat = 1, .key = edits[1].stat, .value = prior};
+    helldiver_edit_count = 1;
+    const uint32_t items[SMR_EQUIPMENT_SLOTS] = {HF_ITEM_SG8S_SLUGGER};
+    HelldiverValue* sway = EquipmentValue(edits[0].target, edits[0].field.offset);
+    HelldiverValue* magazine = HelldiverFixtureValue(1, edits[1].stat.resource, NULL, edits[1].stat.record, edits[1].stat.offset);
+    const double original = sway->now;
+
+    edits[0].projectile = 1;
+    choices[1].edit_count = 1;
+    EquipmentChange* plan = calloc(EQUIPMENT_PLAN_LIMIT, sizeof *plan);
+    size_t plan_count;
+    int early;
+    CHECK(plan && PlanEquipment(&mod, items, NULL, equipment_purchased, plan, &plan_count, &early) &&
+        plan_count == 1 && early);
+    free(plan);
+    choices[1].edit_count = 2;
+    edits[0].projectile = 0;
+
+    helldiver_stat_sets_before_refusal = 0;
+    ApplyEquipment(&mod, items, 1);
+    CHECK(!equipment_active_count && sway->now == original && magazine->now == 12 && equipment_live_flags == HF_LIVE_SHARED);
+    helldiver_stat_sets_before_refusal = -1;
+    ApplyEquipment(&mod, items, 1);
+    CHECK(equipment_active_count == 2 && Near(sway->now, -1.1) && magazine->now == 5 &&
+        equipment_live_flags == HF_LIVE_SHARED);
+    FinishEquipment(&mod, 0);
+    CHECK(sway->now == original && magazine->now == 12 && equipment_live_flags == HF_LIVE_SHARED);
+    helldiver_edit_count = 0;
+    CHECK(SetStat(&mod, &edits[1].stat, NULL, 0));
+    equipment_purchased[0] = equipment_purchased[1] = 0;
+    equipment_groups = kEquipmentGroups;
+    equipment_group_count = EQUIPMENT_GROUP_COUNT;
+    puts("PASS imported equipment: shared live fields, stat edits, package preloading, failure rollback and perk restoration.");
+}
+
 static void TestEquipment(void)
 {
     ResetExchange();
@@ -1919,6 +2265,7 @@ static void TestEquipment(void)
     TestSluggerUpgrades();
     TestEquipmentStack();
     TestEquipmentSlots();
+    TestImportedEquipment();
 }
 
 static bool SlotOwned(uintptr_t inventory, uint32_t type)
@@ -2252,6 +2599,75 @@ static void TestGatlingUpgrades(void)
     puts("PASS Gatling Barrage: Elite checkout, shell intervals, salvo count, stacked cooldown, and cleanup.");
 }
 
+static void CheckSpreadValues(HfRef payload, double min, double max, double salvo, double scatter)
+{
+    CHECK(HelldiverNow(payload, &kGatlingAimMin) == min && HelldiverNow(payload, &kGatlingAimMax) == max &&
+        HelldiverNow(payload, &kGatlingSalvoScatter) == salvo && HelldiverNow(payload, &kGatlingScatter) == scatter);
+}
+
+static void TestSteadySpread(void)
+{
+    ResetExchange();
+    const uint32_t gatling = HF_STRATAGEM_ORBITAL_GATLING_BARRAGE;
+    const HfRef payload = UINT64_C(0x2F257B91037AC421);
+    const HfStateEvent prepare = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
+    const HfStateEvent cancel = {.from = HF_STATE_PREPARE_MISSION, .to = HF_STATE_SHIP};
+    access[PriceIndex("Orbital Gatling Barrage")] = 1;
+    Pick(HF_ITEM_AR23_LIBERATOR, gatling);
+    Tick();
+    OpenCheckout();
+    const SmrStratagemStatus status = SmrStratagems();
+    CHECK(status.count == 1 && status.rows[0].first[SMR_TIER_PLUS] == SMR_STRAT_GATLING_STEADY &&
+        status.rows[0].last[SMR_TIER_PLUS] == SMR_STRAT_GATLING_STEADY);
+    CHECK(!SmrSelectStratagem(&mod, gatling, SMR_TIER_ELITE, SMR_STRAT_GATLING_STEADY));
+    CHECK(SmrSelectStratagem(&mod, gatling, SMR_TIER_PLUS, SMR_STRAT_GATLING_STEADY));
+    CHECK(SmrSelectStratagem(&mod, gatling, SMR_TIER_ELITE, SMR_STRAT_GATLING_FAST));
+    unsigned gear, price[CURRENCY_COUNT];
+    int pending;
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && !gear && !pending &&
+        price[COMMON_SAMPLES] == 15 && price[RARE_SAMPLES] == 10);
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(SmrCheckoutComplete() && Amount(kCurrencies[COMMON_SAMPLES].id) == 85 &&
+        Amount(kCurrencies[RARE_SAMPLES].id) == 90);
+
+    refused_field = &kGatlingScatter;
+    game_state = HF_STATE_PREPARE_MISSION;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CheckSpreadValues(payload, 3, 5, 6, 8);
+    CHECK(HelldiverNow(payload, &kGatlingInterval) == 0.25);
+    game_state = HF_STATE_SHIP;
+    UpgradeStateChanged(&mod, &cancel, NULL);
+    CHECK(StratagemPicksAny(&stratagem_purchased) && HelldiverNow(payload, &kGatlingInterval) == 0.5);
+
+    refused_field = NULL;
+    game_state = HF_STATE_PREPARE_MISSION;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CheckSpreadValues(payload, 0, 0, 2, 10);
+    CHECK(HelldiverNow(payload, &kGatlingInterval) == 0.25);
+    game_state = HF_STATE_SHIP;
+    UpgradeStateChanged(&mod, &cancel, NULL);
+    CheckSpreadValues(payload, 3, 5, 6, 8);
+
+    SmrStratagemOverrides* spread = &stratagem_tuning.effects[status.rows[0].config_index][SMR_STRAT_GATLING_STEADY];
+    *spread = (SmrStratagemOverrides){
+        .values = {[SMR_STRAT_VALUE_AIM_STEP_MIN] = 1, [SMR_STRAT_VALUE_AIM_STEP_MAX] = 4,
+            [SMR_STRAT_VALUE_SALVO_SCATTER] = 1.25, [SMR_STRAT_VALUE_SHELL_SCATTER] = 11.5},
+        .set = (1u << SMR_STRAT_VALUE_AIM_STEP_MIN) | (1u << SMR_STRAT_VALUE_AIM_STEP_MAX) |
+            (1u << SMR_STRAT_VALUE_SALVO_SCATTER) | (1u << SMR_STRAT_VALUE_SHELL_SCATTER)};
+    game_state = HF_STATE_PREPARE_MISSION;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CheckSpreadValues(payload, 1, 4, 1.25, 11.5);
+    game_state = HF_STATE_MISSION;
+    MissionStart(&mod, NULL, NULL);
+    MissionEnd(&mod, NULL, NULL);
+    CheckSpreadValues(payload, 3, 5, 6, 8);
+    CHECK(!StratagemPicksAny(&stratagem_purchased) && HelldiverNow(payload, &kGatlingInterval) == 0.5);
+    *spread = (SmrStratagemOverrides){0};
+    ResetExchange();
+    puts("PASS Steady Spread: Plus checkout, Elite stacking, configured values, rollback, and cleanup.");
+}
+
 static void TestExosuitUpgrades(void)
 {
     ResetExchange();
@@ -2397,7 +2813,7 @@ static void TestExtraSlot(void)
     api.load_package = LoadPackage;
     const uint32_t type = HF_STRATAGEM_MS11_SOLO_SILO, credit_id = kCurrencies[FORGE_CREDITS].id;
     const size_t silo = PriceIndex("MS-11 Solo Silo");
-    unsigned char players[0x430] = {0}, mission[0x18] = {0}, descriptor[12] = {0};
+    unsigned char players[0xA50] = {0}, mission[0x18] = {0}, descriptor[12] = {0};
     unsigned char* hud = calloc(EXTRA_HUD_READY + 1, 1);
     CHECK(hud);
     HfGameMode mode = {.mode = 1, .mission = mission};
@@ -2551,6 +2967,37 @@ static void TestExtraSlot(void)
     TestExtraEagle();
     upgrade_purchased = SMR_UPGRADE_NONE;
     TestModdedExtraSlot();
+
+    const int previous_grants = grant_calls;
+    memset(players, 0, sizeof players);
+    Put32(players + offsetof(HfPlayerManager, count), 6);
+    Put32(players + 0xD8, 1);
+    ptr = map;
+    memcpy(players + 0xD0, &ptr, sizeof ptr);
+    SetFollowupPlayer(players, 0x878, 5, local.peer, descriptor, 193, 7);
+    Put32(players + 0x2E0 + 5 * PLAYER_SLOT_PEER_STRIDE, 3);
+    Put32(players + 0x890 + 5 * PLAYER_SLOT_PEER_STRIDE, 2);
+    SetPlayerSignatures(1);
+    compatibility_mod_present = compatibility_mod_loaded = 1;
+    game_state = HF_STATE_MISSION;
+    extra_deployment.peer = local.peer;
+    Pick(HF_ITEM_AR23_LIBERATOR, HF_STRATAGEM_ORBITAL_PRECISION_STRIKE);
+    ExtraContext context;
+    CHECK(!ReadExtraContext(&mod, &context));
+    Put32(players + 0x890 + 5 * PLAYER_SLOT_PEER_STRIDE, 3);
+    CHECK(ReadExtraContext(&mod, &context) && context.player == 193 && context.count == 1);
+    image[0x5408F7] ^= 1;
+    CHECK(!ReadExtraContext(&mod, &context));
+    image[0x5408F7] ^= 1;
+    CHECK(ReadExtraContext(&mod, &context) && AppendExtra(&mod, &context, &rows[0]) == 1);
+    uint32_t appended[MAX_STRATAGEMS], appended_count;
+    CHECK(grant_calls == previous_grants + 1 &&
+        ReadStratagems(&api, (uintptr_t)history + LOADOUT, appended, &appended_count) &&
+        appended_count == 2 && appended[1] == type);
+    SetPlayerSignatures(0);
+    compatibility_mod_present = compatibility_mod_loaded = 0;
+    extra_deployment.peer = 0;
+    game_state = HF_STATE_SHIP;
     memset(&extra_native, 0, sizeof extra_native);
     api.load_package = NULL;
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i)
@@ -2829,6 +3276,47 @@ static void Kill(uint32_t victim, uint64_t creditor)
     HfKillEvent event = {.victim = victim, .creditor = creditor};
     EnemyKilled(&mod, &event, NULL);
 }
+
+static void TestKillRewardHookFallback(uint64_t titan)
+{
+    const HfFn_SendMissionEndTelemetry saved_detour = telemetry_detour, saved_original = send_mission_end;
+    const int logs = telemetry_fallback_logs;
+    for (int failure = 0; failure < 4; ++failure)
+    {
+        ResetExchange();
+        telemetry_detour = NULL;
+        send_mission_end = NULL;
+        game_module_missing = failure == 0;
+        api.hook = failure == 1 ? NULL : Hook;
+        pins_match = failure != 2;
+        telemetry_hook_refused = failure == 3;
+        kill_rewards_ready = InitKillRewards(&mod, NULL);
+        game_module_missing = telemetry_hook_refused = 0;
+        api.hook = Hook;
+        pins_match = 1;
+        CHECK(kill_rewards_ready && !telemetry_detour && telemetry_fallback_logs == logs + failure + 1);
+
+        game_state = HF_STATE_MISSION;
+        MissionStart(&mod, NULL, NULL);
+        EnemySpawned(&mod, &(HfSpawnEvent){.entity = 10, .resource = titan}, NULL);
+        Kill(10, local.peer);
+        MissionEnd(&mod, NULL, NULL);
+        CHECK(kill_settled_waiting && !kill_reward_due && Amount(REQUISITION) == 10000);
+        game_state = HF_STATE_SHIP;
+        Tick();
+        SmrKillSummary summary;
+        SmrLastKillSummary(&summary);
+        CHECK(summary.team_kills == 1 && summary.share == 500 && summary.earned == 500 &&
+            summary.outcome == SMR_KILL_OUTCOME_UNKNOWN && Amount(REQUISITION) == 10500 &&
+            saved_wallet == 10500 && wallet_writes == 1);
+        Tick();
+        CHECK(Amount(REQUISITION) == 10500 && wallet_writes == 1);
+    }
+    telemetry_detour = saved_detour;
+    send_mission_end = saved_original;
+    puts("PASS kill reward fallback: unavailable outcome hook pays full rewards once and logs the disabled reduction");
+}
+
 static void TestKillRewards(void)
 {
     ResetExchange();
@@ -2956,6 +3444,7 @@ static void TestKillRewards(void)
         CHECK(Amount(REQUISITION) == 10100 && wallet_writes == 1);
     }
 
+    TestKillRewardHookFallback(titan);
     entity_descriptor = NULL;
     slot_players = old_players;
     ResetExchange();
@@ -3208,14 +3697,89 @@ static uint32_t RailcannonAvatar(HfMod* mod, uint32_t network)
 }
 static ULONGLONG WINAPI RailcannonClock(void) { return railcannon_now; }
 
-static void SetFollowupPlayer(uint8_t* players, uint32_t index, uint64_t peer, uint8_t* descriptor,
-    uint32_t player, uint32_t network)
+static void TestPlayerCompatibility(void)
 {
-    Put32(descriptor + 8, player);
-    const uintptr_t address = (uintptr_t)descriptor;
-    memcpy(players + PLAYER_SLOT_DESCRIPTOR + index * sizeof address, &address, sizeof address);
-    memcpy(players + PLAYER_SLOT_PEER + index * PLAYER_SLOT_PEER_STRIDE, &peer, sizeof peer);
-    Put32(players + PLAYER_SLOT_AVATAR_NETWORK + index * PLAYER_SLOT_AVATAR_STRIDE, network);
+    uint8_t players[0xA50] = {0}, descriptor[12] = {0};
+    const uintptr_t previous_players = slot_players;
+    const int previous_refusals = player_layout_unavailable_logs;
+    slot_players = (uintptr_t)players;
+    Put32(players + offsetof(HfPlayerManager, count), 4);
+    SetFollowupPlayer(players, 0x2C8, 3, local.peer, descriptor, 0x101, 7);
+    compatibility_mod_present = compatibility_mod_loaded = 1;
+    SetPlayerSignatures(0);
+    CHECK(FindPlayerLayout(&mod, (uintptr_t)image) == &kPlayerLayouts[0]);
+    api.mods = NULL;
+    CHECK(FindPlayerLayout(&mod, (uintptr_t)image) == &kPlayerLayouts[0]);
+    api.mods = Mods;
+    uint32_t avatar, version;
+    CHECK(!ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version) && avatar == railcannon_avatar);
+    Put32(players + offsetof(HfPlayerManager, count), 5);
+    CHECK(ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version));
+
+    SetPlayerSignatures(1);
+    compatibility_mod_present = 0;
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    compatibility_mod_present = 1;
+    compatibility_mod_loaded = 0;
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    compatibility_mod_loaded = 1;
+    compatibility_mod_id = "fixture.unrelated";
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    compatibility_mod_id = NULL;
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    compatibility_mod_id = "cowboybingus.complex-operations";
+    api.mods = NULL;
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    api.mods = Mods;
+    const uint32_t api_size = api.size;
+    api.size = offsetof(HfApi, mods);
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    api.size = api_size;
+    CHECK(!FindPlayerLayout(&mod, 0));
+    CHECK(player_layout_unavailable_logs == previous_refusals + 1);
+    CHECK(FindPlayerLayout(&mod, (uintptr_t)image) == &kPlayerLayouts[1]);
+
+    Put32(players + offsetof(HfPlayerManager, count), 8);
+    SetFollowupPlayer(players, 0x878, 7, local.peer, descriptor, 0x101, 7);
+    CHECK(!ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version) && avatar == railcannon_avatar);
+    Put32(players + offsetof(HfPlayerManager, count), 9);
+    CHECK(ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version));
+    Put32(players + offsetof(HfPlayerManager, count), 8);
+
+    static const unsigned changed[] = {
+        0x5409CA, 0x5409D5, 0x62C733, 0x6094DF, 0x5408F7,
+        0x540870, 0x54093E, 0x60CA9E, 0x60CBBD,
+        0x62C727, 0x540951, 0xACC625, 0x62C755, 0x5408FF, 0xACC63C, 0xACC670
+    };
+    for (size_t i = 0; i < sizeof changed / sizeof changed[0]; ++i)
+    {
+        image[changed[i]] ^= 1;
+        const char* reason = ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version);
+        CHECK(reason && !strcmp(reason, "the player manager layout is not recognized"));
+        image[changed[i]] ^= 1;
+    }
+    shadow_player_pin = (uintptr_t)image + 0x62C721;
+    image[0x62C721] ^= 1;
+    CHECK(api.code_matches(shadow_player_pin, "41 8B C0 44 8B 91 84 00 00 00"));
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    image[0x62C721] ^= 1;
+    image[0x62C727] ^= 1;
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    image[0x62C727] ^= 1;
+    shadow_player_pin = 0;
+    unreadable_at = (uintptr_t)image + 0x62C721;
+    CHECK(!FindPlayerLayout(&mod, (uintptr_t)image));
+    unreadable_at = 0;
+    CHECK(player_layout_unavailable_logs == previous_refusals + 2);
+    CHECK(!ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version));
+    SetPlayerSignatures(0);
+    CHECK(ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version));
+    SetPlayerSignatures(1);
+    CHECK(!ReadLocalFollowupAvatar(&mod, 0x101, &avatar, &version));
+    SetPlayerSignatures(0);
+    compatibility_mod_present = compatibility_mod_loaded = 0;
+    slot_players = previous_players;
+    puts("PASS player compatibility: verified layouts, mod identity, all witnesses, capacity and late changes");
 }
 
 static unsigned eagle_fixture_attempt, eagle_fixture_valid_at;
@@ -3305,14 +3869,19 @@ static uint32_t* EagleFixtureRequest(uint32_t* entity, uint64_t resource, void* 
     return entity;
 }
 
-static void TestEagleFollowups(uint32_t type)
+static void TestEagleFollowups(uint32_t type, int relocated)
 {
     const uint32_t host_player = 0x111, joiner_player = 0x222;
     const uint64_t host_peer = local.peer, joiner_peer = host_peer + 1;
-    uint8_t players[0x430] = {0}, host_descriptor[12] = {0}, joiner_descriptor[12] = {0};
-    Put32(players + offsetof(HfPlayerManager, count), 2);
-    SetFollowupPlayer(players, 0, joiner_peer, joiner_descriptor, joiner_player, 8);
-    SetFollowupPlayer(players, 1, host_peer, host_descriptor, host_player, 7);
+    const uint32_t peer_offset = relocated ? 0x878 : 0x2C8, host_slot = relocated ? 5 : 1;
+    uint8_t players[0xA50] = {0}, host_descriptor[12] = {0}, joiner_descriptor[12] = {0};
+    SetPlayerSignatures(relocated);
+    compatibility_mod_present = compatibility_mod_loaded = relocated;
+    Put32(players + offsetof(HfPlayerManager, count), host_slot + 1);
+    SetFollowupPlayer(players, peer_offset, 0, joiner_peer, joiner_descriptor, joiner_player, 8);
+    SetFollowupPlayer(players, peer_offset, host_slot, host_peer, host_descriptor, host_player, 7);
+    CHECK(!eagle_pending_count);
+    eagle_fixture_now = eagle_fixture_activations = eagle_fixture_captures = eagle_fixture_followups = 0;
     const uintptr_t previous_players = slot_players;
     slot_players = (uintptr_t)players;
     PutPointer(EAGLE_MANAGER_CELL, manager);
@@ -3326,6 +3895,17 @@ static void TestEagleFollowups(uint32_t type)
     eagle_clock = EagleFixtureClock;
     SmrStratagemTuning tuning = {.eagle_follow_up_distance_min = 8.5, .eagle_follow_up_distance_max = 10.5,
         .eagle_follow_up_angle_min_degrees = 13.5, .eagle_follow_up_angle_max_degrees = 15.5};
+    size_t index = 0, other = 0;
+    while (index < STRATAGEM_UPGRADE_COUNT && kStratagemUpgrades[index].type != type) ++index;
+    while (other < STRATAGEM_UPGRADE_COUNT && (kStratagemUpgrades[other].type == type ||
+        kStratagemUpgrades[other].first[SMR_TIER_SUPER] != SMR_STRAT_EAGLE_REPEAT)) ++other;
+    CHECK(index < STRATAGEM_UPGRADE_COUNT && other < STRATAGEM_UPGRADE_COUNT);
+    const unsigned geometry = (1u << SMR_STRAT_VALUE_DISTANCE_MIN) | (1u << SMR_STRAT_VALUE_DISTANCE_MAX) |
+        (1u << SMR_STRAT_VALUE_ANGLE_MIN) | (1u << SMR_STRAT_VALUE_ANGLE_MAX);
+    SmrStratagemOverrides* unrelated = &tuning.effects[other][SMR_STRAT_EAGLE_REPEAT];
+    unrelated->values[SMR_STRAT_VALUE_DISTANCE_MIN] = unrelated->values[SMR_STRAT_VALUE_DISTANCE_MAX] = 99;
+    unrelated->values[SMR_STRAT_VALUE_ANGLE_MIN] = unrelated->values[SMR_STRAT_VALUE_ANGLE_MAX] = 8;
+    unrelated->set = geometry;
     const float position[3] = {0};
     EagleContext host = {.avatar = RailcannonAvatar(&mod, 7)};
     EagleContext joiner = {.avatar = RailcannonAvatar(&mod, 8)};
@@ -3349,8 +3929,10 @@ static void TestEagleFollowups(uint32_t type)
 
     session_role = HF_SESSION_JOINER;
     local.peer = joiner_peer;
-    tuning.eagle_follow_up_distance_min = tuning.eagle_follow_up_distance_max = 7.25;
-    tuning.eagle_follow_up_angle_min_degrees = tuning.eagle_follow_up_angle_max_degrees = 4.5;
+    SmrStratagemOverrides* selected = &tuning.effects[index][SMR_STRAT_EAGLE_REPEAT];
+    selected->values[SMR_STRAT_VALUE_DISTANCE_MIN] = selected->values[SMR_STRAT_VALUE_DISTANCE_MAX] = 7.25;
+    selected->values[SMR_STRAT_VALUE_ANGLE_MIN] = selected->values[SMR_STRAT_VALUE_ANGLE_MAX] = 4.5;
+    selected->set = geometry;
     EagleObserveActivation(manager, 0, host_player, position, &host, type, 0, 0, 0, 0);
     CHECK(eagle_fixture_captures == 1 && !eagle_pending_count);
     EagleObserveActivation(manager, 0, joiner_player, position, &joiner, type, 0, 0, 0, 0);
@@ -3367,20 +3949,47 @@ static void TestEagleFollowups(uint32_t type)
     eagle_fixture_now += eagle_delay[type];
     EagleTick(&mod, &tuning);
     CHECK(eagle_fixture_followups == 2 && !eagle_pending_count);
+    if (relocated)
+    {
+        session_role = HF_SESSION_HOST;
+        image[0x62C733] ^= 1;
+        EagleObserveActivation(manager, 0, host_player, position, &host, type, 0, 0, 0, 0);
+        CHECK(!eagle_pending_count);
+        image[0x62C733] ^= 1;
+        EagleObserveActivation(manager, 0, host_player, position, &host, type, 0, 0, 0, 0);
+        CHECK(eagle_pending_count == 1);
+        image[0x62C733] ^= 1;
+        eagle_fixture_now += eagle_delay[type];
+        EagleTick(&mod, &tuning);
+        CHECK(eagle_fixture_followups == 2 && !eagle_pending_count);
+        image[0x62C733] ^= 1;
+        EagleObserveActivation(manager, 0, host_player, position, &host, type, 0, 0, 0, 0);
+        CHECK(eagle_pending_count == 1);
+        eagle_fixture_now += eagle_delay[type];
+        eagle_fixture_credit = host.avatar;
+        EagleTick(&mod, &tuning);
+        CHECK(eagle_fixture_followups == 3 && !eagle_pending_count);
+    }
     slot_players = previous_players;
     eagle_clock = GetTickCount64;
+    SetPlayerSignatures(0);
+    compatibility_mod_present = compatibility_mod_loaded = 0;
 }
 
-static void TestEagleCheckout(void)
+static void TestEagleCheckout(uint32_t eagle)
 {
     ResetExchange();
-    const uint32_t eagle = HF_STRATAGEM_EAGLE_AIRSTRIKE, other = HF_STRATAGEM_EAGLE_500KG_BOMB;
+    const int strafing = eagle == HF_STRATAGEM_EAGLE_STRAFING_RUN;
+    const uint32_t other = HF_STRATAGEM_EAGLE_500KG_BOMB;
+    const char* name = strafing ? "Eagle Strafing Run" : "Eagle Airstrike";
+    double* call_in = strafing ? &strafing_call_in : &eagle_call_in;
+    double* uses = strafing ? &strafing_uses : &eagle_uses;
     uint64_t payload = UINT64_C(0x2EA01CB1676ACA29);
     HfStratagemSettings row = {.type = eagle, .delivery = DELIVERY_EAGLE, .payload = (uintptr_t)&payload, .payload_count = 1};
     Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
     PutPointer(0x5000 + eagle * sizeof(uintptr_t), &row);
     eagle_listening = 1;
-    access[PriceIndex("Eagle Airstrike")] = 1;
+    access[PriceIndex(name)] = 1;
     access[PriceIndex("Eagle 500kg Bomb")] = 1;
     Pick(HF_ITEM_AR23_LIBERATOR, eagle);
     Put32(history + LOADOUT + STRATAGEM_SLOTS + STRATAGEM_STRIDE, other);
@@ -3406,42 +4015,51 @@ static void TestEagleCheckout(void)
 
     const HfStateEvent prep = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
     const HfStateEvent abort = {.from = HF_STATE_PREPARE_MISSION, .to = HF_STATE_SHIP};
-    const double before = eagle_call_in, other_before = second_eagle_call_in;
+    const double before = *call_in, other_before = second_eagle_call_in;
     game_state = HF_STATE_PREPARE_MISSION;
     UpgradeStateChanged(&mod, &prep, NULL);
     CHECK(eagle_delay[eagle] == 750 && !eagle_delay[other]);
-    CHECK(eagle_call_in == before + 2 && second_eagle_call_in == other_before && eagle_uses == 4);
+    CHECK(*call_in == before + 2 && second_eagle_call_in == other_before && *uses == 4);
     game_state = HF_STATE_SHIP;
     UpgradeStateChanged(&mod, &abort, NULL);
-    CHECK(!eagle_delay[eagle] && eagle_call_in == before && StratagemPicksAny(&stratagem_purchased));
+    CHECK(!eagle_delay[eagle] && *call_in == before && StratagemPicksAny(&stratagem_purchased));
     upgrade_purchased = SMR_UPGRADE_EAGLE;
     game_state = HF_STATE_PREPARE_MISSION;
     UpgradeStateChanged(&mod, &prep, NULL);
     game_state = HF_STATE_MISSION;
     MissionStart(&mod, NULL, NULL);
     const double destroyer_extra = SmrGetUpgradeTuning(SMR_UPGRADE_EAGLE)->call_in_extra_seconds;
-    CHECK(eagle_call_in == before + destroyer_extra + 2 && second_eagle_call_in == other_before + destroyer_extra);
+    CHECK(*call_in == before + destroyer_extra + 2 && second_eagle_call_in == other_before + destroyer_extra);
     CHECK(eagle_delay[eagle] == 750 && wallet_writes == 1 && *(uint32_t*)eagle_left == 5);
-    TestEagleFollowups(eagle);
+    TestEagleFollowups(eagle, 0);
+    TestEagleFollowups(eagle, 1);
     game_state = HF_STATE_SHIP;
     MissionEnd(&mod, NULL, NULL);
-    CHECK(!eagle_delay[eagle] && !StratagemPicksAny(&stratagem_purchased) && eagle_call_in == before);
+    CHECK(!eagle_delay[eagle] && !StratagemPicksAny(&stratagem_purchased) && *call_in == before);
     PutPointer(0x5000 + eagle * sizeof(uintptr_t), NULL);
     eagle_listening = 0;
     ResetExchange();
-    puts("PASS Eagle: co-op checkout, local throwers only, correct credit, Elite stacks, and mission consumption.");
+    printf("PASS %s: co-op checkout, local throwers, correct credit, both layouts and mission consumption.\n", name);
 }
 
-static void TestRailcannon(void)
+static void TestRailcannon(int relocated)
 {
     CHECK(stratagem_callback);
     ResetExchange();
     const uint32_t local_thrower = 0x101, remote_thrower = 0x202;
     const uint64_t local_peer = local.peer, remote_peer = local_peer + 1;
-    uint8_t players[0x430] = {0}, remote_descriptor[12] = {0}, local_descriptor[12] = {0};
-    Put32(players + offsetof(HfPlayerManager, count), 2);
-    SetFollowupPlayer(players, 0, remote_peer, remote_descriptor, remote_thrower, 8);
-    SetFollowupPlayer(players, 1, local_peer, local_descriptor, local_thrower, 7);
+    const uint32_t peer_offset = relocated ? 0x878 : 0x2C8, local_slot = relocated ? 5 : 1;
+    uint8_t players[0xA50] = {0}, remote_descriptor[12] = {0}, local_descriptor[12] = {0};
+    SetPlayerSignatures(relocated);
+    compatibility_mod_present = compatibility_mod_loaded = relocated;
+    Put32(players + offsetof(HfPlayerManager, count), local_slot + 1);
+    SetFollowupPlayer(players, peer_offset, 0, remote_peer, remote_descriptor, remote_thrower, 8);
+    SetFollowupPlayer(players, peer_offset, local_slot, local_peer, local_descriptor, local_thrower, 7);
+    CHECK(!railcannon_pending_count);
+    railcannon_calls = 0;
+    railcannon_now = 0;
+    railcannon_avatar = 0x123;
+    railcannon_event.position[0] = 1;
     railcannon_event.thrower = local_thrower;
     uintptr_t previous_players = slot_players;
     slot_players = (uintptr_t)players;
@@ -3526,6 +4144,16 @@ static void TestRailcannon(void)
     Tick();
     CHECK(railcannon_calls == 2 && wallet_writes == 1);
 
+    if (relocated)
+    {
+        stratagem_callback(&mod, &railcannon_event, NULL);
+        CHECK(railcannon_pending_count == 1);
+        image[0x6094DF] ^= 1;
+        railcannon_now += delay;
+        Tick();
+        CHECK(!railcannon_pending_count && railcannon_calls == 2);
+        image[0x6094DF] ^= 1;
+    }
     stratagem_callback(&mod, &railcannon_event, NULL);
     local.peer = remote_peer;
     railcannon_now += delay;
@@ -3554,8 +4182,11 @@ static void TestRailcannon(void)
     slot_players = previous_players;
     railcannon_clock = GetTickCount64;
     *effect = (SmrStratagemOverrides){0};
+    SetPlayerSignatures(0);
+    compatibility_mod_present = compatibility_mod_loaded = 0;
     ResetExchange();
-    puts("PASS Railcannon: co-op checkout, local throwers only, delayed calls, no recursion, mission cleanup.");
+    printf("PASS Railcannon (%s): local throwers, delayed calls, revalidation and mission cleanup.\n",
+        relocated ? "Complex Operations" : "original");
 }
 
 static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_price, uint32_t machine_gun_key,
@@ -3858,6 +4489,8 @@ int main(int argc, char** argv)
     history = calloc(1, 0x2D204);
     profile = calloc(1, 0x200);
     CHECK(image && manager && history && profile);
+    SetBriefingSignature(0);
+    SetPlayerSignatures(0);
     PutPointer(INVENTORY_CELL, manager);
     PutPointer(HISTORY_CELL, history);
     PutPointer(0x347CDD8, profile);
@@ -3868,7 +4501,7 @@ int main(int argc, char** argv)
         Put32(manager + INVENTORY_RECORDS + i * INVENTORY_STRIDE + 4, kCurrencies[i].id);
     api.version = 16; api.size = sizeof api; api.log = Log; api.read = Read;
     api.write_u32_if = WriteU32If;
-    api.module_base = Base; api.build_id = Build; api.game_state = State; api.code_matches = Matches;
+    api.module_base = Base; api.build_id = Build; api.game_state = State; api.code_matches = Matches; api.mods = Mods;
     api.global = Global; api.subscribe = Subscribe; api.on = OnEvent; api.on_game_thread = OnTick;
     api.hook = Hook;
     api.hook_function = HookFunction;
@@ -3955,10 +4588,13 @@ int main(int argc, char** argv)
     {
         TestStratagems();
         TestGatlingUpgrades();
+        TestSteadySpread();
         TestExosuitUpgrades();
         TestEagleApproach();
-        TestEagleCheckout();
-        TestRailcannon();
+        TestEagleCheckout(HF_STRATAGEM_EAGLE_AIRSTRIKE);
+        TestEagleCheckout(HF_STRATAGEM_EAGLE_STRAFING_RUN);
+        TestRailcannon(0);
+        TestRailcannon(1);
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--equipment"))
@@ -3971,8 +4607,16 @@ int main(int argc, char** argv)
         TestExtraSlot();
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--compatibility"))
+    {
+        TestBriefingCompatibility();
+        TestPlayerCompatibility();
+        return 0;
+    }
     CHECK(!BuyItem(PRICE_COUNT));
     TestReadyGate();
+    TestBriefingCompatibility();
+    TestPlayerCompatibility();
     TestExpandedCatalog();
     TestAdditionalEquipmentPrices();
     TestModdedLoadoutItem();
@@ -3983,10 +4627,13 @@ int main(int argc, char** argv)
     TestEquipment();
     TestStratagems();
     TestGatlingUpgrades();
+    TestSteadySpread();
     TestExosuitUpgrades();
     TestEagleApproach();
-    TestEagleCheckout();
-    TestRailcannon();
+    TestEagleCheckout(HF_STRATAGEM_EAGLE_AIRSTRIKE);
+    TestEagleCheckout(HF_STRATAGEM_EAGLE_STRAFING_RUN);
+    TestRailcannon(0);
+    TestRailcannon(1);
     TestExtraSlot();
     TestExchanges();
     TestKillRewards();

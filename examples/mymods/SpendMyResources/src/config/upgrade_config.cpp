@@ -401,28 +401,32 @@ static bool StratagemObject(const hfjson::Value& value, const std::string& path,
     return true;
 }
 
-static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemEffect effect, const std::string& path,
-    SmrStratagemOverrides& overrides, std::string& why)
+struct StratagemEffectField
 {
-    constexpr unsigned laser = (1u << SMR_STRAT_LASER_DAMAGE) | (1u << SMR_STRAT_LASER_DURATION) |
-        (1u << SMR_STRAT_LASER_TRACKING);
-    constexpr struct {
-        const char* key;
-        unsigned effects;
-        SmrStratagemValue field;
-        double min, max;
-        bool whole = false;
-    } fields[] = {
+    const char* key;
+    unsigned effects;
+    SmrStratagemValue field;
+    double min, max;
+    bool whole = false;
+};
+
+static constexpr unsigned kLaserEffects = (1u << SMR_STRAT_LASER_DAMAGE) | (1u << SMR_STRAT_LASER_DURATION) |
+    (1u << SMR_STRAT_LASER_TRACKING);
+static constexpr StratagemEffectField kStratagemEffectFields[] = {
         {"ammo_percent", 1u << SMR_STRAT_AMMO, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
         {"health_percent", (1u << SMR_STRAT_HEALTH) | (1u << SMR_STRAT_EXOSUIT_HEALTH),
             SMR_STRAT_VALUE_AMOUNT, 0, 1000},
         {"extra_uses", 1u << SMR_STRAT_EAGLE_USE, SMR_STRAT_VALUE_AMOUNT, 1, 100, true},
-        {"damage_percent", laser, SMR_STRAT_VALUE_AMOUNT, -99, 1000},
-        {"duration_percent", laser, SMR_STRAT_VALUE_DURATION, -99, 1000},
-        {"tracking_percent", laser, SMR_STRAT_VALUE_TRACKING, -99, 1000},
+        {"damage_percent", kLaserEffects, SMR_STRAT_VALUE_AMOUNT, -99, 1000},
+        {"duration_percent", kLaserEffects, SMR_STRAT_VALUE_DURATION, -99, 1000},
+        {"tracking_percent", kLaserEffects, SMR_STRAT_VALUE_TRACKING, -99, 1000},
         {"delay_ms", 1u << SMR_STRAT_RAILCANNON_REPEAT, SMR_STRAT_VALUE_AMOUNT, 1, 86400000, true},
         {"call_in_extra_seconds", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_AMOUNT, 0, 60},
         {"delay_ms", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DURATION, 1, 86400000, true},
+        {"distance_min", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MIN, 0, FLT_MAX},
+        {"distance_max", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MAX, 0, FLT_MAX},
+        {"angle_min_degrees", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MIN, 0, 180},
+        {"angle_max_degrees", 1u << SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MAX, 0, 180},
         {"attack.primary.projectile", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_PROJECTILE, 1, UINT16_MAX, true},
         {"weapon.fire_rate", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_FIRE_RATE, 1, INT32_MAX},
         {"weapon.capacity", 1u << SMR_STRAT_PATRIOT_BOLT_GUN, SMR_STRAT_VALUE_CAPACITY, 1, 2047, true},
@@ -430,14 +434,43 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         {"shell_interval_percent", 1u << SMR_STRAT_GATLING_FAST, SMR_STRAT_VALUE_AMOUNT, -99, 0},
         {"salvos_percent", 1u << SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_AMOUNT, -99, 0},
         {"cooldown_percent", 1u << SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_VALUE_COOLDOWN, -99, 0},
-    };
+        {"orbital.aim_step_min", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MIN, 0, 100},
+        {"orbital.aim_step_max", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX, 0, 100},
+        {"orbital.salvo_scatter", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SALVO_SCATTER, 0, 100},
+        {"orbital.scatter", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SHELL_SCATTER, 0, 100},
+};
+
+static const StratagemEffectField* FindStratagemEffectField(SmrStratagemEffect effect, const std::string& key)
+{
+    if (effect <= SMR_STRAT_NONE || effect >= SMR_STRAT_EFFECT_COUNT) return nullptr;
+    const auto* field = std::find_if(std::begin(kStratagemEffectFields), std::end(kStratagemEffectFields),
+        [&](const auto& candidate) { return (candidate.effects & (1u << effect)) && key == candidate.key; });
+    return field == std::end(kStratagemEffectFields) ? nullptr : field;
+}
+
+bool StratagemValueField(SmrStratagemEffect effect, const std::string& key, SmrStratagemValue& field)
+{
+    const auto* found = FindStratagemEffectField(effect, key);
+    if (!found) return false;
+    field = found->field;
+    return true;
+}
+
+static std::string StratagemBound(double value)
+{
+    char text[32];
+    snprintf(text, sizeof text, "%.17g", value);
+    return text;
+}
+
+static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemEffect effect, const std::string& path,
+    SmrStratagemOverrides& overrides, std::string& why)
+{
     if (!StratagemObject(object, path, why)) return false;
     for (const auto& value : object.members)
     {
-        const auto field = std::find_if(std::begin(fields), std::end(fields), [&](const auto& candidate) {
-            return (candidate.effects & (1u << effect)) && value.first == candidate.key;
-        });
-        if (field == std::end(fields))
+        const auto* field = FindStratagemEffectField(effect, value.first);
+        if (!field)
         {
             why = SMR_TEXT_EFFECT_UNKNOWN_SETTING + path + "." + value.first + ".";
             return false;
@@ -446,8 +479,8 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
         if (!ReadConfigNumber(value.second, field->min, field->max, field->whole, &overrides.values[field->field]))
         {
             why = SMR_TEXT_EFFECT_INVALID_VALUE + path + "." + value.first + SMR_TEXT_EFFECT_EXPECTED_VALUE +
-                (field->whole ? SMR_TEXT_WHOLE_NUMBER : SMR_TEXT_NUMBER) + SMR_TEXT_RANGE_FROM + std::to_string(static_cast<int>(field->min)) +
-                SMR_TEXT_RANGE_TO + std::to_string(static_cast<int>(field->max)) + ").";
+                (field->whole ? SMR_TEXT_WHOLE_NUMBER : SMR_TEXT_NUMBER) + SMR_TEXT_RANGE_FROM +
+                StratagemBound(field->min) + SMR_TEXT_RANGE_TO + StratagemBound(field->max) + ").";
             return false;
         }
         overrides.set |= 1u << field->field;
@@ -460,7 +493,8 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
 {
     constexpr const char* effects[SMR_STRAT_EFFECT_COUNT] = {
         "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike",
-        "follow_up_run", "up_armored", "bolt_gun", "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown"
+        "follow_up_run", "up_armored", "bolt_gun", "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown",
+        "steady_spread"
     };
     if (!StratagemObject(object, path, why)) return false;
     for (const auto& stratagem : object.members)
@@ -604,6 +638,29 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
         snprintf(result, size, SMR_TEXT_FOLLOWUP_ANGLE_BOUNDS);
         return 0;
     }
+    for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+    {
+        if (kStratagemUpgrades[i].first[SMR_TIER_PLUS] == SMR_STRAT_GATLING_STEADY &&
+            SmrStratagemEffectValue(&loaded, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MIN) >
+            SmrStratagemEffectValue(&loaded, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX))
+        {
+            snprintf(result, size, SMR_TEXT_STEADY_SPREAD_AIM_BOUNDS, kStratagemUpgrades[i].name);
+            return 0;
+        }
+        if (kStratagemUpgrades[i].first[SMR_TIER_SUPER] != SMR_STRAT_EAGLE_REPEAT) continue;
+        if (SmrStratagemEffectValue(&loaded, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MIN) >
+            SmrStratagemEffectValue(&loaded, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MAX))
+        {
+            snprintf(result, size, SMR_TEXT_FOLLOWUP_OPTION_DISTANCE_BOUNDS, kStratagemUpgrades[i].name);
+            return 0;
+        }
+        if (SmrStratagemEffectValue(&loaded, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MIN) >
+            SmrStratagemEffectValue(&loaded, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_ANGLE_MAX))
+        {
+            snprintf(result, size, SMR_TEXT_FOLLOWUP_OPTION_ANGLE_BOUNDS, kStratagemUpgrades[i].name);
+            return 0;
+        }
+    }
     *tuning = loaded;
     if (size) result[0] = '\0';
     return 1;
@@ -612,7 +669,7 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
 extern "C" int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size, const SmrConfigInput* input)
 {
     return LoadGameplayFile(L"stratagem-upgrades.json", input, result, size, [&](const auto& text)
-        { return ReadStratagemConfig(text, tuning, result, size); });
+        { return ReadStratagemConfig(text, tuning, result, size); }, true);
 }
 
 static bool ValidateGameplayText(const char* name, const std::string& text, char* result, size_t size)

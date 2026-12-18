@@ -136,6 +136,10 @@
 #define SMR_TEXT_COOLDOWN_TILE "CD"
 #define SMR_TEXT_COOLDOWN_NAME "Reduce Cooldown"
 #define SMR_TEXT_COOLDOWN_DESCRIPTION "Shortens the cooldown, but the barrage fires fewer salvos."
+#define SMR_TEXT_STEADY_SPREAD_TILE "SS"
+#define SMR_TEXT_STEADY_SPREAD_NAME "Steady Spread"
+#define SMR_TEXT_STEADY_SPREAD_DESCRIPTION \
+    "Gatling barrage is stabilized on a point and zeroed nearer, causing a slightly larger shell spread"
 #define SMR_TEXT_SENTRY_AMMO_STATS "+%g%% %s capacity"
 #define SMR_TEXT_SENTRY_HEAT "heat"
 #define SMR_TEXT_SENTRY_AMMO "ammo"
@@ -147,6 +151,7 @@
 #define SMR_TEXT_FIRE_RATE_STATS "%+g%% time between shells"
 #define SMR_TEXT_BARRAGE_STATS "%+g%% salvos, %+g%% cooldown"
 #define SMR_TEXT_BARRAGE_SALVO_HELP "Salvos round to the nearest whole salvo (minimum one)."
+#define SMR_TEXT_STEADY_SPREAD_STATS "Aim step: %g-%g, salvo scatter: %g, shell scatter: %g."
 #define SMR_TEXT_EAGLE_CALL_IN_STATS "Call-in time: %+g s."
 #define SMR_TEXT_ORBITAL_LASER_STATS "%+g%% damage, %+g%% duration, %+g%% tracking speed"
 #define SMR_TEXT_RAILCANNON_FOLLOWUP_UNAVAILABLE "Railcannon follow-up is unavailable."

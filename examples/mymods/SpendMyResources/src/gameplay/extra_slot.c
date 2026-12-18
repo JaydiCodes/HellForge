@@ -265,12 +265,13 @@ static int ReadExtraContext(HfMod* mod, ExtraContext* context)
     uint32_t mode_id, life, map_count;
     uint8_t hud_ready;
     PlayerSlot slot;
+    const PlayerLayout* layout = FindPlayerLayout(mod, game_base);
     if (!mission ||
         api->read(mode + offsetof(HfGameMode, mode), &mode_id, 4) || mode_id != 1 ||
         api->read(hud + EXTRA_HUD_READY, &hud_ready, 1) || hud_ready != 1 ||
         api->read(players + 0xD8, &map_count, 4) || !map_count || map_count > 4096 ||
-        !ReadPlayerSlot(api, players, extra_deployment.peer, &slot) ||
-        api->read(players + 0x2E0 + slot.index * PLAYER_SLOT_PEER_STRIDE, &life, 4) || life != 3)
+        !ReadPlayerSlot(api, layout, players, extra_deployment.peer, &slot) ||
+        api->read(players + layout->lifecycle + slot.index * PLAYER_SLOT_PEER_STRIDE, &life, 4) || life != 3)
         return 0;
     uintptr_t map = Pointer(api, players + 0xD0);
     if (!map) return 0;

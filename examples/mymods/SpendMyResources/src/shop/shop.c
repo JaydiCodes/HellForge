@@ -113,13 +113,7 @@ static void UpdateShop(HfMod* mod, float dt)
         InitPickerTint(mod);
     }
     if (!InstallReadyGate(mod))
-    {
-        AcquireSRWLockExclusive(&shop_lock);
-        inventory_ready = 0;
-        shop_failed = 1;
-        ReleaseSRWLockExclusive(&shop_lock);
         return;
-    }
     uintptr_t manager = Inventory(api);
     if (!TrackWallet(mod, manager)) manager = 0;
     if (shop_failed) return;

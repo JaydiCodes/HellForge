@@ -1,8 +1,8 @@
-# JedsDead's UnBalance Pass v1.0.4: complete change list
+# JedsDead's UnBalance Pass v1.0.5: complete change list
 
 **From** shows the value before UnBalance Pass on game build 25480438. **Set to** shows the mod's setting, not the amount of change.
 
-For changes since the previous mod release, see the [1.0.4 changelog](CHANGELOG-1.0.4.md).
+For changes since the previous mod release, see the [1.0.5 changelog](CHANGELOG-1.0.5.md).
 
 Baseline values come from a session with UnBalance Pass disabled, supplemented by the mod's recorded pre-edit values and documented stock references.
 
@@ -11,7 +11,7 @@ Projectile, explosion, backpack, and mounted-gun changes are grouped with their 
 ## Content
 
 <!-- no toc -->
-- [JedsDead's UnBalance Pass v1.0.4: complete change list](#jedsdeads-unbalance-pass-v104-complete-change-list)
+- [JedsDead's UnBalance Pass v1.0.5: complete change list](#jedsdeads-unbalance-pass-v105-complete-change-list)
   - [Weapons](#weapons)
     - [AC-8 Autocannon](#ac-8-autocannon)
     - [APW-1 Anti-Materiel Rifle](#apw-1-anti-materiel-rifle)
@@ -172,7 +172,6 @@ Projectile, explosion, backpack, and mounted-gun changes are grouped with their 
     - [Predator Stalker](#predator-stalker)
     - [Shrieker Nest](#shrieker-nest)
     - [Spore Spewer](#spore-spewer)
-    - [Stratagem Jammer](#stratagem-jammer)
     - [TD-110 Maelstrom](#td-110-maelstrom)
   - [Difficulty](#difficulty)
     - [Difficulty 7 — Suicide Mission](#difficulty-7--suicide-mission)
@@ -642,9 +641,9 @@ Armory traits are displayed labels. Actual armor penetration is listed separatel
 |---|---|---|
 | Durable damage | **200** | **550** |
 | Standard damage | **350** | **550** |
-| Cooling rate | **5** heat/s | **3** heat/s |
-| Heat per second | **8** heat/s | **16** heat/s |
-| Heat per shot | **2** heat/shot | **4** heat/shot |
+| Cooling rate | **5** heat/s | **6** heat/s |
+| Heat per second | **8** heat/s | **20** heat/s |
+| Heat per shot | **2** heat/shot | **6** heat/shot |
 | Heatsinks from supply | **6** | **1** |
 | Spare heatsinks | **2** | **1** |
 | Starting heatsinks | **2** | **1** |
@@ -1945,12 +1944,6 @@ The [Autocannon](#ac-8-autocannon) and [Belt-Fed Grenade Launcher](#gl-28-belt-f
 | Constitution rate | **0** HP/s | **100** HP/s |
 | Durable resistance | **1** | **2** |
 | Health | **2,500** HP | **8,000** HP |
-
-### Stratagem Jammer
-
-| Change | From | Set to |
-|---|---|---|
-| Jamming radius | **150** m | **200** m |
 
 ### TD-110 Maelstrom
 

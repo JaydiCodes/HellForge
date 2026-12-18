@@ -98,6 +98,19 @@ bool ShopButton(const char* label, bool enabled, bool primary)
     return enabled && pressed;
 }
 
+bool CompactSettingsTabs(std::initializer_list<const char*> labels)
+{
+    const auto& style = ImGui::GetStyle();
+    float width = labels.size() > 0 ? (labels.size() - 1) * style.ItemInnerSpacing.x : 0;
+    for (const char* label : labels) width += ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x;
+    return width > ImGui::GetContentRegionAvail().x;
+}
+
+std::string SettingsTabLabel(const char* label, const char* compact, bool useCompact)
+{
+    return std::string(useCompact ? compact : label) + "###" + label;
+}
+
 std::string WrapLabel(std::string text, float width)
 {
     std::string wrapped;
@@ -126,12 +139,21 @@ std::string WrapLabel(std::string text, float width)
     return wrapped;
 }
 
-bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter)
+bool BeginLoadoutPicker(const char* button, const char* popup, const char* search, ImGuiTextFilter& filter, bool enabled)
 {
-    if (ShopButton(button, true))
+    if (ShopButton(button, enabled))
     {
         filter.Clear();
         ImGui::OpenPopup(popup);
+    }
+    if (!enabled)
+    {
+        if (ImGui::BeginPopup(popup))
+        {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        return false;
     }
     ImGui::SetNextWindowSizeConstraints(ImVec2(UiPixels(310), 0), ImVec2(FLT_MAX, UiPixels(350)));
     if (!ImGui::BeginPopup(popup)) return false;
@@ -241,20 +263,45 @@ void DrawCurrencyAmount(size_t currency, uint64_t amount)
     ImGui::Text("%llu", static_cast<unsigned long long>(amount));
 }
 
-void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT], bool stacked)
+static void CostValues(uint64_t requisition, bool requisitionReady, const unsigned price[CURRENCY_COUNT],
+    const unsigned balance[CURRENCY_COUNT], bool stacked, bool alignCosts)
 {
+    float costWidth = 0;
+    if (alignCosts)
+        for (size_t i : kUpgradeCurrencies)
+        {
+            const uint64_t cost = i == REQUISITION_SLIPS ? requisition : price[i];
+            if (cost) costWidth = std::max(costWidth, ImGui::CalcTextSize(std::to_string(cost).c_str()).x);
+        }
     bool first = true;
     for (size_t i : kUpgradeCurrencies)
     {
-        if (!price[i]) continue;
+        const uint64_t cost = i == REQUISITION_SLIPS ? requisition : price[i];
+        if (!cost) continue;
         if (!first && !stacked) ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x);
-        DrawCurrencyIcon(i);
-        if (balance[i] < price[i]) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-        ImGui::Text("%u / %u", price[i], balance[i]);
-        if (balance[i] < price[i]) ImGui::PopStyleColor();
+        DrawCurrencyIcon(i, SMR_TEXT_COST_WALLET_BALANCE);
+        if (alignCosts)
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + costWidth - ImGui::CalcTextSize(std::to_string(cost).c_str()).x);
+        const bool unavailable = i == REQUISITION_SLIPS && !requisitionReady;
+        const bool warning = unavailable || balance[i] < cost;
+        if (warning) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+        if (unavailable) ImGui::Text("%llu / %s", static_cast<unsigned long long>(cost), SMR_TEXT_BALANCE_UNAVAILABLE);
+        else ImGui::Text("%llu / %u", static_cast<unsigned long long>(cost), balance[i]);
+        if (warning) ImGui::PopStyleColor();
         first = false;
     }
     if (first) ImGui::TextUnformatted(SMR_TEXT_NO_CHARGE);
+}
+
+void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT], bool stacked)
+{
+    CostValues(price[REQUISITION_SLIPS], true, price, balance, stacked, false);
+}
+
+void CheckoutCostValues(uint64_t requisition, bool requisitionReady,
+    const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT])
+{
+    CostValues(requisition, requisitionReady, price, balance, true, true);
 }
 
 void DrawIconLayer(const icons::Icon& icon, ImU32 color, ImVec2 center, float size)
