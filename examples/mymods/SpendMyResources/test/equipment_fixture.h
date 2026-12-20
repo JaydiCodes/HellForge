@@ -66,9 +66,9 @@ static SmrEquipmentChoice kSluggerSuper[] = {
     {"HP rounds", "HP", "", WITH_COUNT(kSluggerHp)},
 };
 static SmrEquipmentGroup kEquipmentGroups[] = {
-    {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", "Super", WITH_COUNT(kEruptorSuper)},
-    {HF_ITEM_R4_HYENA, "R-4 Hyena", "Super", WITH_COUNT(kHyenaSuper)},
-    {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Super", WITH_COUNT(kSluggerSuper)},
+    {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", "Super", WITH_COUNT(kEruptorSuper), SMR_TIER_SUPER},
+    {HF_ITEM_R4_HYENA, "R-4 Hyena", "Super", WITH_COUNT(kHyenaSuper), SMR_TIER_SUPER},
+    {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Super", WITH_COUNT(kSluggerSuper), SMR_TIER_SUPER},
 };
 #undef WITH_COUNT
 enum { EQUIPMENT_GROUP_COUNT = sizeof kEquipmentGroups / sizeof kEquipmentGroups[0] };

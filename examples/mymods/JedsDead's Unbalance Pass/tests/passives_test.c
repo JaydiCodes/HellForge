@@ -228,7 +228,7 @@ int main(void)
     registered_tick(&mod, 2.0f, NULL);
     assert(log_calls == logs && swap_calls == 19 && stat_calls == 2);
 
-    /* The F7 menu's switch: off releases every swap, on puts them back, and a refusal is counted. */
+    /* The menu's switch: off releases every swap, on puts them back, and a refusal is counted. */
     swap_calls = feed_calls = 0;
     UnbalanceSetProjectileSwaps(0);
     registered_tick(&mod, 2.0f, NULL);

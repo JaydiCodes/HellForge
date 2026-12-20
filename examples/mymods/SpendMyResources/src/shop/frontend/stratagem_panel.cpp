@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/loadouts.h"
 #include "../../text/upgrades.h"
 #include <algorithm>
 
@@ -24,6 +25,10 @@ static constexpr struct {
     {SMR_TEXT_FASTER_FIRE_TILE, SMR_TEXT_FASTER_FIRE_NAME, SMR_TEXT_FASTER_FIRE_DESCRIPTION},
     {SMR_TEXT_COOLDOWN_TILE, SMR_TEXT_COOLDOWN_NAME, SMR_TEXT_COOLDOWN_DESCRIPTION},
     {SMR_TEXT_STEADY_SPREAD_TILE, SMR_TEXT_STEADY_SPREAD_NAME, SMR_TEXT_STEADY_SPREAD_DESCRIPTION},
+    {SMR_TEXT_JUMP_RAPID_TILE, SMR_TEXT_JUMP_RAPID_NAME, SMR_TEXT_JUMP_RAPID_DESCRIPTION},
+    {SMR_TEXT_JUMP_RANGE_TILE, SMR_TEXT_JUMP_RANGE_NAME, SMR_TEXT_JUMP_RANGE_DESCRIPTION},
+    {SMR_TEXT_JUMP_ASSAULT_TILE, SMR_TEXT_JUMP_ASSAULT_NAME, SMR_TEXT_JUMP_ASSAULT_DESCRIPTION},
+    {SMR_TEXT_GATLING_CHAFF_TILE, SMR_TEXT_GATLING_CHAFF_NAME, SMR_TEXT_GATLING_CHAFF_DESCRIPTION},
 };
 
 const char* StratagemEffectName(SmrStratagemEffect effect)
@@ -53,6 +58,11 @@ static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect
     case SMR_STRAT_RAILCANNON_REPEAT:
         ImGui::TextWrapped(SMR_TEXT_FOLLOWUP_DELAY_STATS, amount / 1000);
         break;
+    case SMR_STRAT_GATLING_CHAFF:
+        ImGui::TextWrapped(SMR_TEXT_GATLING_CHAFF_STATS, amount,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_TRACKING_SPEED),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN));
+        break;
     case SMR_STRAT_GATLING_SLOW:
     case SMR_STRAT_GATLING_FAST:
         ImGui::TextWrapped(SMR_TEXT_FIRE_RATE_STATS, amount);
@@ -67,6 +77,22 @@ static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_AIM_STEP_MAX),
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_SALVO_SCATTER),
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_SHELL_SCATTER));
+        break;
+    case SMR_STRAT_JUMP_RAPID:
+    case SMR_STRAT_JUMP_RANGE:
+        ImGui::TextWrapped(SMR_TEXT_JUMP_ELITE_STATS, amount,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN));
+        break;
+    case SMR_STRAT_JUMP_ASSAULT:
+        ImGui::TextWrapped(SMR_TEXT_JUMP_ASSAULT_STATS,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_FORWARD_SPEED) * (1 + amount / 100),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED) *
+                (1 + SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_VERTICAL) / 100));
+        ImGui::TextWrapped(SMR_TEXT_JUMP_ASSAULT_TIMING,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_LAUNCH_TIME) *
+                (1 + SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_LAUNCH) / 100),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_SUSTAIN_TIME));
         break;
     case SMR_STRAT_EAGLE_REPEAT:
         ImGui::TextWrapped(SMR_TEXT_EAGLE_CALL_IN_STATS, amount);
@@ -91,6 +117,8 @@ static const char* StratagemUnavailable(const SmrStratagemStatus& status, const 
 {
     if (effect == SMR_STRAT_RAILCANNON_REPEAT && !status.railcannon_available)
         return SMR_TEXT_RAILCANNON_FOLLOWUP_UNAVAILABLE;
+    if (effect == SMR_STRAT_GATLING_CHAFF && !status.gatling_chaff_available)
+        return SMR_TEXT_GATLING_CHAFF_UNAVAILABLE;
     if (effect == SMR_STRAT_EAGLE_REPEAT && !row.eagle_repeat_available)
         return SMR_TEXT_EAGLE_FOLLOWUP_UNAVAILABLE;
     return nullptr;
@@ -99,6 +127,7 @@ static const char* StratagemUnavailable(const SmrStratagemStatus& status, const 
 static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row, SmrHelldiverTier tier, bool pending,
     float side, TileIcon icon, StratagemPreview& preview, StratagemPreview& hovered)
 {
+    const bool previewOnly = BrowsingUpgrades() && !UpgradeDraftEditable();
     const ImGuiStyle& style = ImGui::GetStyle();
     const float tileOffset = ImGui::CalcTextSize(SMR_TEXT_TIER_SUPER).x + 2 * style.ItemSpacing.x;
     const float available = ImGui::GetContentRegionAvail().x;
@@ -119,11 +148,11 @@ static void StratagemTier(const SmrStratagemStatus& status, SmrStratagemRow& row
             else ImGui::SetCursorPosX(tileX);
         }
         const auto pick = selected == effect ? SMR_STRAT_NONE : effect;
-        const bool enabled = status.available && !pending && !purchased &&
-            (!pick || !StratagemUnavailable(status, row, effect));
+        const bool enabled = previewOnly || (status.available && !pending && !purchased &&
+            (!pick || !StratagemUnavailable(status, row, effect)));
         ImGui::BeginDisabled(!enabled);
         const bool pressed = UpgradeTile(kEffects[effect].label, side, purchased == effect || selected == effect, icon);
-        if (pressed && enabled && SmrSelectStratagem(mod, row.type, tier, pick)) selected = pick;
+        if (pressed && enabled && !previewOnly && ChooseStratagem(row.type, tier, pick)) selected = pick;
         ImGui::EndDisabled();
         if (pressed || (ImGui::GetIO().NavVisible && ImGui::IsItemFocused()))
             preview = {row.type, tier, effect};
@@ -172,8 +201,10 @@ static void StratagemDetails(const SmrStratagemStatus& status, const SmrStratage
     if (purchased) ImGui::TextWrapped(SMR_TEXT_ALREADY_PURCHASED, StratagemEffectName(purchased));
     else
     {
-        if (selected) ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, StratagemEffectName(selected));
-        if (!status.available) ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
+        if (selected)
+            ImGui::TextWrapped(BrowsingUpgrades() ? SMR_TEXT_LOADOUTS_SELECTED : SMR_TEXT_SELECTED_FOR_PURCHASE,
+                StratagemEffectName(selected));
+        if (!status.available && !BrowsingUpgrades()) ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
         ImGui::TextUnformatted(SMR_TEXT_COST);
         unsigned price[CURRENCY_COUNT];
         for (size_t c = 0; c < CURRENCY_COUNT; ++c)
@@ -194,7 +225,7 @@ void StratagemPanel(SmrStratagemStatus& status, bool pending, float tileSide)
         ImGui::TextWrapped(SMR_TEXT_STRATAGEM_NO_UPGRADES);
         return;
     }
-    ImGui::TextWrapped(SMR_TEXT_STRATAGEM_TIER_HELP);
+    ImGui::TextWrapped(BrowsingUpgrades() ? SMR_TEXT_LOADOUTS_HELP : SMR_TEXT_STRATAGEM_TIER_HELP);
     const ImVec2 available = ImGui::GetContentRegionAvail();
     const float height = std::max(1.0f, available.y - ImGui::GetTextLineHeightWithSpacing());
     auto& saved = upgradeDetailViews.stratagem;

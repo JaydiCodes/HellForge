@@ -1,7 +1,9 @@
 #include "../src/shop/frontend/frontend_internal.h"
+#include "../src/shop/upgrade_loadouts.h"
 #include "../src/config/config_path.h"
 #include "../src/config/equipment_config.h"
 #include "../src/config/equipment_import.h"
+#include "../src/config/profile_storage.h"
 #include "canvas.h"
 #include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include "sounds.h"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -37,9 +40,15 @@ static bool exchangeReady = true, exchangePending;
 static bool checkoutComplete;
 static int purchaseCalls, continueCalls;
 static std::string fixtureLog;
+static char fixtureLogs[MAX_PATH * 4];
+static unsigned catalogueRequests, loadoutApplications, loadoutSkipped, clearUpgradeCalls;
+static int catalogueReady = 1;
+static bool catalogueEmpty;
+static bool loadoutApplyAllowed = true;
 struct HfMod { const HfApi* api; };
 static HfMod fixtureMod = {&fixtureApi};
 static SmrDestroyerStatus upgrade = {{5000, 40, 20, 3, 50}, 1, SMR_UPGRADE_NONE, SMR_UPGRADE_NONE, 0, {}};
+static void ClearFixtureUpgrades();
 static bool requisitionReady = true, overrideRequisitionBalance;
 static unsigned requisitionBalanceOverride;
 static unsigned FixtureRequisitionBalance()
@@ -70,6 +79,7 @@ static bool quoteValid = true;
 static SmrLoadoutQuote loadoutQuote = {2000, 1000, 1, 2, {{"R-36 Eruptor", 0}, {"MS-11 Solo Silo", 2000}}};
 const char* g_hellforgePixelShader = nullptr;
 static uint32_t FixtureState(HfMod*) { return fixtureState; }
+static const char* FixtureLogs(HfMod*) { return fixtureLogs; }
 static void CaptureLog(HfMod*, const char* format, ...)
 {
     char text[512];
@@ -157,7 +167,7 @@ extern "C" SmrConfigApplyState SmrConfigApplyStatus(const char*, char* result, s
 extern "C" void SmrFinishCheckout(int ready)
 {
     if (ready) CHECK(!modalShown);
-    else { upgrade.selected = SMR_UPGRADE_NONE; upgrade.extra = 0; }
+    else ClearFixtureUpgrades();
     checkoutComplete = false;
     automaticReady = ready != 0;
 }
@@ -171,6 +181,19 @@ extern "C" SmrDestroyerStatus SmrDestroyer(HfMod*)
 }
 static SmrEquipmentStatus equipment = {{}, 0, {}, 1};
 extern "C" SmrEquipmentStatus SmrEquipment(void) { return equipment; }
+static SmrEquipmentChoice browseChoices[] = {
+    {"fixture", "Fixture upgrade", "An upgrade for another weapon.", nullptr, 0, {}}
+};
+static SmrEquipmentGroup browseEquipment[] = {
+    {HF_ITEM_R4_HYENA, "R-4 Hyena", "Super", browseChoices, 1, SMR_TIER_SUPER},
+    {HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", "Super", browseChoices, 1, SMR_TIER_SUPER}
+};
+extern "C" const SmrEquipmentGroup* SmrAllEquipment(size_t* count, int* configured)
+{
+    *count = IM_ARRAYSIZE(browseEquipment);
+    *configured = 1;
+    return browseEquipment;
+}
 extern "C" int SmrSelectEquipment(HfMod*, const SmrEquipmentGroup* group, unsigned choice)
 {
     for (size_t i = 0; i < equipment.count; ++i)
@@ -217,12 +240,31 @@ extern "C" const char* SmrExtraName(uint32_t type)
 {
     if (type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE) return "Orbital Gatling Barrage";
     if (type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) return "Orbital Railcannon Strike";
+    if (type == HF_STRATAGEM_LIFT850_JUMP_PACK) return "LIFT-850 Jump Pack";
     for (const auto& choice : extraChoices)
         if (choice.type == type) return choice.name;
     return nullptr;
 }
 static SmrStratagemStatus stratagems;
+static SmrStratagemStatus browseStratagems;
+static void ClearFixtureUpgrades()
+{
+    upgrade.selected = SMR_UPGRADE_NONE;
+    if (upgrade.purchased != SMR_UPGRADE_EXTRA_SLOT) upgrade.extra = 0;
+    std::fill(std::begin(helldiver.selected), std::end(helldiver.selected), SMR_PERK_NONE);
+    for (size_t i = 0; i < equipment.count; ++i) equipment.tiers[i].selected = 0;
+    for (size_t i = 0; i < stratagems.count; ++i)
+        std::fill(std::begin(stratagems.rows[i].selected), std::end(stratagems.rows[i].selected), SMR_STRAT_NONE);
+}
+extern "C" int SmrClearUpgradeSelection(HfMod*)
+{
+    ++clearUpgradeCalls;
+    if (transactionPending || checkoutComplete || fixtureState != HF_STATE_SHIP) return 0;
+    ClearFixtureUpgrades();
+    return 1;
+}
 extern "C" SmrStratagemStatus SmrStratagems(void) { return stratagems; }
+extern "C" SmrStratagemStatus SmrAllStratagems(void) { return browseStratagems; }
 extern "C" int SmrSelectStratagem(HfMod*, uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect)
 {
     for (size_t i = 0; i < stratagems.count; ++i)
@@ -238,6 +280,45 @@ extern "C" size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity)
     size_t count = capacity < IM_ARRAYSIZE(extraChoices) ? capacity : IM_ARRAYSIZE(extraChoices);
     memcpy(choices, extraChoices, count * sizeof choices[0]);
     return count;
+}
+extern "C" void SmrRequestExtraCatalogue(void) { ++catalogueRequests; }
+extern "C" size_t SmrExtraCatalogue(SmrExtraBrowseChoice* choices, size_t capacity, int* ready)
+{
+    *ready = catalogueReady;
+    if (catalogueReady <= 0 || catalogueEmpty) return 0;
+    const size_t count = std::min(capacity, static_cast<size_t>(IM_ARRAYSIZE(extraChoices)));
+    for (size_t i = 0; i < count; ++i)
+    {
+        const auto& row = extraChoices[i];
+        choices[i] = {row.type, row.category, row.stable_id, row.base, {}, {}};
+        snprintf(choices[i].name, sizeof choices[i].name, "%s", row.name);
+        snprintf(choices[i].icon, sizeof choices[i].icon, "%s", row.icon ? row.icon : "");
+    }
+    return count;
+}
+extern "C" int SmrApplyUpgradeLoadout(HfMod*, const SmrSavedUpgrades* saved, unsigned* skipped)
+{
+    ++loadoutApplications;
+    if (!loadoutApplyAllowed) return 0;
+    ClearFixtureUpgrades();
+    upgrade.selected = saved->destroyer;
+    upgrade.extra = saved->extra;
+    std::copy(saved->helldiver, saved->helldiver + SMR_TIER_COUNT, helldiver.selected);
+    for (size_t i = 0; i < saved->equipment_count; ++i)
+        for (size_t j = 0; j < equipment.count; ++j)
+        {
+            auto& row = equipment.tiers[j];
+            if (row.group->item != saved->equipment[i].item || row.group->tier_id != saved->equipment[i].tier) continue;
+            for (size_t choice = 0; choice < row.group->count; ++choice)
+                if (!strcmp(row.group->choices[choice].key, saved->equipment[i].choice))
+                    row.selected = static_cast<unsigned>(choice + 1);
+        }
+    for (size_t i = 0; i < saved->stratagem_count; ++i)
+        for (size_t j = 0; j < stratagems.count; ++j)
+            if (stratagems.rows[j].type == saved->stratagems[i].type)
+                stratagems.rows[j].selected[saved->stratagems[i].tier] = saved->stratagems[i].effect;
+    *skipped = loadoutSkipped;
+    return 1;
 }
 extern "C" int SmrBalance(unsigned* balance) { *balance = FixtureRequisitionBalance(); return requisitionReady; }
 extern "C" int SmrLoadoutOpen(HfMod*) { return pickerOpen && fixtureState == HF_STATE_SHIP; }
@@ -299,13 +380,38 @@ extern "C" SmrCheckoutAction SmrCheckout(unsigned* total, unsigned upgrade_price
 {
     *total = due;
     memcpy(upgrade_price, tuning[upgrade.selected].price, sizeof tuning[0].price);
+    bool upgrades = upgrade.selected != SMR_UPGRADE_NONE;
+    const auto add = [&](const unsigned price[CURRENCY_COUNT])
+    {
+        for (size_t i = 0; i < CURRENCY_COUNT; ++i)
+            upgrade_price[i] = upgrade_price[i] > UINT32_MAX - price[i] ? UINT32_MAX : upgrade_price[i] + price[i];
+    };
+    for (SmrHelldiverPerk perk : helldiver.selected)
+        if (const auto* selected = SmrGetHelldiverTuning(perk)) { add(selected->price); upgrades = true; }
+    for (size_t i = 0; i < equipment.count; ++i)
+        if (const auto& row = equipment.tiers[i]; row.selected)
+        {
+            add(row.group->choices[row.selected - 1].price);
+            upgrades = true;
+        }
+    for (size_t i = 0; i < stratagems.count; ++i)
+        for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+            if (const auto effect = stratagems.rows[i].selected[tier])
+            {
+                unsigned price[CURRENCY_COUNT];
+                for (size_t currency = 0; currency < CURRENCY_COUNT; ++currency)
+                    price[currency] = SmrStratagemPrice(&stratagems.tuning, stratagems.rows[i].config_index,
+                        tier, effect, currency);
+                add(price);
+                upgrades = true;
+            }
     *pending = transactionPending || checkoutComplete;
     const uint64_t requisition = SmrRequisitionDue(due, upgrade_price);
     if (*pending || (requisition && (!requisitionReady || requisition > FixtureRequisitionBalance())))
         return SMR_CHECKOUT_BLOCKED;
     for (size_t i = COMMON_SAMPLES; i < CURRENCY_COUNT; ++i)
         if (upgrade_price[i] > upgrade.balance[i]) return SMR_CHECKOUT_BLOCKED;
-    return due || upgrade.selected ? SMR_CHECKOUT_PURCHASE : SMR_CHECKOUT_CONTINUE;
+    return due || upgrades ? SMR_CHECKOUT_PURCHASE : SMR_CHECKOUT_CONTINUE;
 }
 extern "C" int SmrCheckoutComplete() { return checkoutComplete; }
 extern "C" int SmrConfirmCheckout(HfMod*, SmrCheckoutAction action)
@@ -379,6 +485,31 @@ static void Draw(float dt = 1.0f / 60)
     BeginFrontendFrame();
     editorapp::Modal(nullptr, 1280, 720, dt);
     ImGui::Render();
+}
+
+static void CheckCostTooltip()
+{
+    const unsigned price[CURRENCY_COUNT] = {5}, balance[CURRENCY_COUNT] = {20};
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(112, 112);
+    std::string text;
+    for (int frame = 0; frame < 60; ++frame)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(100, 100), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(300, 100), ImGuiCond_Always);
+        ImGui::Begin("Cost tooltip fixture", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::SetCursorScreenPos(ImVec2(110, 110));
+        ImGui::LogToBuffer();
+        editorapp::UpgradeCostValues(price, balance);
+        text = GImGui->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        if (text.find("Requisition slips: wallet balance / cost") != std::string::npos) break;
+    }
+    CHECK(text.find("Requisition slips: wallet balance / cost") != std::string::npos);
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
 }
 
 static void CheckCostPanel(const char* total, bool breakdown, float width = 1280, float height = 720)
@@ -668,14 +799,16 @@ static void CheckKillSummary()
     CHECK(editorapp::KillSummaryShowing(fixtureNow) && editorapp::KillCardAmount(fixtureNow) == 100);
     fixtureNow += 250;
     const std::string abandoned = DrawKillCard();
-    CHECK(abandoned.find("Mission abandoned: 20% paid") != std::string::npos &&
+    CHECK(abandoned.find("Mission abandoned: 20% of kill rewards paid") != std::string::npos &&
+        abandoned.find("No time bonus.") != std::string::npos &&
         abandoned.find("100") != std::string::npos && abandoned.find("500") == std::string::npos);
     killSummary = {4, 3, 2, 2, 601, 501, 301, 26, 65, SMR_KILL_OUTCOME_FAILED};
     editorapp::Tick();
     fixtureNow += 250;
     const std::string failed = DrawKillCard();
     CHECK(editorapp::KillCardAmount(fixtureNow) == 65 && failed.find("65") != std::string::npos &&
-        failed.find("Mission failed: 20% paid") != std::string::npos &&
+        failed.find("Mission failed: 20% of kill rewards paid") != std::string::npos &&
+        failed.find("No time bonus.") != std::string::npos &&
         failed.find("Team kills: 3") != std::string::npos && failed.find("Your kills: 2") != std::string::npos &&
         failed.find("601") == std::string::npos && failed.find("501") == std::string::npos &&
         failed.find("301") == std::string::npos && failed.find("26 Req") == std::string::npos);
@@ -689,9 +822,16 @@ static void CheckKillSummary()
             accentBottom = std::max(accentBottom, vertex.pos.y);
         }
     CHECK(accentBottom - accentTop > ImGui::GetFontSize());
+    killSummary = {5, 3, 2, 2, 601, 501, 301, 26, 327, SMR_KILL_OUTCOME_NORMAL, 1250, 750};
+    editorapp::Tick();
+    fixtureNow += 250;
+    const std::string combined = DrawKillCard();
+    CHECK(editorapp::KillCardAmount(fixtureNow) == 1577 && combined.find("Mission rewards") != std::string::npos &&
+        combined.find("1577") != std::string::npos && combined.find("Time bonus (12:30 left): 1250 Req") != std::string::npos &&
+        combined.find("Contribution bonus: 26 Req") != std::string::npos);
     fixtureState = HF_STATE_MISSION;
     editorapp::Tick();
-    killSummary = {5, 1, 1, 1, 100, 100, 100, 0, 100, SMR_KILL_OUTCOME_NORMAL};
+    killSummary = {6, 1, 1, 1, 100, 100, 100, 0, 100, SMR_KILL_OUTCOME_NORMAL};
     editorapp::Tick();
     fixtureState = HF_STATE_SHIP;
     editorapp::Tick();
@@ -792,6 +932,7 @@ static void CheckSettingsSectionNames()
         {"exchange-rates.json", "Exchange Rates"},
         {"helldiver-upgrades.json", "Helldiver Upgrades"},
         {"kill-rewards.json", "Kill Rewards"},
+        {"mission-rewards.json", "Mission Rewards"},
         {"modded-content.json", "Modded Content"},
         {"prices.json", "Prices"},
         {"stratagem-upgrades.json", "Stratagem Upgrades"},
@@ -2133,6 +2274,28 @@ static void CheckInheritedEffectEditing()
         section = ImHashStr(key, 0, section);
     SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "orbital.scatter", true);
     CHECK(DrawSettingsText().find("Leave blank to inherit 10. Edits affect only this option.") != std::string::npos);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "super");
+    section = upgrades;
+    for (const char* key : {"super", "Orbital Gatling Barrage", "chaff_targeting", "effects"})
+        section = ImHashStr(key, 0, section);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "tracking_speed", true);
+    CHECK(DrawSettingsText().find("Leave blank to inherit 20. Edits affect only this option.") != std::string::npos);
+    const ImGuiID trackingSpeed = ImHashStr("tracking_speed", 0, section);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, trackingSpeed));
+    io.AddInputCharactersUTF8("12.5");
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        config.At("super").At("effects").At("Orbital Gatling Barrage").At("chaff_targeting").GetNumber("tracking_speed") == 12.5);
+    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "cooldown_percent", true);
+    CHECK(DrawSettingsText().find("Leave blank to inherit 20. Edits affect only this option.") != std::string::npos);
+    const ImGuiID chaffCooldown = ImHashStr("cooldown_percent", 0, section);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, chaffCooldown));
+    io.AddInputCharactersUTF8("27.5");
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        config.At("super").At("effects").At("Orbital Gatling Barrage").At("chaff_targeting").GetNumber("cooldown_percent") == 27.5);
 
     SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Eagle Airstrike");
     SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "super");
@@ -2749,7 +2912,7 @@ static void CheckSettingsLayout(const char* screenshot)
         }
 
         for (const char* section : {"equipment-upgrades.json", "exchange-rates.json", "helldiver-upgrades.json",
-                 "kill-rewards.json", "modded-content.json", "prices.json", "stratagem-upgrades.json"})
+                 "kill-rewards.json", "mission-rewards.json", "modded-content.json", "prices.json", "stratagem-upgrades.json"})
         {
             const ImGuiID sectionPage = SettingsTabId(window, section);
             SelectSettingsSection(window, section);
@@ -2759,6 +2922,12 @@ static void CheckSettingsLayout(const char* screenshot)
             auto* sectionFields = SettingsChild(window, sectionPage, "Settings fields");
             auto* sectionToolbar = SettingsChild(window, sectionPage, "Settings toolbar");
             ImGuiID equipmentDescription = 0;
+            if (!strcmp(section, "mission-rewards.json"))
+            {
+                const auto text = DrawSettingsText();
+                CHECK(text.find("Requisition per minute remaining") != std::string::npos &&
+                    text.find("Failed or abandoned missions pay no time bonus") != std::string::npos);
+            }
             if (!strcmp(section, "equipment-upgrades.json"))
             {
                 const ImGuiID tabs = sectionFields->GetID("Equipment settings");
@@ -3619,6 +3788,7 @@ static void CheckHelldiverTab(const char* screenshot, bool expectGameIcons, floa
     CHECK(editorapp::checkoutPanel == editorapp::CheckoutPanel::Helldiver);
     Draw(0.20f);
     CheckModalText("Primary Ammo Trade-off", "Show Stats", "Cost:", "Primary ammo: -50%");
+    CheckModalText("40 / 15", nullptr, nullptr, "15 / 40");
     ToggleUpgradeStats();
     CheckModalText("Primary ammo: -50%", "Secondary ammo: +50%", "Hide Stats");
     const ImRect primary = PressHelldiverPerk(SMR_TIER_PLUS, SMR_PERK_PRIMARY_TRADEOFF);
@@ -3738,6 +3908,447 @@ static void CheckModalText(const char* text, const char* second, const char* thi
     ImGui::Render();
 }
 
+static ImGuiWindow* UpgradeEditor()
+{
+    auto* window = ImGui::FindWindowByName("Spend My Resources - Upgrades");
+    return SettingsPane(window, "Loadout editor");
+}
+
+static void SelectSavedLoadout(ImGuiWindow* list, int index)
+{
+    const ImGuiID row = list->GetID(index);
+    ActivateSettingsId(list, ImHashStr("##loadout", 0, row));
+}
+
+static void CheckStratagemCataloguePreview(ImGuiWindow* catalogue, ImGuiID bar)
+{
+    using namespace editorapp;
+    browseStratagems = {};
+    browseStratagems.configured = browseStratagems.gatling_chaff_available = 1;
+    browseStratagems.count = 1;
+    auto& row = browseStratagems.rows[0];
+    row.type = HF_STRATAGEM_ORBITAL_GATLING_BARRAGE;
+    row.first[SMR_TIER_PLUS] = row.last[SMR_TIER_PLUS] = SMR_STRAT_GATLING_STEADY;
+    row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_GATLING_CHAFF;
+    browseStratagems.tuning.effects[0][SMR_STRAT_GATLING_CHAFF] = {{47}, 1u << SMR_STRAT_VALUE_AMOUNT};
+
+    ActivateSettingsId(catalogue, ImHashStr("Stratagems", 0, bar));
+    DrawLayout();
+    CHECK(catalogue->DC.ChildWindows.Size == 2);
+    auto* list = catalogue->DC.ChildWindows[0];
+    auto* details = catalogue->DC.ChildWindows[1];
+    auto& io = ImGui::GetIO();
+    CHECK(io.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard);
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+
+    BeginFrontendFrame();
+    GImGui->NavWindow = list;
+    GImGui->NavLayer = ImGuiNavLayer_Main;
+    GImGui->NavInputSource = ImGuiInputSource_Keyboard;
+    ImGui::NavInitWindow(list, true);
+    const ImVec2 size = io.DisplaySize;
+    Modal(nullptr, size.x, size.y, 1.0f / 60);
+    const ImGuiID first = GImGui->NavInitResult.ID;
+    ImGui::Render();
+
+    const int type = static_cast<int>(row.type), plus = SMR_TIER_PLUS, super = SMR_TIER_SUPER;
+    const ImGuiID typeId = list->GetID(type);
+    const ImGuiID steady = ImHashStr("SS", 0, ImHashData(&plus, sizeof plus, typeId));
+    const ImGuiID chaff = ImHashStr("CT", 0, ImHashData(&super, sizeof super, typeId));
+    CHECK(first == steady);
+    DrawLayout();
+    CHECK(GImGui->NavId == steady);
+    io.AddKeyEvent(ImGuiKey_DownArrow, true);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_DownArrow, false);
+    DrawLayout();
+    CHECK(GImGui->NavId == chaff);
+    auto text = DrawSettingsText();
+    CHECK(text.find("Super: Chaff Targeting") != std::string::npos &&
+        text.find("Upgrade selection unavailable.") == std::string::npos);
+
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    DrawLayout();
+    CHECK(GImGui->LastActiveId == chaff);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    DrawLayout();
+    CHECK(!UpgradeStratagems().rows[0].selected[SMR_TIER_SUPER] &&
+        !LoadoutHasUnsavedChanges() && !purchaseCalls);
+    ActivateLayoutItem(details, "###UpgradeStats");
+    text = DrawSettingsText();
+    CHECK(text.find("Searches 47 m around the beacon; tracks at 20 m/s. Shots keep their normal scatter.") != std::string::npos);
+    ActivateLayoutItem(details, "###UpgradeStats");
+    browseStratagems = {};
+}
+
+static void RemoveInvoiceUpgrade(const char* category, int first = -1, int second = -1)
+{
+    ImGuiWindow* panel = PanelWindow();
+    ImGuiID id = ImHashStr(category, 0, panel->GetID("Invoice"));
+    if (first >= 0) id = ImHashData(&first, sizeof first, id);
+    if (second >= 0) id = ImHashData(&second, sizeof second, id);
+    ActivateSettingsId(panel, ImHashStr(" X ##invoice-remove", 0, id));
+}
+
+static void RemoveInvoiceEquipment(const SmrEquipmentGroup* group)
+{
+    ImGuiWindow* panel = PanelWindow();
+    ImGuiID id = ImHashStr("equipment", 0, panel->GetID("Invoice"));
+    id = ImHashData(&group, sizeof group, id);
+    ActivateSettingsId(panel, ImHashStr(" X ##invoice-remove", 0, id));
+}
+
+static ImRect InvoiceControlRect(ImGuiWindow* panel, ImGuiID id)
+{
+    BeginFrontendFrame();
+    GImGui->NavWindow = panel;
+    GImGui->NavId = id;
+    GImGui->NavActivateId = GImGui->NavActivateDownId = GImGui->NavActivatePressedId = 0;
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    editorapp::Modal(nullptr, size.x, size.y, 1.0f / 60);
+    CHECK(GImGui->NavIdIsAlive);
+    ImGui::Render();
+    ImRect button = panel->NavRectRel[ImGuiNavLayer_Main];
+    button.Translate(panel->Pos);
+    CHECK(panel->InnerClipRect.Contains(button.GetCenter()));
+    return button;
+}
+
+static void ClickInvoiceAt(const ImVec2& position)
+{
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(position.x, position.y);
+    DrawLayout();
+    io.AddMouseButtonEvent(0, true);
+    DrawLayout();
+    io.AddMouseButtonEvent(0, false);
+    DrawLayout();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+}
+
+static void ClearInvoiceUpgrades()
+{
+    ImGuiWindow* panel = PanelWindow();
+    ActivateSettingsId(panel, ImHashStr("Clear upgrade loadout", 0, panel->GetID("Invoice")));
+}
+
+static void CheckInvoiceRemoval()
+{
+    using namespace editorapp;
+    const unsigned balance = upgrade.balance[REQUISITION_SLIPS];
+    upgrade.balance[REQUISITION_SLIPS] = 3000;
+    unsigned gear, price[CURRENCY_COUNT];
+    int pending;
+    CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT && helldiver.selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT &&
+        equipment.tiers[0].selected == 1 && stratagems.rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_BLOCKED && gear == 2750 &&
+        price[REQUISITION_SLIPS] == 2000 && price[COMMON_SAMPLES] == 17 &&
+        price[RARE_SAMPLES] == 3 && price[SUPER_SAMPLES] == 2 && price[FORGE_CREDITS] == 7);
+    CheckModalText("Clear upgrade loadout", "Mission upgrades", " X ");
+    ImGuiWindow* panel = PanelWindow();
+    const ImGuiID invoice = panel->GetID("Invoice");
+    const ImGuiID clear = ImHashStr("Clear upgrade loadout", 0, invoice);
+    const ImGuiID destroyer = ImHashStr(" X ##invoice-remove", 0, ImHashStr("destroyer", 0, invoice));
+    const ImRect clearRect = InvoiceControlRect(panel, clear);
+    const ImRect removeRect = InvoiceControlRect(panel, destroyer);
+    const ImGuiTable* table = ImGui::TableFindByID(invoice);
+    CHECK(table && clearRect.Min.x >= table->Columns[0].WorkMinX + ImGui::CalcTextSize("Mission upgrades").x &&
+        clearRect.Max.x <= table->OuterRect.Max.x && clearRect.Max.y <= removeRect.Min.y);
+    CHECK(removeRect.Min.x >= table->Columns[1].WorkMinX && removeRect.Max.x < table->Columns[1].WorkMaxX);
+
+    transactionPending = 1;
+    const unsigned clearCalls = clearUpgradeCalls;
+    RemoveInvoiceUpgrade("helldiver", SMR_TIER_PLUS);
+    ClearInvoiceUpgrades();
+    CHECK(clearUpgradeCalls == clearCalls);
+    CHECK(helldiver.selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT);
+    CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT && equipment.tiers[0].selected == 1 &&
+        stratagems.rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    transactionPending = 0;
+
+    ClickInvoiceAt(InvoiceControlRect(panel, destroyer).GetCenter());
+    CHECK(!upgrade.selected && !destroyerExtra && helldiver.selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT &&
+        equipment.tiers[0].selected == 1 && stratagems.rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE &&
+        gear == 2750 && !price[REQUISITION_SLIPS] && !price[FORGE_CREDITS]);
+    CheckModalText("2750", "R-36 Eruptor", nullptr, "Support Upgrade");
+
+    RemoveInvoiceUpgrade("helldiver", SMR_TIER_PLUS);
+    CHECK(!helldiver.selected[SMR_TIER_PLUS] && equipment.tiers[0].selected == 1 &&
+        stratagems.rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && !price[COMMON_SAMPLES]);
+    RemoveInvoiceEquipment(&browseEquipment[1]);
+    CHECK(!equipment.tiers[0].selected && stratagems.rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && !price[SUPER_SAMPLES]);
+    RemoveInvoiceUpgrade("stratagem", HF_STRATAGEM_EAGLE_AIRSTRIKE, SMR_TIER_ELITE);
+    CHECK(!stratagems.rows[0].selected[SMR_TIER_ELITE]);
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && gear == 2750);
+    for (unsigned amount : price) CHECK(!amount);
+    CheckModalText("Restricted item access", nullptr, nullptr, "Mission upgrades");
+    CheckModalText("Restricted item access", nullptr, nullptr, "Clear upgrade loadout");
+    CHECK(clearUpgradeCalls == clearCalls);
+    const SmrUpgradeTuning savedTuning = tuning[SMR_UPGRADE_SUPPORT];
+    std::fill(std::begin(tuning[SMR_UPGRADE_SUPPORT].price), std::end(tuning[SMR_UPGRADE_SUPPORT].price), 0);
+    CHECK(SmrSelectUpgrade(&fixtureMod, SMR_UPGRADE_SUPPORT, 0));
+    ImGui::SetScrollY(panel, 0);
+    Draw();
+    CheckModalText("Support Upgrade", "No charge", " X ");
+    ClickInvoiceAt(InvoiceControlRect(panel, destroyer).GetCenter());
+    CHECK(!upgrade.selected);
+    tuning[SMR_UPGRADE_SUPPORT] = savedTuning;
+    due = 0;
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_CONTINUE);
+    CheckModalText("Nothing to purchase.", "Continue to Ready");
+    due = 2750;
+
+    PressModalButton("Loadouts");
+    Draw();
+    SelectSavedLoadout(PanelWindow(), 0);
+    Draw();
+    CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT && helldiver.selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT &&
+        equipment.tiers[0].selected == 1 && stratagems.rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    ClearInvoiceUpgrades();
+    CHECK(clearUpgradeCalls == clearCalls + 1 && !upgrade.selected && !helldiver.selected[SMR_TIER_PLUS] &&
+        !equipment.tiers[0].selected && !stratagems.rows[0].selected[SMR_TIER_ELITE]);
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && gear == 2750);
+    for (unsigned amount : price) CHECK(!amount);
+    UpgradeLoadoutStore store;
+    std::string error;
+    CHECK(LoadUpgradeLoadouts(fixtureLogs, store, error) && store.defaultName == "Alpha" &&
+        store.loadouts.size() == 1 && store.loadouts[0].destroyer == SMR_UPGRADE_SUPPORT &&
+        store.loadouts[0].helldiver[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT &&
+        store.loadouts[0].equipment.size() == 1 && store.loadouts[0].stratagems.size() == 1);
+    PressModalButton("Purchase");
+    CHECK(purchaseCalls == 1 && transactionPending);
+    purchaseCalls = transactionPending = 0;
+
+    PressModalButton("Loadouts");
+    Draw();
+    SelectSavedLoadout(PanelWindow(), 0);
+    auto& io = ImGui::GetIO();
+    const ImVec2 originalSize = io.DisplaySize;
+    io.DisplaySize = ImVec2(480, 720);
+    DrawLayout();
+    DrawLayout();
+    panel = PanelWindow();
+    const ImGuiID narrowInvoice = panel->GetID("Invoice");
+    const ImRect narrowClear = InvoiceControlRect(panel, ImHashStr("Clear upgrade loadout", 0, narrowInvoice));
+    table = ImGui::TableFindByID(narrowInvoice);
+    CHECK(table && narrowClear.Max.x > table->Columns[0].ClipRect.Max.x + 2 &&
+        narrowClear.Max.x <= table->OuterRect.Max.x);
+    ClickInvoiceAt(ImVec2(table->Columns[0].ClipRect.Max.x + 1, narrowClear.GetCenter().y));
+    CHECK(clearUpgradeCalls == clearCalls + 2 && !upgrade.selected && !helldiver.selected[SMR_TIER_PLUS] &&
+        !equipment.tiers[0].selected && !stratagems.rows[0].selected[SMR_TIER_ELITE]);
+    io.DisplaySize = originalSize;
+    Draw();
+    PressModalButton("Loadouts");
+    Draw();
+    SelectSavedLoadout(PanelWindow(), 0);
+    upgrade.balance[REQUISITION_SLIPS] = balance;
+    puts("PASS invoice removal: individual upgrades, clear, pending, totals and saved loadouts.");
+}
+
+static void CheckUpgradeLoadouts()
+{
+    using namespace editorapp;
+    auto& io = ImGui::GetIO();
+    const ImGuiConfigFlags previousFlags = io.ConfigFlags;
+    CHECK(!(previousFlags & ImGuiConfigFlags_NavEnableKeyboard));
+    requested = true;
+    Tick();
+    CHECK(shopOpen && checkoutPanel == CheckoutPanel::Destroyer && !HasUpgradeLoadouts());
+    CheckModalText("Destroyer", nullptr, nullptr, "Loadouts");
+    CloseCheckout();
+
+    const unsigned requests = catalogueRequests;
+    OpenMenuPage("Upgrades");
+    CHECK(menuScreen == MenuScreen::Upgrades && catalogueRequests == requests + 1 &&
+        (io.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard));
+    DrawLayout();
+    auto* root = ImGui::FindWindowByName("Spend My Resources - Upgrades");
+    auto* sidebar = UpgradeEditor();
+    auto* catalogue = SettingsPane(root, "All upgrades");
+    const ImGuiID bar = catalogue->GetID("Upgrade catalogue");
+    const ImGuiID destroyer = ImHashStr("Destroyer", 0, bar);
+    ActivateSettingsId(catalogue, ImHashStr("##Extra Stratagem Slot", 0, destroyer));
+    CHECK(destroyerSelection == SMR_UPGRADE_EXTRA_SLOT - 1 && !UpgradeDestroyer().selected);
+    auto text = DrawSettingsText();
+    CHECK(text.find("Choose an extra stratagem") != std::string::npos && text.find("Cost:") != std::string::npos);
+
+    catalogueReady = -1;
+    text = DrawSettingsText();
+    CHECK(text.find("Extra stratagems are unavailable") != std::string::npos &&
+        text.find("Retry loading") != std::string::npos);
+    const unsigned beforeRetry = catalogueRequests;
+    CHECK(catalogue->DC.ChildWindows.Size == 1);
+    ActivateLayoutItem(catalogue->DC.ChildWindows[0], "Retry loading");
+    CHECK(catalogueRequests == beforeRetry + 1);
+    catalogueReady = 1;
+
+    const ImGuiID helldiverTab = ImHashStr("Helldiver", 0, bar);
+    ActivateSettingsId(catalogue, helldiverTab);
+    DrawLayout();
+    const int tier = SMR_TIER_PLUS, perk = SMR_PERK_GRENADE_KIT;
+    const ImGuiID tierId = ImHashData(&tier, sizeof tier, ImHashStr("Helldiver tiers", 0, helldiverTab));
+    ActivateSettingsId(catalogue, ImHashStr("##Perk", 0, ImHashData(&perk, sizeof perk, tierId)));
+    text = DrawSettingsText();
+    CHECK(helldiverSelection == SMR_PERK_GRENADE_KIT && !UpgradeHelldiver().selected[tier] &&
+        text.find("Plus: Grenade Kit") != std::string::npos && text.find("Cost:") != std::string::npos);
+
+    SmrEquipmentChoice choices[] = {
+        {"first", "First upgrade", "First preview.", nullptr, 0, {}},
+        {"second", "Second upgrade", "Second preview.", nullptr, 0, {}}
+    };
+    const SmrEquipmentGroup previous = browseEquipment[0];
+    browseEquipment[0].choices = choices;
+    browseEquipment[0].count = IM_ARRAYSIZE(choices);
+    const ImGuiID equipmentTab = ImHashStr("Equipment", 0, bar);
+    ActivateSettingsId(catalogue, equipmentTab);
+    DrawLayout();
+    const int group = 0;
+    const ImGuiID groupId = ImHashData(&group, sizeof group, equipmentTab);
+    ActivateSettingsId(catalogue, ImHashStr("Second upgrade###second", 0, groupId));
+    text = DrawSettingsText();
+    CHECK(text.find("Second preview.") != std::string::npos &&
+        !UpgradeEquipmentChoice(browseEquipment[0]) && !LoadoutHasUnsavedChanges());
+    browseEquipment[0] = previous;
+    CheckStratagemCataloguePreview(catalogue, bar);
+    ActivateSettingsId(catalogue, destroyer);
+
+    ActivateLayoutItem(sidebar, "New loadout");
+    ActivateSettingsId(sidebar, sidebar->GetID("##loadout-name"));
+    CHECK(ImGui::GetActiveID() == sidebar->GetID("##loadout-name"));
+    ImGui::GetIO().AddInputCharactersUTF8("Alpha");
+    DrawLayout();
+    CHECK(LoadoutHasUnsavedChanges());
+
+    ActivateSettingsId(catalogue, ImHashStr("##Extra Stratagem Slot", 0, destroyer));
+    CHECK(ChooseDestroyer(SMR_UPGRADE_EXTRA_SLOT, HF_STRATAGEM_ORBITAL_PRECISION_STRIKE, 123));
+    text = DrawSettingsText();
+    CHECK(text.find("Selected extra is unavailable") != std::string::npos &&
+        text.find("Selected: None") == std::string::npos);
+    catalogueEmpty = true;
+    text = DrawSettingsText();
+    CHECK(text.find("No eligible extras") != std::string::npos &&
+        text.find("Selected extra is unavailable") != std::string::npos);
+    catalogueEmpty = false;
+
+    ActivateSettingsId(catalogue, ImHashStr("##Support Upgrade", 0, destroyer));
+    CHECK(UpgradeDestroyer().selected == SMR_UPGRADE_SUPPORT);
+    CHECK(ChooseHelldiver(SMR_TIER_PLUS, SMR_PERK_GRENADE_KIT));
+    ActivateSettingsId(catalogue, equipmentTab);
+    DrawLayout();
+    text = DrawSettingsText();
+    CHECK(text.find("R-4 Hyena") != std::string::npos && text.find("R-36 Eruptor") != std::string::npos &&
+        !equipment.count);
+    CHECK(ChooseEquipment(browseEquipment[1], 1));
+    CHECK(ChooseStratagem(HF_STRATAGEM_EAGLE_AIRSTRIKE, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE));
+    ActivateLayoutItem(sidebar, "Save loadout");
+    CHECK(!LoadoutHasUnsavedChanges());
+    UpgradeLoadoutStore store;
+    std::string error;
+    CHECK(LoadUpgradeLoadouts(fixtureLogs, store, error) && store.loadouts.size() == 1 &&
+        store.loadouts[0].name == "Alpha" && store.loadouts[0].destroyer == SMR_UPGRADE_SUPPORT &&
+        store.loadouts[0].helldiver[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT &&
+        store.loadouts[0].equipment.size() == 1 && store.loadouts[0].stratagems.size() == 1);
+    ActivateLayoutItem(sidebar, "Default loadout");
+    CHECK(LoadUpgradeLoadouts(fixtureLogs, store, error) && store.defaultName == "Alpha");
+
+    CHECK(ChooseHelldiver(SMR_TIER_PLUS, SMR_PERK_PRIMARY_TRADEOFF));
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Upgrades && ConfigExitPending());
+    DrawLayout();
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Upgrades && !ConfigExitPending() && LoadoutHasUnsavedChanges());
+    PressEscape();
+    CHECK(ConfigExitPending());
+    DrawLayout();
+    ActivateLayoutItem(ImGui::FindWindowByName("Discard unsaved loadout?"), "Keep editing");
+    CHECK(!ConfigExitPending() && LoadoutHasUnsavedChanges());
+    ActivateLayoutItem(sidebar, "Discard changes");
+    CHECK(!LoadoutHasUnsavedChanges() && UpgradeHelldiver().selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT);
+    PressEscape();
+    CHECK((io.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) ==
+        (previousFlags & ImGuiConfigFlags_NavEnableKeyboard));
+    PressEscape();
+    CHECK(menuScreen == MenuScreen::Closed && !modalShown);
+
+    browseChoices[0].price[SUPER_SAMPLES] = 1;
+    equipment.count = 1;
+    equipment.tiers[0] = {&browseEquipment[1], 0, 0, 1};
+    stratagems = {};
+    stratagems.available = stratagems.configured = 1;
+    stratagems.count = 1;
+    stratagems.rows[0].type = HF_STRATAGEM_EAGLE_AIRSTRIKE;
+    stratagems.tuning.price[SMR_TIER_ELITE][RARE_SAMPLES] = 3;
+    const auto applications = loadoutApplications;
+    requested = true;
+    Tick();
+    CHECK(shopOpen && checkoutPanel == CheckoutPanel::Purchase && loadoutApplications == applications + 1 &&
+        upgrade.selected == SMR_UPGRADE_SUPPORT && helldiver.selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT &&
+        !purchaseCalls && !transactionPending);
+    Draw();
+    CheckInvoiceRemoval();
+    const auto applicationsAfterReview = loadoutApplications;
+    PressModalButton("Destroyer");
+    PressModalButton("##Orbital Upgrade", true);
+    CHECK(upgrade.selected == SMR_UPGRADE_ORBITAL && !purchaseCalls);
+    PressModalButton("Review purchase");
+    PressModalButton("Purchase");
+    CHECK(purchaseCalls == 1 && transactionPending);
+    purchaseCalls = transactionPending = 0;
+    CloseCheckout();
+    browseChoices[0].price[SUPER_SAMPLES] = 0;
+    equipment = {};
+    equipment.configured = 1;
+    stratagems = {};
+
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    OpenMenuPage("Upgrades");
+    DrawLayout();
+    sidebar = UpgradeEditor();
+    auto* list = SettingsPane(sidebar, "Saved upgrade loadouts");
+    SelectSavedLoadout(list, 0);
+    ActivateLayoutItem(sidebar, "Default loadout");
+    CHECK(LoadUpgradeLoadouts(fixtureLogs, store, error) && store.defaultName.empty());
+    PressEscape();
+    CHECK(io.ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard);
+    io.ConfigFlags = previousFlags;
+    PressEscape();
+    requested = true;
+    Tick();
+    CHECK(checkoutPanel == CheckoutPanel::Destroyer && HasUpgradeLoadouts() &&
+        loadoutApplications == applicationsAfterReview);
+    Draw();
+    PressModalButton("Loadouts");
+    CHECK(checkoutPanel == CheckoutPanel::Loadouts);
+    Draw();
+    loadoutSkipped = 2;
+    SelectSavedLoadout(PanelWindow(), 0);
+    CHECK(checkoutPanel == CheckoutPanel::Purchase && loadoutApplications == applicationsAfterReview + 1 && !purchaseCalls);
+    CheckModalText("Some saved upgrades were unavailable (2)");
+    loadoutSkipped = 0;
+    PressModalButton("Loadouts");
+    CHECK(checkoutPanel == CheckoutPanel::Loadouts);
+
+    OpenMenuPage("Upgrades");
+    DrawLayout();
+    sidebar = UpgradeEditor();
+    list = SettingsPane(sidebar, "Saved upgrade loadouts");
+    SelectSavedLoadout(list, 0);
+    ActivateLayoutItem(sidebar, "Delete loadout");
+    DrawLayout();
+    ActivateLayoutItem(ImGui::FindWindowByName("Delete this loadout?"), "Delete loadout");
+    CHECK(LoadUpgradeLoadouts(fixtureLogs, store, error) && store.loadouts.empty() && store.defaultName.empty());
+    PressEscape();
+    PressEscape();
+    CHECK(shopOpen && !HasUpgradeLoadouts() && checkoutPanel == CheckoutPanel::Destroyer);
+    CloseCheckout();
+    helldiver.selected[SMR_TIER_PLUS] = SMR_PERK_NONE;
+    CHECK(!modalShown && !shopOpen);
+    puts("PASS frontend upgrade loadouts: browse, save, default, discard, apply, purchase and delete.");
+}
+
 static void CheckInvoiceSummaryLayout()
 {
     Draw();
@@ -3746,7 +4357,7 @@ static void CheckInvoiceSummaryLayout()
     CHECK(invoice);
     ImFont* font = ImGui::GetFont();
     const ImFontGlyph* slash = font->FindGlyph('/');
-    const ImFontGlyph* title = font->FindGlyph('T');
+    const ImFontGlyph* title = font->FindGlyph('W');
     CHECK(slash && title);
     float titleX = FLT_MAX, minSlashX = FLT_MAX, maxSlashX = -FLT_MAX;
     unsigned slashCount = 0;
@@ -3795,7 +4406,7 @@ static void CheckInvoiceSummaryFonts()
 static void CheckPurchaseInvoice(const char* screenshot, bool expectGameIcons)
 {
     CheckModalText("Purchase invoice", "| R-36 Eruptor | 750 |", "| MS-11 Solo Silo | 2000 |", "Wallet balance:");
-    CheckModalText("Restricted item access", "Mission upgrades", "Extra stratagem: Eagle Airstrike | 2000");
+    CheckModalText("Restricted item access", "Mission upgrades", "Extra stratagem: Eagle Airstrike");
     CheckInvoiceSummaryLayout();
     CheckInvoiceSummaryFonts();
     SaveCheckoutTabScreenshot(screenshot, ".invoice.bmp", expectGameIcons);
@@ -3850,8 +4461,8 @@ static void CheckPurchaseRequisition()
 
     overrideRequisitionBalance = true;
     requisitionBalanceOverride = 4749;
-    CheckModalText("4750 / 4749", "2 / 40", nullptr, "Not enough requisition for this purchase.");
-    CheckModalText("Total costs / wallet balance", "4750 / 4749");
+    CheckModalText("4749 / 4750", "40 / 2", nullptr, "Not enough requisition for this purchase.");
+    CheckModalText("Wallet balance / total cost", "4749 / 4750");
     CheckPurchaseCostWarning(true);
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
@@ -3863,8 +4474,9 @@ static void CheckPurchaseRequisition()
     purchaseCalls = transactionPending = 0;
 
     requisitionReady = false;
-    CheckModalText("4750 / unavailable", nullptr, nullptr, "Requisition slips: unavailable");
+    CheckModalText("unavailable / 4750", nullptr, nullptr, "Requisition slips: unavailable");
     CheckPurchaseCostWarning(true);
+    CheckInvoiceSummaryLayout();
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
     requisitionReady = true;
@@ -3872,7 +4484,7 @@ static void CheckPurchaseRequisition()
 
     upgrade.selected = SMR_UPGRADE_NONE;
     upgrade.balance[REQUISITION_SLIPS] = 2749;
-    CheckModalText("2750 / 2749", nullptr, nullptr, "Not enough requisition for this purchase.");
+    CheckModalText("2749 / 2750", nullptr, nullptr, "Not enough requisition for this purchase.");
     CheckPurchaseCostWarning(true);
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
@@ -3886,14 +4498,14 @@ static void CheckPurchaseRequisition()
     upgrade.selected = SMR_UPGRADE_SUPPORT;
     due = 0;
     upgrade.balance[REQUISITION_SLIPS] = 1999;
-    CheckModalText("2000 / 1999", nullptr, nullptr, "Not enough requisition for this purchase.");
+    CheckModalText("1999 / 2000", nullptr, nullptr, "Not enough requisition for this purchase.");
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
 
     due = UINT32_MAX;
     tuning[SMR_UPGRADE_SUPPORT].price[REQUISITION_SLIPS] = UINT32_MAX;
     upgrade.balance[REQUISITION_SLIPS] = UINT32_MAX;
-    CheckModalText("8589934590 / 4294967295", nullptr, nullptr, "Not enough requisition for this purchase.");
+    CheckModalText("4294967295 / 8589934590", nullptr, nullptr, "Not enough requisition for this purchase.");
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
 
@@ -3917,7 +4529,7 @@ static void CheckEquipmentTab(const char* screenshot, bool expectGameIcons, floa
         {"fdi", "FDI", "FDI fixture description.", fdi, 1, {0, 0, 0, 5}},
         {"api", "API", "API fixture description.", api, 1, {0, 0, 0, 9}}
     };
-    static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "R-4 Hyena", "Super", choices, 2};
+    static const SmrEquipmentGroup group = {HF_ITEM_R4_HYENA, "R-4 Hyena", "Super", choices, 2, SMR_TIER_SUPER};
     equipment.count = 1;
     auto& row = equipment.tiers[0];
     row = {&group, 0, 0, 1};
@@ -3927,7 +4539,7 @@ static void CheckEquipmentTab(const char* screenshot, bool expectGameIcons, floa
     CheckModalText("damage.durable_damage: 654", "Hide Stats", "Cost:", "FDI fixture description.");
     CheckUpgradeTileSize(PressModalButton("FDI###fdi", true, 0), destroyerSide);
     PressModalButton("API###api", true, 0);
-    CheckModalText("Selected for purchase: API", "damage.armor_penetration.0: 5", "9 / 0", "5 / 0");
+    CheckModalText("Selected for purchase: API", "damage.armor_penetration.0: 5", "0 / 9", "0 / 5");
     SaveCheckoutTabScreenshot(screenshot, ".equipment.bmp", expectGameIcons);
     PressModalButton("Review purchase");
     CheckModalText("R-4 Hyena - Super: API");
@@ -3939,7 +4551,7 @@ static void CheckEquipmentTab(const char* screenshot, bool expectGameIcons, floa
         "damage.standard_damage", 225}};
     static SmrEquipmentChoice eruptorChoices[] = {{"aphe", "APHE", "APHE fixture description.", aphe, 1, {0, 0, 0, 5}}};
     static const SmrEquipmentGroup eruptor = {
-        HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", "Super", eruptorChoices, 1
+        HF_ITEM_R36_ERUPTOR, "R-36 Eruptor", "Super", eruptorChoices, 1, SMR_TIER_SUPER
     };
     row = {&eruptor, 0, 0, 1};
     CheckModalText("R-36 Eruptor", "APHE fixture description.", "Show Stats", "damage.standard_damage: 225");
@@ -3995,7 +4607,7 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     eagleUse.Translate(list->Pos);
     auto& io = ImGui::GetIO();
     io.AddMousePosEvent(eagleUse.GetCenter().x, eagleUse.GetCenter().y);
-    CheckModalText("Selected for purchase: Extra Eagle Use", "17 / 0");
+    CheckModalText("Selected for purchase: Extra Eagle Use", "0 / 17");
     CHECK(row.selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE && !row.selected[SMR_TIER_SUPER]);
     io.AddMousePosEvent(details->Pos.x + details->Size.x / 2, details->Pos.y + 6);
     Draw();
@@ -4076,6 +4688,43 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     CheckModalText("Elite: Reduce Cooldown", "-50% salvos, -50% cooldown");
     PressModalButton("Review purchase");
     CheckModalText("Orbital Gatling Barrage - Plus: Steady Spread", "Orbital Gatling Barrage - Elite: Reduce Cooldown");
+
+    PressModalButton("Stratagems");
+    row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_GATLING_CHAFF;
+    stratagems.tuning.effects[0][SMR_STRAT_GATLING_CHAFF] = {{47}, 1u << SMR_STRAT_VALUE_AMOUNT};
+    stratagems.tuning.effects[0][SMR_STRAT_GATLING_CHAFF].values[SMR_STRAT_VALUE_TRACKING_SPEED] = 12.5;
+    stratagems.tuning.effects[0][SMR_STRAT_GATLING_CHAFF].values[SMR_STRAT_VALUE_COOLDOWN] = 27.5;
+    stratagems.tuning.effects[0][SMR_STRAT_GATLING_CHAFF].set |=
+        (1u << SMR_STRAT_VALUE_TRACKING_SPEED) | (1u << SMR_STRAT_VALUE_COOLDOWN);
+    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF};
+    CheckModalText("Super: Chaff Targeting", "Searches 47 m around the beacon; tracks at 12.5 m/s. Shots keep their normal scatter.",
+        "Gatling chaff targeting is unavailable.");
+    CheckModalText("+27.5% cooldown.");
+    PressModalButton(list, "CT", SMR_TIER_SUPER, row.type);
+    CHECK(!row.selected[SMR_TIER_SUPER]);
+    stratagems.gatling_chaff_available = 1;
+    PressModalButton(list, "CT", SMR_TIER_SUPER, row.type);
+    CHECK(row.selected[SMR_TIER_SUPER] == SMR_STRAT_GATLING_CHAFF);
+    PressModalButton("Review purchase");
+    CheckModalText("Orbital Gatling Barrage - Super: Chaff Targeting");
+
+    PressModalButton("Stratagems");
+    row = {};
+    row.type = HF_STRATAGEM_LIFT850_JUMP_PACK;
+    row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_JUMP_ASSAULT;
+    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_SUPER, SMR_STRAT_JUMP_ASSAULT};
+    editorapp::upgradeDetailViews.stratagemStats = true;
+    CheckModalText("Super: Assault Pack", "Pack recharge: 3.5 s", "Forward speed: 5.");
+    CheckModalText("Vertical launch: 28.", "Launch: 0.35 s.", "Sustain: 0.25 s.");
+    auto& assault = stratagems.tuning.effects[0][SMR_STRAT_JUMP_ASSAULT];
+    assault.values[SMR_STRAT_VALUE_COOLDOWN] = 4;
+    assault.values[SMR_STRAT_VALUE_JUMP_FORWARD_SPEED] = 8;
+    assault.set = (1u << SMR_STRAT_VALUE_COOLDOWN) | (1u << SMR_STRAT_VALUE_JUMP_FORWARD_SPEED);
+    CheckModalText("Pack recharge: 4 s", "Forward speed: 8.");
+    PressModalButton(list, "AP", SMR_TIER_SUPER, row.type);
+    CHECK(row.selected[SMR_TIER_SUPER] == SMR_STRAT_JUMP_ASSAULT);
+    PressModalButton("Review purchase");
+    CheckModalText("LIFT-850 Jump Pack - Super: Assault Pack");
     stratagems = {};
     PressModalButton("Destroyer");
     Draw(0.20f);
@@ -4147,7 +4796,7 @@ static void CheckCheckoutExchange()
 
     const unsigned savedBalance = upgrade.balance[REQUISITION_SLIPS];
     upgrade.balance[REQUISITION_SLIPS] = 4749;
-    CheckModalText("4750 / 4749", nullptr, nullptr, "Not enough requisition for this purchase.");
+    CheckModalText("4749 / 4750", nullptr, nullptr, "Not enough requisition for this purchase.");
     OpenMenuPage("Currency Exchange");
     CHECK(menuScreen == MenuScreen::Exchange && shopOpen && modalShown);
     CheckExchangeText("Currency exchange (ship only)");
@@ -4191,6 +4840,10 @@ static void RemoveSettingsFixture(const std::wstring& fixtureData)
     const auto settingsFolder = SmrUserDataFolder();
     for (size_t i = 0; const char* name = ConfigFileName(i); ++i)
         CHECK(DeleteFileW((settingsFolder + L"\\" + hfjson::Wide(name)).c_str()));
+    const auto loadouts = SmrProfilePath(settingsFolder, "frontend fixture", L"upgrade-loadouts");
+    if (!DeleteFileW(loadouts.c_str())) CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(DeleteFileW((fixtureData + L"\\backend\\ready.json").c_str()) &&
+        RemoveDirectoryW((fixtureData + L"\\backend").c_str()));
     CHECK(RemoveDirectoryW(settingsFolder.c_str()) && RemoveDirectoryW(fixtureData.c_str()));
 }
 
@@ -4212,6 +4865,10 @@ int main(int argc, char** argv)
     const auto fixtureData = std::wstring(temporary) + L"HellForge-SpendMyResources-" +
         std::to_wstring(GetCurrentProcessId());
     CHECK(CreateDirectoryW(fixtureData.c_str(), nullptr) && SetEnvironmentVariableW(L"LOCALAPPDATA", fixtureData.c_str()));
+    CHECK(CreateDirectoryW((fixtureData + L"\\backend").c_str(), nullptr));
+    CHECK(hfjson::WriteAtomically(fixtureData + L"\\backend\\ready.json", R"({"profile":"frontend fixture"})"));
+    CHECK(WideCharToMultiByte(CP_UTF8, 0, fixtureData.c_str(), -1, fixtureLogs, sizeof fixtureLogs, nullptr, nullptr));
+    fixtureApi.logs_folder = FixtureLogs;
     CheckIconCachePaths();
     editorapp::Host host = {};
     host.api = &fixtureApi; host.mod = &fixtureMod; host.modal = Show; host.close = Close;
@@ -4236,6 +4893,7 @@ int main(int argc, char** argv)
     CHECK(ui::BuildFonts(editorapp::PixelScale(1280, 720)));
     CheckDefaultUiSettings();
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    CheckCostTooltip();
     SmrEnsureConfigFiles(&fixtureMod);
     CHECK(!SmrConfigAttention()[0]);
     if (killAudioOnly)
@@ -4278,6 +4936,7 @@ int main(int argc, char** argv)
         "{\"version\":1,\"scale_percent\":100,\"font\":\"ProggyClean\"}"));
     editorapp::LoadPanelPositions();
     CheckMenuNavigation();
+    CheckUpgradeLoadouts();
     CheckConfigSearch();
     CheckShipOnlyConfigEditing();
     CheckConfigEditing();
@@ -4339,8 +4998,8 @@ int main(int argc, char** argv)
     CHECK(!editorapp::destroyerSelection && !editorapp::destroyerExtra && !upgrade.selected);
     PressModalButton("##Extra Stratagem Slot", true);
     CheckModalText("Choose an extra stratagem", "Cost:", "Selected: None");
-    CheckModalText("50 / 50", "10 / 40", "1 / 3");
-    CheckModalText("5 / 20", "2000 / 5000");
+    CheckModalText("50 / 50", "40 / 10", "3 / 1");
+    CheckModalText("20 / 5", "5000 / 2000");
     CheckModalText("Offensive", "Support", "Defensive");
     const ImRect first = PressExtraTile(HF_STRATAGEM_EAGLE_500KG_BOMB);
     CHECK(upgrade.selected == SMR_UPGRADE_EXTRA_SLOT && upgrade.extra == HF_STRATAGEM_EAGLE_500KG_BOMB);
@@ -4372,10 +5031,10 @@ int main(int argc, char** argv)
     PressModalButton("##Defensive Upgrade", true);
     ToggleUpgradeStats();
     CheckModalText("Equipped defensive stratagems: -66% to cooldowns and unlimited uses.", "and Eagle rearm: +50%",
-        "10 / 50");
+        "50 / 10");
     PressModalButton("##Support Upgrade", true);
     CheckModalText("Equipped support stratagems: -62.5% to cooldowns and unlimited uses.", "and Eagle rearm: -25%",
-        "7 / 50");
+        "50 / 7");
     CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT && !upgrade.extra && !purchaseCalls);
     PressModalButton("##Support Upgrade", true);
     CHECK(!upgrade.selected);
@@ -4383,10 +5042,10 @@ int main(int argc, char** argv)
     CHECK(upgrade.selected == SMR_UPGRADE_SUPPORT);
     PressModalButton("Review purchase");
     CheckModalText("Total due:", "4750", "7");
-    CheckModalText("2 / 40", "1 / 3");
+    CheckModalText("40 / 2", "3 / 1");
     CheckPurchaseRequisition();
     upgrade.balance[SUPER_SAMPLES] = 0;
-    CheckModalText("1 / 0");
+    CheckModalText("0 / 1");
     PressModalButton("Purchase");
     CHECK(!purchaseCalls);
     upgrade.balance[SUPER_SAMPLES] = 3;

@@ -1,6 +1,12 @@
 #include "hellforge_mod.h"
+#include "jammer_settings.h"
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include <windows.h>
 
 #define JAMMER_TOWER UINT64_C(0x23C85E970FB46685)
@@ -8,10 +14,319 @@
 #define SCRAMBLER_UNIT UINT64_C(0xB29AF893B9C188A9)
 #define UNIT_RESOURCE_TYPE UINT64_C(0xE0A48D0BE9A7453F)
 #define LOCAL_NETWORK_ID 0x7FFFu
-#define MAX_TOWERS 64
-#define PULSE_INTERVAL_MS 1000u
-#define BLOCKER_MIN_RADIUS 50.0f
-#define TOWER_BASE_RANGE 300.0f
+#define MAX_TOWERS JAMMER_MAX_TOWERS
+
+static const JammerSettings default_settings = {JAMMER_DEFAULT_MINIMUM_RADIUS, JAMMER_DEFAULT_BASE_RANGE,
+    JAMMER_DEFAULT_EXTRA_RANGE, JAMMER_DEFAULT_PULSE_MS};
+static JammerSettings live_settings = {JAMMER_DEFAULT_MINIMUM_RADIUS, JAMMER_DEFAULT_BASE_RANGE,
+    JAMMER_DEFAULT_EXTRA_RANGE, JAMMER_DEFAULT_PULSE_MS};
+static SRWLOCK settings_lock = SRWLOCK_INIT;
+static SRWLOCK settings_save_lock = SRWLOCK_INIT;
+static int settings_initialized;
+static DWORD settings_serial;
+/* The loader's per-mod log state is shared with gameplay, so failures drain on the game thread. */
+static SRWLOCK settings_log_lock = SRWLOCK_INIT;
+static char settings_logs[16][256];
+static unsigned settings_log_head, settings_log_count, settings_log_dropped;
+static volatile LONG settings_log_pending;
+
+static void SettingsFailure(const char* detail, DWORD error)
+{
+    char message[256] = {0};
+    if (error) snprintf(message, sizeof message, "Jammer: %s (Windows error %lu).", detail, (unsigned long)error);
+    else snprintf(message, sizeof message, "Jammer: %s.", detail);
+    OutputDebugStringA(message);
+    OutputDebugStringA("\n");
+    AcquireSRWLockExclusive(&settings_log_lock);
+    if (settings_log_count < sizeof settings_logs / sizeof settings_logs[0])
+    {
+        const unsigned slot = (settings_log_head + settings_log_count++) % (sizeof settings_logs / sizeof settings_logs[0]);
+        memcpy(settings_logs[slot], message, sizeof message);
+    }
+    else if (settings_log_dropped < UINT_MAX) ++settings_log_dropped;
+    InterlockedExchange(&settings_log_pending, 1);
+    ReleaseSRWLockExclusive(&settings_log_lock);
+}
+
+static void FlushSettingsFailures(const HfApi* api, HfMod* mod)
+{
+    if (!api || !api->log || !InterlockedCompareExchange(&settings_log_pending, 0, 0)) return;
+    for (unsigned i = 0; i < sizeof settings_logs / sizeof settings_logs[0] + 1; ++i)
+    {
+        char message[256] = {0};
+        AcquireSRWLockExclusive(&settings_log_lock);
+        if (settings_log_count)
+        {
+            memcpy(message, settings_logs[settings_log_head], sizeof message);
+            settings_log_head = (settings_log_head + 1) % (sizeof settings_logs / sizeof settings_logs[0]);
+            --settings_log_count;
+        }
+        else if (settings_log_dropped)
+        {
+            snprintf(message, sizeof message, "Jammer: %u additional settings failures.", settings_log_dropped);
+            settings_log_dropped = 0;
+        }
+        else InterlockedExchange(&settings_log_pending, 0);
+        ReleaseSRWLockExclusive(&settings_log_lock);
+        if (!message[0]) return;
+        api->log(mod, "%s", message);
+    }
+}
+
+static DWORD SettingsError(DWORD fallback)
+{
+    const DWORD error = GetLastError();
+    return error ? error : fallback;
+}
+
+static int SettingsValidFor(const JammerSettings* settings, int maximum_minimum, int maximum_base,
+    int minimum_pulse, int maximum_pulse)
+{
+    return settings &&
+        settings->minimum_radius >= JAMMER_MINIMUM_RADIUS_MIN && settings->minimum_radius <= maximum_minimum &&
+        settings->base_range >= JAMMER_BASE_RANGE_MIN && settings->base_range <= maximum_base &&
+        settings->extra_range >= JAMMER_EXTRA_RANGE_MIN && settings->extra_range <= JAMMER_EXTRA_RANGE_MAX &&
+        settings->pulse_ms >= minimum_pulse && settings->pulse_ms <= maximum_pulse &&
+        settings->minimum_radius <= settings->base_range &&
+        (int64_t)settings->base_range + (int64_t)(MAX_TOWERS - 1) * settings->extra_range <= JAMMER_MAX_EFFECTIVE_RANGE;
+}
+
+static int SettingsValid(const JammerSettings* settings)
+{
+    return SettingsValidFor(settings, JAMMER_MINIMUM_RADIUS_MAX, JAMMER_BASE_RANGE_MAX,
+        JAMMER_PULSE_MS_MIN, JAMMER_PULSE_MS_MAX);
+}
+
+static wchar_t* SettingsPath(void)
+{
+    static const wchar_t filename[] = L"hellforge-jedsdead-jammer-overhaul.ini";
+    const DWORD needed = GetEnvironmentVariableW(L"LOCALAPPDATA", NULL, 0);
+    if (!needed || needed > 32767 - sizeof filename / sizeof filename[0] - 1)
+    {
+        SetLastError(needed ? ERROR_FILENAME_EXCED_RANGE : ERROR_ENVVAR_NOT_FOUND);
+        return NULL;
+    }
+    const size_t capacity = (size_t)needed + sizeof filename / sizeof filename[0] + 1;
+    wchar_t* path = malloc(capacity * sizeof *path);
+    if (!path)
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        return NULL;
+    }
+    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", path, needed);
+    if (!length || length >= needed)
+    {
+        free(path);
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return NULL;
+    }
+    if (path[length - 1] != L'\\' && path[length - 1] != L'/') path[length++] = L'\\';
+    memcpy(path + length, filename, sizeof filename);
+    return path;
+}
+
+static int ParseSetting(const char** cursor, const char* name, int* value)
+{
+    const size_t length = strlen(name);
+    if (strncmp(*cursor, name, length) || (*cursor)[length] != '=') return 0;
+    const char* start = *cursor + length + 1;
+    char* end;
+    errno = 0;
+    const long number = strtol(start, &end, 10);
+    if (start == end || errno == ERANGE || number < INT_MIN || number > INT_MAX) return 0;
+    if (*end == '\r') ++end;
+    if (*end == '\n') ++end;
+    else if (*end) return 0;
+    *cursor = end;
+    *value = (int)number;
+    return 1;
+}
+
+static int ParseSettings(const char* text, JammerSettings* settings)
+{
+    int version;
+    return ParseSetting(&text, "version", &version) && version == 1 &&
+        ParseSetting(&text, "minimum_radius", &settings->minimum_radius) &&
+        ParseSetting(&text, "base_range", &settings->base_range) &&
+        ParseSetting(&text, "extra_range", &settings->extra_range) &&
+        ParseSetting(&text, "pulse_ms", &settings->pulse_ms) && !*text;
+}
+
+static void LoadSettings(JammerSettings* settings)
+{
+    wchar_t* path = SettingsPath();
+    if (!path)
+    {
+        SettingsFailure("cannot locate LOCALAPPDATA; using default settings", GetLastError());
+        return;
+    }
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    const DWORD open_error = file == INVALID_HANDLE_VALUE ? SettingsError(ERROR_OPEN_FAILED) : ERROR_SUCCESS;
+    free(path);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        if (open_error != ERROR_FILE_NOT_FOUND) SettingsFailure("cannot read settings; using defaults", open_error);
+        return;
+    }
+    char text[256];
+    DWORD bytes = 0;
+    const int read_ok = ReadFile(file, text, sizeof text - 1, &bytes, NULL);
+    DWORD error = read_ok ? ERROR_SUCCESS : SettingsError(ERROR_READ_FAULT);
+    if (!CloseHandle(file) && !error) error = SettingsError(ERROR_INVALID_HANDLE);
+    if (error)
+    {
+        SettingsFailure("cannot read settings; using defaults", error);
+        return;
+    }
+    text[bytes] = '\0';
+    JammerSettings loaded;
+    if (bytes == sizeof text - 1 || memchr(text, '\0', bytes) || !ParseSettings(text, &loaded))
+    {
+        SettingsFailure("invalid settings file; using defaults", 0);
+        return;
+    }
+    int adjusted = 0;
+    /* Preserve other custom values when a saved setting exceeds the current limits. */
+    if (!SettingsValid(&loaded) && SettingsValidFor(&loaded, 5000, 5000, 100, 60000))
+    {
+        if (loaded.base_range > JAMMER_BASE_RANGE_MAX) loaded.base_range = JAMMER_BASE_RANGE_MAX;
+        if (loaded.minimum_radius > JAMMER_MINIMUM_RADIUS_MAX) loaded.minimum_radius = JAMMER_MINIMUM_RADIUS_MAX;
+        if (loaded.minimum_radius > loaded.base_range) loaded.minimum_radius = loaded.base_range;
+        if (loaded.pulse_ms < JAMMER_PULSE_MS_MIN) loaded.pulse_ms = JAMMER_PULSE_MS_MIN;
+        if (loaded.pulse_ms > JAMMER_PULSE_MS_MAX) loaded.pulse_ms = JAMMER_PULSE_MS_MAX;
+        adjusted = 1;
+    }
+    if (!SettingsValid(&loaded))
+    {
+        SettingsFailure("invalid settings file; using defaults", 0);
+        return;
+    }
+    if (adjusted) SettingsFailure("saved settings exceeded current limits; values adjusted", 0);
+    *settings = loaded;
+}
+
+static HANDLE CreateSettingsStaging(const wchar_t* path, wchar_t** staging)
+{
+    const size_t capacity = wcslen(path) + 64;
+    wchar_t* name = malloc(capacity * sizeof *name);
+    if (!name)
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        return INVALID_HANDLE_VALUE;
+    }
+    DWORD error = ERROR_FILE_EXISTS;
+    for (unsigned i = 0; i < 128; ++i)
+    {
+        ++settings_serial;
+        if (swprintf(name, capacity, L"%ls.%lu.%lu.tmp", path, (unsigned long)GetCurrentProcessId(),
+            (unsigned long)settings_serial) < 0)
+        {
+            error = ERROR_INSUFFICIENT_BUFFER;
+            break;
+        }
+        HANDLE file = CreateFileW(name, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            *staging = name;
+            return file;
+        }
+        error = SettingsError(ERROR_CANNOT_MAKE);
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) break;
+    }
+    free(name);
+    SetLastError(error);
+    return INVALID_HANDLE_VALUE;
+}
+
+static int WriteSettings(const wchar_t* path, const JammerSettings* settings)
+{
+    char text[256];
+    const int size = snprintf(text, sizeof text, "version=1\nminimum_radius=%d\nbase_range=%d\nextra_range=%d\n"
+        "pulse_ms=%d\n", settings->minimum_radius, settings->base_range, settings->extra_range, settings->pulse_ms);
+    if (size < 0 || (size_t)size >= sizeof text)
+    {
+        SettingsFailure("cannot format settings; previous values kept", 0);
+        return 0;
+    }
+    wchar_t* staging = NULL;
+    HANDLE file = CreateSettingsStaging(path, &staging);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        SettingsFailure("cannot create settings staging file; previous values kept", GetLastError());
+        return 0;
+    }
+    DWORD written = 0, error = ERROR_SUCCESS;
+    if (!WriteFile(file, text, (DWORD)size, &written, NULL)) error = SettingsError(ERROR_WRITE_FAULT);
+    else if (written != (DWORD)size) error = ERROR_WRITE_FAULT;
+    else if (!FlushFileBuffers(file)) error = SettingsError(ERROR_WRITE_FAULT);
+    if (!CloseHandle(file) && !error) error = SettingsError(ERROR_INVALID_HANDLE);
+    if (!error && !MoveFileExW(staging, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        error = SettingsError(ERROR_WRITE_FAULT);
+    if (error)
+    {
+        SettingsFailure("cannot save settings; previous values kept", error);
+        if (!DeleteFileW(staging)) SettingsFailure("cannot remove settings staging file", GetLastError());
+    }
+    free(staging);
+    return !error;
+}
+
+static void SettingsInitialize(const HfApi* api, HfMod* mod)
+{
+    AcquireSRWLockExclusive(&settings_save_lock);
+    JammerSettings loaded = default_settings;
+    LoadSettings(&loaded);
+    AcquireSRWLockExclusive(&settings_lock);
+    live_settings = loaded;
+    ReleaseSRWLockExclusive(&settings_lock);
+    settings_initialized = 1;
+    ReleaseSRWLockExclusive(&settings_save_lock);
+    FlushSettingsFailures(api, mod);
+}
+
+HF_MOD_EXPORT void JammerGetSettings(JammerSettings* out)
+{
+    if (!out) return;
+    AcquireSRWLockShared(&settings_lock);
+    *out = live_settings;
+    ReleaseSRWLockShared(&settings_lock);
+}
+
+HF_MOD_EXPORT int JammerSaveSettings(const JammerSettings* settings)
+{
+    AcquireSRWLockExclusive(&settings_save_lock);
+    if (!settings_initialized || !settings)
+    {
+        SettingsFailure("invalid or uninitialized settings; previous values kept", 0);
+        ReleaseSRWLockExclusive(&settings_save_lock);
+        return 0;
+    }
+    const JammerSettings next = *settings;
+    if (!SettingsValid(&next))
+    {
+        SettingsFailure("invalid settings; previous values kept", 0);
+        ReleaseSRWLockExclusive(&settings_save_lock);
+        return 0;
+    }
+    wchar_t* path = SettingsPath();
+    if (!path)
+    {
+        SettingsFailure("cannot locate LOCALAPPDATA; previous values kept", GetLastError());
+        ReleaseSRWLockExclusive(&settings_save_lock);
+        return 0;
+    }
+    const int saved = WriteSettings(path, &next);
+    free(path);
+    if (saved)
+    {
+        AcquireSRWLockExclusive(&settings_lock);
+        live_settings = next;
+        ReleaseSRWLockExclusive(&settings_lock);
+    }
+    ReleaseSRWLockExclusive(&settings_save_lock);
+    return saved;
+}
 
 static const uint64_t scrambler_package = UINT64_C(0xA2A2EB28BC511575);
 
@@ -70,9 +385,13 @@ static uintptr_t tracked_world, held_system, mount_radius_address;
 static uint64_t next_poll, next_pulse, requested_at;
 static uint32_t pulse_rng;
 static unsigned pulse_towers;
+static JammerSettings pulse_settings;
 static float mount_radius;
 static const char *last_scan, *last_range, *last_wait;
 static int bind_failed, capacity_reported;
+static int initial_minimum = JAMMER_DEFAULT_MINIMUM_RADIUS, idle_minimum = JAMMER_DEFAULT_MINIMUM_RADIUS;
+static int idle_attempted = JAMMER_DEFAULT_MINIMUM_RADIUS, idle_clean = 1;
+static uint64_t next_idle_retry;
 
 static int Pin(HfMod* mod, uintptr_t address, const char* name, const char* pattern)
 {
@@ -163,36 +482,61 @@ static const char* ScanTowers(const HfApi* api, EntityDescriptor* towers, unsign
     return NULL;
 }
 
-static float TowerRange(unsigned count)
+static float TowerRange(const JammerSettings* settings, unsigned count)
 {
     const unsigned additional = count > 1 ? count - 1 : 0;
-    return TOWER_BASE_RANGE + (TOWER_BASE_RANGE / 5.0f) * additional;
+    return (float)settings->base_range + (float)settings->extra_range * additional;
 }
 
-static float PulseRadius(float cap, uint32_t roll)
+static float PulseRadius(const JammerSettings* settings, float cap, uint32_t roll)
 {
     const float sample = (float)(roll >> 8) * (1.0f / (1u << 24));
     /* A triangular draw with its peak at the minimum makes longer pulses rarer. */
-    return BLOCKER_MIN_RADIUS + (cap - BLOCKER_MIN_RADIUS) * (1.0f - sqrtf(1.0f - sample));
+    const float minimum = (float)settings->minimum_radius;
+    return minimum + (cap - minimum) * (1.0f - sqrtf(1.0f - sample));
 }
 
-static void PulseBlocker(HfMod* mod, uint64_t now, unsigned count)
+static void IdleBlocker(HfMod* mod, uint64_t now, int minimum)
+{
+    if (idle_clean && idle_minimum == minimum) return;
+    if (next_idle_retry && now < next_idle_retry && idle_attempted == minimum) return;
+    int updated;
+    if (minimum == initial_minimum)
+    {
+        const HfField radius = HF_FIELD(StratagemBlocker, radius);
+        updated = HF_API(mod)->set_live(mod, JAMMER_TOWER, &radius, NULL, 0);
+    }
+    else updated = hf_live(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32((float)minimum), 0);
+    idle_attempted = minimum;
+    if (updated)
+    {
+        idle_minimum = minimum;
+        idle_clean = 1;
+        next_idle_retry = 0;
+    }
+    else next_idle_retry = now + 5000;
+}
+
+static void PulseBlocker(HfMod* mod, uint64_t now, unsigned count, const JammerSettings* settings)
 {
     if (!count)
     {
-        if (next_pulse)
-        {
-            const HfField radius = HF_FIELD(StratagemBlocker, radius);
-            HF_API(mod)->set_live(mod, JAMMER_TOWER, &radius, NULL, 0);
-            next_pulse = 0;
-        }
+        IdleBlocker(mod, now, settings->minimum_radius);
+        next_pulse = 0;
         pulse_towers = 0;
         return;
     }
+    idle_clean = 0;
+    next_idle_retry = 0;
+    if (next_pulse && settings->pulse_ms != pulse_settings.pulse_ms)
+        next_pulse = next_pulse - (uint64_t)pulse_settings.pulse_ms + (uint64_t)settings->pulse_ms;
+    int refresh = count != pulse_towers || settings->minimum_radius != pulse_settings.minimum_radius ||
+        settings->base_range != pulse_settings.base_range || settings->extra_range != pulse_settings.extra_range;
     if (now >= next_pulse)
     {
-        const uint64_t late = next_pulse ? (now - next_pulse) % PULSE_INTERVAL_MS : 0;
-        next_pulse = now + PULSE_INTERVAL_MS - late;
+        const uint64_t interval = (uint64_t)settings->pulse_ms;
+        const uint64_t late = next_pulse ? (now - next_pulse) % interval : 0;
+        next_pulse = now + interval - late;
         if (!pulse_rng)
         {
             pulse_rng = (uint32_t)now ^ GetCurrentProcessId();
@@ -201,12 +545,14 @@ static void PulseBlocker(HfMod* mod, uint64_t now, unsigned count)
         pulse_rng ^= pulse_rng << 13;
         pulse_rng ^= pulse_rng >> 17;
         pulse_rng ^= pulse_rng << 5;
+        refresh = 1;
     }
-    else if (count == pulse_towers) return;
+    pulse_settings = *settings;
+    if (!refresh) return;
 
-    /* A count change rescales the same roll without restarting the pulse. */
+    /* A range or count change rescales the same roll without restarting the pulse. */
     pulse_towers = count;
-    const float radius = PulseRadius(TowerRange(count), pulse_rng);
+    const float radius = PulseRadius(settings, TowerRange(settings, count), pulse_rng);
     hf_live(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(radius), 0);
 }
 
@@ -226,7 +572,7 @@ static int RegisteredMount(const HfApi* api, uintptr_t world)
     return 0;
 }
 
-static const char* MountRadius(HfMod* mod, uintptr_t world, unsigned count)
+static const char* MountRadius(HfMod* mod, uintptr_t world, unsigned count, const JammerSettings* settings)
 {
     const HfApi* api = HF_API(mod);
     uintptr_t table;
@@ -248,7 +594,7 @@ static const char* MountRadius(HfMod* mod, uintptr_t world, unsigned count)
 
     const uintptr_t address = table + sizeof index + (size_t)record * 28 + 12;
     float radius;
-    const float wanted = TowerRange(count);
+    const float wanted = TowerRange(settings, count);
     if (api->read(address, &radius, sizeof radius)) return "tower mount radius unreadable.";
     if (radius != wanted)
     {
@@ -445,11 +791,14 @@ static void Tick(HfMod* mod, float dt, void* user)
     const uint64_t now = GetTickCount64();
     if (now < next_poll) return;
     next_poll = now + 100;
+    FlushSettingsFailures(api, mod);
+    JammerSettings settings;
+    JammerGetSettings(&settings);
 
     const uintptr_t world = (uintptr_t)hf_global_EntityManager(mod);
     if (world != tracked_world)
     {
-        PulseBlocker(mod, now, 0);
+        PulseBlocker(mod, now, 0, &settings);
         memset(pairs, 0, sizeof pairs);
         capacity_reported = 0;
         last_scan = last_range = last_wait = NULL;
@@ -467,9 +816,10 @@ static void Tick(HfMod* mod, float dt, void* user)
         if (why) return;
     }
 
-    PulseBlocker(mod, now, count);
+    PulseBlocker(mod, now, count, &settings);
     if (next_pulse && next_pulse < next_poll) next_poll = next_pulse;
-    const char* range_error = count || mount_radius > TOWER_BASE_RANGE ? MountRadius(mod, world, count) : NULL;
+    const char* range_error = count || (mount_radius_address && mount_radius != (float)settings.base_range) ?
+        MountRadius(mod, world, count, &settings) : NULL;
     Report(mod, &last_range, range_error);
     for (unsigned i = 0; i < MAX_TOWERS; ++i)
     {
@@ -521,15 +871,22 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi* api, HfMod* mod)
         api->log(mod, "Jammer: requires SDK 16 and game build 25480438.");
         return 1;
     }
+    SettingsInitialize(api, mod);
+    JammerSettings settings;
+    JammerGetSettings(&settings);
+    initial_minimum = idle_minimum = idle_attempted = settings.minimum_radius;
+    idle_clean = 1;
+    next_idle_retry = 0;
     static const HfEntity mount = {.size = sizeof mount, .base = SCRAMBLER_MOUNT,
         .name = "jedsdead/jammer_overhaul/tower_scrambler", .own_all = 1};
     tower_mount = api->add_entity(mod, &mount);
-    if (!tower_mount || hf_on_game_thread(mod, Tick, NULL) ||
-        hf_set(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(BLOCKER_MIN_RADIUS)))
+    if (!tower_mount || hf_set(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32((float)settings.minimum_radius)) ||
+        hf_on_game_thread(mod, Tick, NULL))
     {
-        api->log(mod, "Jammer: could not register the tower mount, game-thread callback, or 50 m blocker edit.");
+        api->log(mod, "Jammer: could not register the tower mount, game-thread callback, or blocker edit.");
         return 1;
     }
-    api->log(mod, "Jammer: 50-300 m hard-block pulse and 300 m scramble; both caps gain 60 m per additional active tower.");
+    api->log(mod, "Jammer: %d-%d m hard-block pulse every %d ms and %d m scramble; both caps gain %d m per extra tower.",
+        settings.minimum_radius, settings.base_range, settings.pulse_ms, settings.base_range, settings.extra_range);
     return 0;
 }

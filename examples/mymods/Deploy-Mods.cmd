@@ -7,9 +7,12 @@ if not "%~1"=="" set "destination=%~f1"
 rem Build prebuilt mods before copying anything, so a failed build cannot deploy an old DLL.
 set "artifacts=%~dp0..\..\artifacts"
 set "unbalanceMod=JedsDead's Unbalance Pass"
+set "jammerMod=Stratagem Jammer Scramble"
 call :buildPackage "SpendMyResources" -SpendMyResources "%artifacts%\SpendMyResources\spend_my_resources.dll"
 if errorlevel 1 goto :buildFailed
 call :buildPackage "%unbalanceMod%" -UnbalancePass "%artifacts%\UnbalancePass\unbalance_pass.dll"
+if errorlevel 1 goto :buildFailed
+call :buildPackage "%jammerMod%" -JammerOverhaul "%artifacts%\JammerOverhaul\jammer_overhaul.dll"
 if errorlevel 1 goto :buildFailed
 
 set "deployed="
@@ -18,7 +21,9 @@ for /d %%D in ("%~dp0*") do (
     if /I "%%~nxD"=="SpendMyResources" (
       call :deployMod "%artifacts%\SpendMyResources" "%%~nxD"
     ) else if /I "%%~nxD"=="%unbalanceMod%" (
-      call :deployUnbalance "%artifacts%\UnbalancePass" "%%~nxD"
+      call :deployPrebuilt "%artifacts%\UnbalancePass" "%%~nxD" "UnbalancePass"
+    ) else if /I "%%~nxD"=="%jammerMod%" (
+      call :deployPrebuilt "%artifacts%\JammerOverhaul" "%%~nxD" "JammerOverhaul"
     ) else (
       call :deployMod "%%~fD" "%%~nxD"
     )
@@ -51,7 +56,7 @@ exit /b 0
 robocopy "%~1" "%destination%\%~2" /E /XJ /R:2 /W:1
 exit /b %ERRORLEVEL%
 
-:deployUnbalance
+:deployPrebuilt
 call :deployMod "%~1" "%~2"
 if errorlevel 8 exit /b %ERRORLEVEL%
 
@@ -59,12 +64,12 @@ rem Leftover src would make the launcher build and load the gameplay-only DLL.
 set "oldSource=%destination%\%~2\src"
 if not exist "%oldSource%\" exit /b 0
 if exist "%~1\src\" exit /b 0
-for %%B in ("%destination%\..\HellForge-mod-deploy-backups\UnbalancePass-%RANDOM%-%RANDOM%") do set "backup=%%~fB"
+for %%B in ("%destination%\..\HellForge-mod-deploy-backups\%~3-%RANDOM%-%RANDOM%") do set "backup=%%~fB"
 mkdir "%backup%"
 if errorlevel 1 goto :backupFailed
 move /Y "%oldSource%" "%backup%\src" >nul
 if errorlevel 1 goto :backupFailed
-echo Backed up old Unbalance Pass sources to "%backup%\src".
+echo Backed up old %~3 sources to "%backup%\src".
 exit /b 0
 
 :backupFailed

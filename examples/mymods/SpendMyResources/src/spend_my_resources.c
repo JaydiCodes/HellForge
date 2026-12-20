@@ -17,6 +17,7 @@
 #include "gameplay/equipment.c"
 #include "gameplay/railcannon.c"
 #include "gameplay/eagle.c"
+#include "gameplay/gatling.c"
 #include "gameplay/stratagems.c"
 #include "shop/ready_gate.c"
 #include "gameplay/missions.c"
@@ -86,6 +87,14 @@ int SmrInit(const HfApi* api, HfMod* mod)
         api->log(mod, "Cannot load exchange-rates.json: %s Using default exchange rates.", detail);
     else
         api->log(mod, "Loaded exchange-rates.json.");
+    const SmrConfigInput mission_input = ConfigCapture(CONFIG_MISSION);
+    if (!SmrLoadMissionRewards(&mission_time_rate, detail, sizeof detail, &mission_input))
+    {
+        mission_time_rate = 0;
+        api->log(mod, "Cannot load mission-rewards.json: %s Mission time bonus disabled.", detail);
+    }
+    else
+        api->log(mod, "Loaded mission-rewards.json.");
     detail[0] = '\0';
     const SmrConfigInput destroyer_input = ConfigCapture(CONFIG_DESTROYER);
     if (!SmrLoadUpgradeConfig(upgrade_tuning, detail, sizeof detail, &destroyer_input))
@@ -123,6 +132,7 @@ int SmrInit(const HfApi* api, HfMod* mod)
         return 1;
     InitRailcannon(mod);
     InitEagles(mod);
+    InitGatling(mod);
     InitEagleUses(mod);
     AcquireSRWLockExclusive(&shop_lock);
     config_runtime_ready = 1;

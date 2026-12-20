@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <stdlib.h>
 
 enum {
     EXTRA_AVAILABLE = 0x136FC20, EXTRA_COLLECT_PACKAGES = 0x1753080, EXTRA_TABLE_LEA = 0x175309C,
@@ -30,6 +31,10 @@ static const uint64_t extra_package_catalogue[] = {
 };
 static SmrExtraChoice extra_options[SMR_MAX_EXTRA_CHOICES];
 static size_t extra_option_count;
+static SmrExtraBrowseChoice extra_catalogue[SMR_MAX_EXTRA_CHOICES];
+static size_t extra_catalogue_count;
+static int extra_catalogue_ready;
+static volatile LONG extra_catalogue_requested;
 static uint32_t extra_pick_stable;
 static char extra_pick_name[sizeof ((SmrDestroyerStatus*)0)->extra_name];
 static struct {
@@ -66,6 +71,25 @@ size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity)
     AcquireSRWLockShared(&shop_lock);
     size_t count = capacity < extra_option_count ? capacity : extra_option_count;
     if (count) memcpy(choices, extra_options, count * sizeof choices[0]);
+    ReleaseSRWLockShared(&shop_lock);
+    return count;
+}
+
+void SmrRequestExtraCatalogue(void)
+{
+    AcquireSRWLockExclusive(&shop_lock);
+    extra_catalogue_ready = 0;
+    extra_catalogue_count = 0;
+    ReleaseSRWLockExclusive(&shop_lock);
+    InterlockedExchange(&extra_catalogue_requested, 1);
+}
+
+size_t SmrExtraCatalogue(SmrExtraBrowseChoice* choices, size_t capacity, int* ready)
+{
+    AcquireSRWLockShared(&shop_lock);
+    size_t count = capacity < extra_catalogue_count ? capacity : extra_catalogue_count;
+    if (count) memcpy(choices, extra_catalogue, count * sizeof choices[0]);
+    *ready = shop_failed ? -1 : extra_catalogue_ready;
     ReleaseSRWLockShared(&shop_lock);
     return count;
 }
@@ -157,6 +181,40 @@ static uintptr_t EligibleExtra(const HfApi* api, uintptr_t inventory, const uint
     return at;
 }
 
+static size_t CollectExtraOptions(HfMod* mod, uintptr_t inventory, const uint32_t* picks, uint32_t count,
+    SmrExtraChoice* options)
+{
+    const HfApi* api = HF_API(mod);
+    size_t size = 0;
+    for (size_t i = 0; i < sizeof extra_names / sizeof extra_names[0]; ++i)
+    {
+        HfStratagemSettings row;
+        if (EligibleExtra(api, inventory, picks, count, extra_names[i].type, &row))
+            options[size++] = (SmrExtraChoice){row.type, extra_names[i].name, row.hud_type + 1, row.stable_id, 0, NULL};
+    }
+    if (api->content && api->stratagem_row)
+    {
+        for (uint32_t i = 0;; ++i)
+        {
+            HfContent entry = {sizeof entry};
+            if (!api->content(mod, i, &entry)) break;
+            if (entry.kind != HF_KIND_STRATAGEM || entry.id <= SMR_VANILLA_STRATAGEM_MAX || entry.id > UINT32_MAX)
+                continue;
+            HfStratagemSettings row;
+            if (!EligibleExtra(api, inventory, picks, count, (uint32_t)entry.id, &row)) continue;
+            if (size == SMR_MAX_EXTRA_CHOICES)
+            {
+                api->log(mod, "Extra Stratagem Slot: the picker has no room for more modded stratagems.");
+                break;
+            }
+            const char* name = entry.title && entry.title[0] ? entry.title : entry.name;
+            options[size++] = (SmrExtraChoice){row.type, name, row.hud_type + 1, row.stable_id,
+                entry.base <= SMR_VANILLA_STRATAGEM_MAX ? (uint32_t)entry.base : 0, entry.icon};
+        }
+    }
+    return size;
+}
+
 static void RefreshExtraOptions(HfMod* mod)
 {
     const HfApi* api = HF_API(mod);
@@ -164,38 +222,42 @@ static void RefreshExtraOptions(HfMod* mod)
     uint32_t picks[MAX_STRATAGEMS], count;
     size_t size = 0;
     if (extra_native.grant && ReadStratagems(api, ReadPickerLoadout(mod, game_base), picks, &count))
-    {
-        uintptr_t inventory = Inventory(api);
-        for (size_t i = 0; i < sizeof extra_names / sizeof extra_names[0]; ++i)
-        {
-            HfStratagemSettings row;
-            if (EligibleExtra(api, inventory, picks, count, extra_names[i].type, &row))
-                options[size++] = (SmrExtraChoice){row.type, extra_names[i].name, row.hud_type + 1, row.stable_id, 0, NULL};
-        }
-        if (api->content && api->stratagem_row)
-        {
-            for (uint32_t i = 0;; ++i)
-            {
-                HfContent entry = {sizeof entry};
-                if (!api->content(mod, i, &entry)) break;
-                if (entry.kind != HF_KIND_STRATAGEM || entry.id <= SMR_VANILLA_STRATAGEM_MAX || entry.id > UINT32_MAX)
-                    continue;
-                HfStratagemSettings row;
-                if (!EligibleExtra(api, inventory, picks, count, (uint32_t)entry.id, &row)) continue;
-                if (size == SMR_MAX_EXTRA_CHOICES)
-                {
-                    api->log(mod, "Extra Stratagem Slot: the picker has no room for more modded stratagems.");
-                    break;
-                }
-                const char* name = entry.title && entry.title[0] ? entry.title : entry.name;
-                options[size++] = (SmrExtraChoice){row.type, name, row.hud_type + 1, row.stable_id,
-                    entry.base <= SMR_VANILLA_STRATAGEM_MAX ? (uint32_t)entry.base : 0, entry.icon};
-            }
-        }
-    }
+        size = CollectExtraOptions(mod, Inventory(api), picks, count, options);
     AcquireSRWLockExclusive(&shop_lock);
     memcpy(extra_options, options, size * sizeof options[0]);
     extra_option_count = size;
+    ReleaseSRWLockExclusive(&shop_lock);
+}
+
+static void RefreshExtraCatalogue(HfMod* mod)
+{
+    const HfApi* api = HF_API(mod);
+    SmrExtraChoice choices[SMR_MAX_EXTRA_CHOICES];
+    uint32_t picks[MAX_STRATAGEMS], count = 0;
+    uintptr_t inventory = 0;
+    const char* error = NULL;
+    if (!extra_native.grant || !extra_native.available)
+        error = "native functions are unavailable";
+    else if (!(inventory = Inventory(api)))
+        error = "inventory is not ready";
+    /* Outside briefing there are no picks to compare; checkout applies the loadout-specific checks. */
+    else if (SmrLoadoutOpen(mod) && !ReadStratagems(api, ReadPickerLoadout(mod, game_base), picks, &count))
+        error = "the briefing loadout is unreadable";
+    size_t size = error ? 0 : CollectExtraOptions(mod, inventory, picks, count, choices);
+    if (error) api->log(mod, "Extra Stratagem Slot catalogue unavailable: %s.", error);
+    AcquireSRWLockExclusive(&shop_lock);
+    for (size_t i = 0; i < size; ++i)
+    {
+        SmrExtraBrowseChoice* choice = &extra_catalogue[i];
+        choice->type = choices[i].type;
+        choice->category = choices[i].category;
+        choice->stable_id = choices[i].stable_id;
+        choice->base = choices[i].base;
+        snprintf(choice->name, sizeof choice->name, "%s", choices[i].name ? choices[i].name : "");
+        snprintf(choice->icon, sizeof choice->icon, "%s", choices[i].icon ? choices[i].icon : "");
+    }
+    extra_catalogue_count = size;
+    extra_catalogue_ready = error ? -1 : 1;
     ReleaseSRWLockExclusive(&shop_lock);
 }
 

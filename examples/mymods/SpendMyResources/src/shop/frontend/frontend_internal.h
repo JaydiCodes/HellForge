@@ -15,7 +15,7 @@ extern const HfApi* api;
 extern HfMod* mod;
 extern std::wstring modsFolder;
 extern bool shopOpen;
-enum class MenuScreen { Closed, Home, Exchange, Config, Layout };
+enum class MenuScreen { Closed, Home, Exchange, Config, Layout, Upgrades };
 extern MenuScreen menuScreen;
 
 struct ConfigReadGuard
@@ -37,6 +37,26 @@ void CancelConfigExit();
 void PrepareMenuWindow(float width, float height);
 void ConfigFrame(float width, float height);
 void ExchangeFrame(float width, float height);
+void InitUpgradeLoadouts();
+void OpenUpgradeBrowser();
+void CloseUpgradeBrowser();
+bool LoadoutHasUnsavedChanges();
+void UpgradesFrame(float width, float height);
+void LoadoutCheckoutOpened();
+bool HasUpgradeLoadouts();
+void LoadoutCheckoutPanel(bool pending);
+void LoadoutCheckoutWarning();
+bool BrowsingUpgrades();
+SmrDestroyerStatus UpgradeDestroyer();
+SmrHelldiverStatus UpgradeHelldiver();
+SmrStratagemStatus UpgradeStratagems();
+unsigned UpgradeEquipmentChoice(const SmrEquipmentGroup& group);
+bool UpgradeDraftEditable();
+bool ChooseDestroyer(SmrUpgrade upgrade, uint32_t extra, uint32_t stable);
+bool ChooseHelldiver(SmrHelldiverTier tier, SmrHelldiverPerk perk);
+bool ChooseEquipment(const SmrEquipmentGroup& group, unsigned choice);
+bool ChooseStratagem(uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect);
+bool UpgradeExtraSelected(const SmrExtraChoice& choice);
 
 enum class PositionPanel { Checkout, LoadoutCost, KillReward, AutoStim, Count };
 constexpr size_t kPanelCount = static_cast<size_t>(PositionPanel::Count);
@@ -132,7 +152,7 @@ void UpgradeCostValues(const unsigned price[CURRENCY_COUNT], const unsigned bala
 void CheckoutCostValues(uint64_t requisition, bool requisitionReady,
     const unsigned price[CURRENCY_COUNT], const unsigned balance[CURRENCY_COUNT]);
 
-enum class CheckoutPanel { Destroyer, Helldiver, Equipment, Stratagems, Purchase };
+enum class CheckoutPanel { Destroyer, Helldiver, Equipment, Stratagems, Loadouts, Purchase };
 extern CheckoutPanel checkoutPanel;
 extern float tabIndicator;
 struct StratagemPreview
@@ -143,7 +163,8 @@ struct StratagemPreview
 };
 struct UpgradeDetailViews
 {
-    bool destroyer, helldiver, equipment[SMR_MAX_EQUIPPED_TIERS], stratagemStats;
+    bool destroyer, helldiver, equipment[SMR_MAX_EQUIPMENT_GROUPS], stratagemStats;
+    unsigned equipmentPreview[SMR_MAX_EQUIPMENT_GROUPS];
     StratagemPreview stratagem;
 };
 extern UpgradeDetailViews upgradeDetailViews;

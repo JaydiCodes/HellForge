@@ -188,7 +188,7 @@ static void ResetUpgrade(HfMod* mod, int rollback)
     while (upgraded_count)
     {
         const UpgradeEdit* edit = &applied_edits[--upgraded_count];
-        /* The SDK keeps one live value per mod and field, so a failed Destroyer upgrade must keep the Elite value. */
+        /* The SDK keeps one live value per mod and field, so a failed Destroyer upgrade must keep the Gatling value. */
         const HfValue* restore = rollback && edit->type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE &&
             edit->field == &kCooldown ? GatlingCooldownEdit() : NULL;
         if (!api->set_live(mod, edit->type, edit->field, restore, 0))

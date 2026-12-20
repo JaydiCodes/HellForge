@@ -1,11 +1,12 @@
 enum {
 #include "../text/settings.h"
     CONFIG_PRICES, CONFIG_EXCHANGE, CONFIG_DESTROYER, CONFIG_HELLDIVER, CONFIG_EQUIPMENT,
-    CONFIG_MODDED, CONFIG_KILLS, CONFIG_STRATAGEM, CONFIG_COUNT
+    CONFIG_MODDED, CONFIG_KILLS, CONFIG_STRATAGEM, CONFIG_MISSION, CONFIG_COUNT
 };
 static const char* const config_names[CONFIG_COUNT] = {
     "prices.json", "exchange-rates.json", "destroyer-upgrades.json", "helldiver-upgrades.json",
-    "equipment-upgrades.json", "modded-content.json", "kill-rewards.json", "stratagem-upgrades.json"
+    "equipment-upgrades.json", "modded-content.json", "kill-rewards.json", "stratagem-upgrades.json",
+    "mission-rewards.json"
 };
 static struct {
     SmrConfigApplyState state;
@@ -148,6 +149,8 @@ static int ReloadConfig(size_t i, char* detail, size_t size, const SmrConfigInpu
         return LoadEquipment(detail, size, input);
     case CONFIG_STRATAGEM:
         return SmrLoadStratagemConfig(&stratagem_tuning, detail, size, input);
+    case CONFIG_MISSION:
+        return SmrLoadMissionRewards(&mission_time_rate, detail, size, input);
     default:
         snprintf(detail, size, SMR_TEXT_CONFIG_RESTART_REQUIRED);
         return 0;

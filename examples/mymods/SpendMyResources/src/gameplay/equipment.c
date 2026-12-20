@@ -28,6 +28,16 @@ static int EquipmentSelectionOpen(void)
     return equipment_config_loaded && checkout_valid && upgrade_funds_ready && !shop_failed && TierSelectionOpen();
 }
 
+const SmrEquipmentGroup* SmrAllEquipment(size_t* count, int* configured)
+{
+    AcquireSRWLockShared(&shop_lock);
+    const SmrEquipmentGroup* groups = equipment_groups;
+    *count = equipment_group_count;
+    *configured = equipment_config_loaded;
+    ReleaseSRWLockShared(&shop_lock);
+    return groups;
+}
+
 SmrEquipmentStatus SmrEquipment(void)
 {
     SmrEquipmentStatus status = {0};
@@ -49,7 +59,9 @@ int SmrSelectEquipment(HfMod* mod, const SmrEquipmentGroup* group, unsigned choi
 {
     int allowed = 0, on_ship = HF_API(mod)->game_state(mod) == HF_STATE_SHIP;
     AcquireSRWLockExclusive(&shop_lock);
-    for (size_t i = 0; on_ship && EquipmentSelectionOpen() && i < equipment_group_count; ++i)
+    int selection_open = choice ? EquipmentSelectionOpen() :
+        equipment_config_loaded && checkout_valid && TierSelectionOpen();
+    for (size_t i = 0; on_ship && selection_open && i < equipment_group_count; ++i)
         if (group == &equipment_groups[i] && ContainsPick(checkout_items, SMR_WEAPON_UPGRADE_SLOTS, group->item) && !equipment_purchased[i] &&
             choice <= group->count)
         {

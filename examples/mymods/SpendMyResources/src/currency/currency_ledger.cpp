@@ -5,6 +5,7 @@
 #include "json.h"
 #include "currency_ledger.h"
 #include "../config/config_path.h"
+#include "../config/profile_storage.h"
 #include <limits>
 
 static std::wstring ledgerPath;
@@ -21,7 +22,7 @@ static bool WalletAmount(const hfjson::Value* amount, unsigned* out)
     return true;
 }
 
-static std::string ActiveProfile(const char* logs)
+std::string SmrActiveProfile(const char* logs)
 {
     using namespace hfjson;
     if (!logs || !*logs) return {};
@@ -37,11 +38,11 @@ static std::string ActiveProfile(const char* logs)
     return {};
 }
 
-static std::wstring WalletPath(const std::wstring& folder, const std::string& profile)
+std::wstring SmrProfilePath(const std::wstring& folder, const std::string& profile, const wchar_t* prefix)
 {
     uint64_t key = UINT64_C(14695981039346656037);
     for (unsigned char ch : profile) key = (key ^ ch) * UINT64_C(1099511628211);
-    return folder + L"\\wallet-" + std::to_wstring(key) + L".json";
+    return folder + L"\\" + prefix + L"-" + std::to_wstring(key) + L".json";
 }
 
 static bool WriteWallet(const std::wstring& path, const std::string& profile, const SmrWallet& wallet)
@@ -61,7 +62,7 @@ extern "C" int SmrOpenLedger(const char* logs, const SmrWallet* initial, SmrWall
 {
     using namespace hfjson;
     ledgerPath.clear();
-    ledgerProfile = ActiveProfile(logs);
+    ledgerProfile = SmrActiveProfile(logs);
     if (ledgerProfile.empty())
     {
         snprintf(result, size, SMR_TEXT_WALLET_NO_PROFILE);
@@ -73,7 +74,7 @@ extern "C" int SmrOpenLedger(const char* logs, const SmrWallet* initial, SmrWall
         snprintf(result, size, SMR_TEXT_WALLET_NO_FOLDER);
         return 0;
     }
-    const std::wstring path = WalletPath(folder, ledgerProfile);
+    const std::wstring path = SmrProfilePath(folder, ledgerProfile, L"wallet");
     std::string text, why;
     SmrWallet wallet = *initial;
     if (ReadFile(path, &text, &why))

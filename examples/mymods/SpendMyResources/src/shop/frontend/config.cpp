@@ -4,6 +4,8 @@
 #include "equipment_settings.h"
 #include "upgrade_settings.h"
 #include "json.h"
+#include "menu.h"
+#include "theme.h"
 #include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include <algorithm>
@@ -27,8 +29,10 @@ struct ConfigDraft
 
 static std::vector<ConfigDraft> drafts;
 static size_t selectedSection;
+static constexpr size_t noMod = static_cast<size_t>(-1);
+static size_t selectedMod = noMod;
 
-void ResetConfigDrafts() { drafts.clear(); selectedSection = 0; }
+void ResetConfigDrafts() { drafts.clear(); selectedSection = 0; selectedMod = noMod; }
 bool ConfigHasUnsavedChanges()
 {
     return std::any_of(drafts.begin(), drafts.end(), [](const auto& draft) { return draft.dirty; });
@@ -42,6 +46,7 @@ static const char* ConfigSectionTitle(const char* name)
         {"exchange-rates.json", SMR_TEXT_TAB_EXCHANGE_RATES},
         {"helldiver-upgrades.json", SMR_TEXT_TAB_HELLDIVER_UPGRADES},
         {"kill-rewards.json", SMR_TEXT_TAB_KILL_REWARDS},
+        {"mission-rewards.json", SMR_TEXT_TAB_MISSION_REWARDS},
         {"modded-content.json", SMR_TEXT_TAB_MODDED_CONTENT},
         {"prices.json", SMR_TEXT_TAB_PRICES},
         {"stratagem-upgrades.json", SMR_TEXT_TAB_STRATAGEM_UPGRADES},
@@ -79,10 +84,7 @@ static bool MatchesSetting(std::string_view name, std::string_view query)
 
 std::string SettingName(const std::string& key)
 {
-    std::string name = key;
-    std::replace(name.begin(), name.end(), '_', ' ');
-    if (!name.empty() && name[0] >= 'a' && name[0] <= 'z') name[0] = static_cast<char>(name[0] - 'a' + 'A');
-    return name;
+    return jdmenu::SettingName(key);
 }
 
 static bool MatchesSettingPath(const std::string& path, const std::string& key, std::string_view query)
@@ -393,6 +395,8 @@ static void DrawFile(ConfigDraft& draft)
     const bool upgrades = IsUpgradeSettings(draft.name);
     const bool structured = equipment || upgrades;
     bool changed = false;
+    if (!strcmp(draft.name, "mission-rewards.json"))
+        ImGui::TextWrapped("%s", SMR_TEXT_MISSION_REWARD_HELP);
     if (!strcmp(draft.name, "prices.json"))
     {
         const float helpWidth = ImGui::CalcTextSize(SMR_TEXT_PRICES_ADD_HELP).x;
@@ -475,12 +479,32 @@ static void NavigationItem(const char* title, const char* id, size_t section, bo
     const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - 2 * style.FramePadding.x);
     const auto label = NavigationLabel(title, id, dirty, width);
     const float height = std::max(UiPixels(30), ImGui::CalcTextSize(label.c_str(), nullptr, true).y + 2 * style.FramePadding.y);
-    const bool selected = selectedSection == section;
+    const bool selected = selectedMod == noMod && selectedSection == section;
     if (selected) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
     if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_None, ImVec2(0, height)))
+    {
         selectedSection = section;
+        selectedMod = noMod;
+    }
     if (selected) ImGui::PopStyleColor();
     if (dirty) ImGui::SetItemTooltip("%s", SMR_TEXT_SETTINGS_UNSAVED);
+}
+
+static void ModNavigationItem(size_t index)
+{
+    const char* id = jdmenu::Id(index);
+    const auto& style = ImGui::GetStyle();
+    const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - 2 * style.FramePadding.x);
+    const auto label = NavigationLabel(jdmenu::Name(index), id, false, width);
+    const float height = std::max(UiPixels(30), ImGui::CalcTextSize(label.c_str(), nullptr, true).y + 2 * style.FramePadding.y);
+    const bool selected = selectedMod == index;
+    if (selected) ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
+    if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_None, ImVec2(0, height)))
+    {
+        if (!selected) jdmenu::Open(index);
+        selectedMod = index;
+    }
+    if (selected) ImGui::PopStyleColor();
 }
 
 static void DrawDiscardPrompt(float width)
@@ -526,13 +550,23 @@ void ConfigFrame(float width, float height)
         }
         ImGui::SameLine();
         ImGui::TextWrapped(SMR_TEXT_SETTINGS_CLOSE_HELP, hf_overlay_key_label);
+        if (jdmenu::CompatibilityWarning())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+            ImGui::TextWrapped("Some installed JedsDead mods have incompatible menus. Update them to unify their settings.");
+            ImGui::PopStyleColor();
+        }
         ImGui::Separator();
         const float available = ImGui::GetContentRegionAvail().x;
         float sidebar = UiPixels(200);
         for (const auto& draft : drafts)
             sidebar = std::max(sidebar, ImGui::CalcTextSize(draft.title).x + UiPixels(40));
+        for (size_t i = 0; i < jdmenu::Count(); ++i)
+            if (strcmp(jdmenu::Id(i), "jedsdead.spend-my-resources") != 0)
+                sidebar = std::max(sidebar, ImGui::CalcTextSize(jdmenu::Name(i)).x + UiPixels(40));
         sidebar = std::min(sidebar, available * 0.42f);
         const size_t previousSection = selectedSection;
+        const size_t previousMod = selectedMod;
         if (ImGui::BeginChild("Settings navigation", ImVec2(sidebar, 0), ImGuiChildFlags_Borders))
         {
             ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_GENERAL);
@@ -543,17 +577,36 @@ void ConfigFrame(float width, float height)
             ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_GAMEPLAY);
             for (size_t i = 0; i < drafts.size(); ++i)
                 NavigationItem(drafts[i].title, drafts[i].name, i + 3, drafts[i].dirty);
+            bool heading = false;
+            for (size_t i = 0; i < jdmenu::Count(); ++i)
+            {
+                if (strcmp(jdmenu::Id(i), "jedsdead.spend-my-resources") == 0) continue;
+                if (!heading)
+                {
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("OTHER MODS");
+                    heading = true;
+                }
+                ModNavigationItem(i);
+            }
         }
         ImGui::EndChild();
         ImGui::SameLine();
-        if (selectedSection != previousSection) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
+        if (selectedSection != previousSection || selectedMod != previousMod) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
         if (ImGui::BeginChild("Settings content", ImVec2(0, 0), ImGuiChildFlags_Borders))
         {
             const auto& style = ImGui::GetStyle();
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, std::max(style.ItemSpacing.y, UiPixels(8))));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                 ImVec2(style.FramePadding.x, std::max(style.FramePadding.y, (UiPixels(30) - ImGui::GetFontSize()) * 0.5f)));
-            if (selectedSection == 0)
+            if (selectedMod != noMod)
+            {
+                ImGui::PushID(jdmenu::Id(selectedMod));
+                ImGui::SeparatorText(jdmenu::Name(selectedMod));
+                jdmenu::DrawSettings(selectedMod);
+                ImGui::PopID();
+            }
+            else if (selectedSection == 0)
             {
                 ImGui::SeparatorText(SMR_TEXT_SETTINGS_DISPLAY);
                 ImGui::PushTextWrapPos(0);

@@ -1,5 +1,6 @@
 #include "frontend/frontend_internal.h"
 #include "../text/checkout.h"
+#include "../text/loadouts.h"
 #include "../text/settings.h"
 #include "json.h"
 #include "canvas.h"
@@ -51,12 +52,14 @@ static void FinishMenu()
     configExit = ConfigExit::None;
     if (menuScreen == MenuScreen::Layout) CloseLayout();
     if (menuScreen == MenuScreen::Config) ResetConfigDrafts();
+    if (menuScreen == MenuScreen::Upgrades) CloseUpgradeBrowser();
     SetScreens(shopOpen, MenuScreen::Closed);
 }
 
 void CloseMenu()
 {
-    if ((menuScreen == MenuScreen::Config || menuScreen == MenuScreen::Layout) && ConfigHasUnsavedChanges())
+    if (((menuScreen == MenuScreen::Config || menuScreen == MenuScreen::Layout) && ConfigHasUnsavedChanges()) ||
+        (menuScreen == MenuScreen::Upgrades && LoadoutHasUnsavedChanges()))
     {
         if (menuScreen == MenuScreen::Layout) CloseLayout();
         configExit = ConfigExit::Close;
@@ -88,6 +91,16 @@ void BackMenu()
     }
     else if (menuScreen == MenuScreen::Exchange)
         SetScreens(shopOpen, MenuScreen::Home);
+    else if (menuScreen == MenuScreen::Upgrades)
+    {
+        if (LoadoutHasUnsavedChanges())
+        {
+            configExit = ConfigExit::Back;
+            return;
+        }
+        CloseUpgradeBrowser();
+        SetScreens(shopOpen, MenuScreen::Home);
+    }
     else if (menuScreen == MenuScreen::Home)
         CloseMenu();
 }
@@ -99,6 +112,20 @@ void ConfirmConfigExit()
 {
     const ConfigExit action = configExit;
     configExit = ConfigExit::None;
+    if (menuScreen == MenuScreen::Upgrades)
+    {
+        if (action == ConfigExit::Back)
+        {
+            CloseUpgradeBrowser();
+            SetScreens(shopOpen, MenuScreen::Home);
+        }
+        else if (action == ConfigExit::Close)
+        {
+            closeWindow();
+            FinishMenu();
+        }
+        return;
+    }
     ResetConfigDrafts();
     if (action == ConfigExit::Back) SetScreens(shopOpen, MenuScreen::Home);
     else if (action == ConfigExit::Close)
@@ -136,6 +163,7 @@ void Init(const Host& host)
     showModal = host.modal;
     closeWindow = host.close;
     configWarningOpen = false;
+    InitUpgradeLoadouts();
     InitPanelPositions();
     LoadPanelPositions();
     modsFolder = IconCacheFolder(host);
@@ -206,6 +234,7 @@ void Tick()
         destroyerExtra = 0;
         helldiverSelection = SMR_PERK_PRIMARY_TRADEOFF;
         SetScreens(true, menuScreen);
+        LoadoutCheckoutOpened();
         if (menuScreen != MenuScreen::Closed) CloseMenu();
     }
     // Ready is pressed for the player only once the game has its input back.
@@ -332,6 +361,7 @@ static void HomeFrame(float width, float height)
             return pressed;
         };
         if (option(SMR_TEXT_MENU_EXCHANGE)) SetScreens(shopOpen, MenuScreen::Exchange);
+        if (option(SMR_TEXT_MENU_UPGRADES)) OpenUpgradeBrowser();
         if (option(SMR_TEXT_MENU_SETTINGS)) SetScreens(shopOpen, MenuScreen::Config);
         ImGui::Dummy(ImVec2(0, UiPixels(20)));
         char closeHelp[80];
@@ -376,6 +406,7 @@ void Modal(ImDrawList*, float width, float height, float)
     }
     if (menuScreen == MenuScreen::Home) HomeFrame(width, height);
     else if (menuScreen == MenuScreen::Exchange) ExchangeFrame(width, height);
+    else if (menuScreen == MenuScreen::Upgrades) UpgradesFrame(width, height);
     else if (menuScreen == MenuScreen::Config) ConfigFrame(width, height);
     else if (menuScreen == MenuScreen::Layout) LayoutFrame(width, height);
     else if (shopOpen) CheckoutFrame(width, height);

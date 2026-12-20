@@ -46,6 +46,8 @@
 #define SMR_TEXT_SAMPLE_COST_RANGE " must be -1 (inherit) or a whole number from 0 to 4294967295."
 #define SMR_TEXT_EXPECTED_EXCHANGE_POINTS "Expected exactly one point value for each of the five currencies."
 #define SMR_TEXT_EXCHANGE_POINT_RANGE "%s must be a whole number from 1 to %u."
+#define SMR_TEXT_EXPECTED_MISSION_REWARD_RATE "Expected only requisition_per_minute_remaining."
+#define SMR_TEXT_MISSION_REWARD_RATE_RANGE "%s must be a whole number from 0 to %u."
 #define SMR_TEXT_EXPECTED_HELLDIVER_TIERS "Expected an object containing the plus, elite and super sections."
 #define SMR_TEXT_INVALID_HELLDIVER_TIER "Unknown, duplicate or non-object Helldiver tier: %s."
 #define SMR_TEXT_DUPLICATE_SETTING "Duplicate setting: %s.%s."

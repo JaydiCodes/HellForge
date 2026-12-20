@@ -3,17 +3,22 @@ int SmrTakeCheckoutRequest(void)
     return InterlockedCompareExchange(&checkout_gate, CHECKOUT_OPEN, CHECKOUT_REQUESTED) == CHECKOUT_REQUESTED;
 }
 
+static void ClearUpgradeSelection(void)
+{
+    upgrade_selected = SMR_UPGRADE_NONE;
+    memset(helldiver_selected, 0, sizeof helldiver_selected);
+    memset(equipment_selected, 0, sizeof equipment_selected);
+    memset(&stratagem_selected, 0, sizeof stratagem_selected);
+    if (upgrade_purchased != SMR_UPGRADE_EXTRA_SLOT) SetExtraSelection(NULL);
+}
+
 void SmrFinishCheckout(int ready)
 {
     if (ready) InterlockedCompareExchange(&checkout_gate, CHECKOUT_RESUME, CHECKOUT_CONFIRMED);
     else
     {
         AcquireSRWLockExclusive(&shop_lock);
-        upgrade_selected = SMR_UPGRADE_NONE;
-        memset(helldiver_selected, 0, sizeof helldiver_selected);
-        memset(equipment_selected, 0, sizeof equipment_selected);
-        memset(&stratagem_selected, 0, sizeof stratagem_selected);
-        if (upgrade_purchased != SMR_UPGRADE_EXTRA_SLOT) SetExtraSelection(NULL);
+        ClearUpgradeSelection();
         InterlockedExchange(&checkout_gate, CHECKOUT_IDLE);
         ReleaseSRWLockExclusive(&shop_lock);
     }
@@ -64,6 +69,17 @@ static int CheckoutPending(void)
     return charge.state != CHARGE_IDLE || exchange.pending || wallet_adjusting || SmrCheckoutComplete();
 }
 
+int SmrClearUpgradeSelection(HfMod* mod)
+{
+    int on_ship = HF_API(mod)->game_state(mod) == HF_STATE_SHIP;
+    AcquireSRWLockExclusive(&shop_lock);
+    int allowed = on_ship && TierSelectionOpen() && !wallet_adjusting;
+    if (allowed) ClearUpgradeSelection();
+    ReleaseSRWLockExclusive(&shop_lock);
+    if (!allowed) ShopMessage(mod, SMR_TEXT_UPGRADE_CLEAR_UNAVAILABLE);
+    return allowed;
+}
+
 static SmrCheckoutAction CheckoutAction(unsigned gear_cost, int upgrade, const unsigned price[CURRENCY_COUNT], int pending)
 {
     if (!checkout_valid || pending) return SMR_CHECKOUT_BLOCKED;
@@ -73,6 +89,124 @@ static SmrCheckoutAction CheckoutAction(unsigned gear_cost, int upgrade, const u
         (upgrade && (!upgrade_funds_ready || !UpgradeAffordable(price, currency_amount))))
         return SMR_CHECKOUT_BLOCKED;
     return SMR_CHECKOUT_PURCHASE;
+}
+
+static const SmrExtraChoice* SavedExtra(const SmrSavedUpgrades* saved)
+{
+    const SmrExtraChoice* found = NULL;
+    for (size_t i = 0; i < extra_option_count; ++i)
+    {
+        const SmrExtraChoice* choice = &extra_options[i];
+        int match = saved->extra <= SMR_VANILLA_STRATAGEM_MAX ? choice->type == saved->extra :
+            choice->type > SMR_VANILLA_STRATAGEM_MAX && saved->extra_stable &&
+                choice->stable_id == saved->extra_stable;
+        if (!match) continue;
+        if (found) return NULL;
+        found = choice;
+    }
+    return found;
+}
+
+int SmrApplyUpgradeLoadout(HfMod* mod, const SmrSavedUpgrades* saved, unsigned* skipped)
+{
+    if (!saved || !skipped || saved->equipment_count > SMR_MAX_EQUIPMENT_GROUPS ||
+        saved->stratagem_count > SMR_MAX_STRATAGEM_UPGRADE_ROWS * SMR_TIER_COUNT ||
+        (saved->equipment_count && !saved->equipment) || (saved->stratagem_count && !saved->stratagems))
+        return 0;
+    *skipped = 0;
+    int on_ship = HF_API(mod)->game_state(mod) == HF_STATE_SHIP;
+    AcquireSRWLockExclusive(&shop_lock);
+    if (!on_ship || !checkout_valid || shop_failed || !TierSelectionOpen())
+    {
+        ReleaseSRWLockExclusive(&shop_lock);
+        return 0;
+    }
+
+    ClearUpgradeSelection();
+
+    if (saved->destroyer)
+    {
+        const SmrExtraChoice* extra = saved->destroyer == SMR_UPGRADE_EXTRA_SLOT ? SavedExtra(saved) : NULL;
+        if (upgrade_purchased)
+        {
+            if (upgrade_purchased != saved->destroyer ||
+                (saved->destroyer == SMR_UPGRADE_EXTRA_SLOT &&
+                    (saved->extra <= SMR_VANILLA_STRATAGEM_MAX ? extra_pick != saved->extra :
+                        !saved->extra_stable || extra_pick_stable != saved->extra_stable)))
+                ++*skipped;
+        }
+        else if (!SmrGetUpgradeTuning(saved->destroyer) ||
+            (saved->destroyer == SMR_UPGRADE_EXTRA_SLOT && !extra))
+            ++*skipped;
+        else
+        {
+            upgrade_selected = saved->destroyer;
+            SetExtraSelection(extra);
+        }
+    }
+    for (int tier = 0; tier < SMR_TIER_COUNT; ++tier)
+    {
+        const SmrHelldiverPerk perk = saved->helldiver[tier];
+        if (!perk) continue;
+        if (helldiver_purchased[tier])
+        {
+            if (helldiver_purchased[tier] != perk) ++*skipped;
+        }
+        else if (!SmrGetHelldiverTuning(perk) || SmrPerkTier(perk) != tier)
+            ++*skipped;
+        else helldiver_selected[tier] = perk;
+    }
+    for (size_t p = 0; p < saved->equipment_count; ++p)
+    {
+        const SmrSavedEquipmentPick* pick = &saved->equipment[p];
+        if (!ContainsPick(checkout_items, SMR_WEAPON_UPGRADE_SLOTS, pick->item)) continue;
+        size_t group = 0, choice = 0;
+        for (; equipment_config_loaded && group < equipment_group_count; ++group)
+            if (equipment_groups[group].item == pick->item && equipment_groups[group].tier_id == pick->tier)
+            {
+                for (; pick->choice && choice < equipment_groups[group].count; ++choice)
+                    if (!strcmp(equipment_groups[group].choices[choice].key, pick->choice)) break;
+                break;
+            }
+        if (group == equipment_group_count || !equipment_config_loaded ||
+            choice == equipment_groups[group].count || !pick->choice)
+            ++*skipped;
+        else if (equipment_purchased[group])
+        {
+            if (equipment_purchased[group] != choice + 1) ++*skipped;
+        }
+        else equipment_selected[group] = (unsigned)choice + 1;
+    }
+    const SmrItemSet equipped = WithExtraStratagem(checkout_stratagems);
+    for (size_t p = 0; p < saved->stratagem_count; ++p)
+    {
+        const SmrSavedStratagemPick* pick = &saved->stratagems[p];
+        if (pick->type >= SMR_MAX_RESTRICTED_ITEMS)
+        {
+            ++*skipped;
+            continue;
+        }
+        if (!SmrItemSetHas(&equipped, pick->type)) continue;
+        size_t row = 0;
+        for (; row < STRATAGEM_UPGRADE_COUNT; ++row)
+            if (kStratagemUpgrades[row].type == pick->type) break;
+        if (!stratagem_config_loaded || row == STRATAGEM_UPGRADE_COUNT || (unsigned)pick->tier >= SMR_TIER_COUNT ||
+            !kStratagemUpgrades[row].first[pick->tier] ||
+            pick->effect < kStratagemUpgrades[row].first[pick->tier] ||
+            pick->effect > kStratagemUpgrades[row].last[pick->tier])
+            ++*skipped;
+        else if (stratagem_purchased.rows[row][pick->tier])
+        {
+            if (stratagem_purchased.rows[row][pick->tier] != pick->effect) ++*skipped;
+        }
+        else if ((pick->effect == SMR_STRAT_RAILCANNON_REPEAT && !railcannon_checkout_available) ||
+            (pick->effect == SMR_STRAT_GATLING_CHAFF && !gatling_chaff_checkout_available) ||
+            (pick->effect == SMR_STRAT_EAGLE_REPEAT && !SmrItemSetHas(&eagle_checkout_available, pick->type)))
+            ++*skipped;
+        else stratagem_selected.rows[row][pick->tier] = pick->effect;
+    }
+    ReleaseSRWLockExclusive(&shop_lock);
+    return 1;
 }
 
 SmrCheckoutAction SmrCheckout(unsigned* gear_cost, unsigned upgrade_price[CURRENCY_COUNT], int* pending)

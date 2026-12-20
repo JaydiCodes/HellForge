@@ -1,58 +1,13 @@
 #include "frontend_internal.h"
+#include "theme.h"
 #include <algorithm>
 #include <cfloat>
 
 namespace editorapp
 {
-static constexpr struct {
-    ImGuiCol slot;
-    ImU32 color;
-} kShopPalette[] = {
-    {ImGuiCol_Text, kText},
-    {ImGuiCol_TextDisabled, IM_COL32(164, 175, 185, 255)},
-    {ImGuiCol_WindowBg, IM_COL32(15, 19, 25, 239)},
-    {ImGuiCol_ChildBg, IM_COL32(10, 13, 18, 90)},
-    {ImGuiCol_PopupBg, IM_COL32(22, 27, 33, 250)},
-    {ImGuiCol_Border, kBorder},
-    {ImGuiCol_FrameBg, IM_COL32(23, 28, 34, 255)},
-    {ImGuiCol_FrameBgHovered, kSurface},
-    {ImGuiCol_FrameBgActive, kSelectedSurface},
-    {ImGuiCol_TitleBg, kSurface},
-    {ImGuiCol_TitleBgActive, kSurface},
-    {ImGuiCol_TitleBgCollapsed, kSurface},
-    {ImGuiCol_Button, kSurface},
-    {ImGuiCol_ButtonHovered, kSurface},
-    {ImGuiCol_ButtonActive, kSelectedSurface},
-    {ImGuiCol_Header, kSelectedSurface},
-    {ImGuiCol_HeaderHovered, IM_COL32(51, 59, 68, 255)},
-    {ImGuiCol_HeaderActive, kSelectedSurface},
-    {ImGuiCol_Tab, kSurface},
-    {ImGuiCol_TabHovered, IM_COL32(51, 59, 68, 255)},
-    {ImGuiCol_TabSelected, kSelectedSurface},
-    {ImGuiCol_TabSelectedOverline, kAccent},
-    {ImGuiCol_TabDimmed, kSurface},
-    {ImGuiCol_TabDimmedSelected, kSelectedSurface},
-    {ImGuiCol_TabDimmedSelectedOverline, kAccent},
-    {ImGuiCol_Separator, kBorder},
-    {ImGuiCol_ScrollbarBg, IM_COL32(9, 13, 18, 130)},
-    {ImGuiCol_ScrollbarGrab, IM_COL32(89, 102, 112, 255)},
-    {ImGuiCol_ScrollbarGrabHovered, IM_COL32(118, 130, 139, 255)},
-    {ImGuiCol_ScrollbarGrabActive, kAccentText},
-    {ImGuiCol_TextSelectedBg, IM_COL32(154, 128, 43, 130)},
-    {ImGuiCol_NavCursor, kAccentText},
-};
-
 ShopTheme::ShopTheme() : originalStyle(ImGui::GetStyle())
 {
-    auto& style = ImGui::GetStyle();
-    if (UiScale() != 1.0f)
-    {
-        style.ScaleAllSizes(UiScale());
-        style.MouseCursorScale = originalStyle.MouseCursorScale;
-    }
-    for (const auto& entry : kShopPalette) style.Colors[entry.slot] = ImGui::ColorConvertU32ToFloat4(entry.color);
-    style.WindowBorderSize = style.FrameBorderSize = 1.0f;
-    style.WindowRounding = style.FrameRounding = style.ScrollbarRounding = style.TabRounding = 0.0f;
+    jdmenu::ApplyTheme(UiScale());
 }
 
 ShopTheme::~ShopTheme()
@@ -60,42 +15,14 @@ ShopTheme::~ShopTheme()
     ImGui::GetStyle() = originalStyle;
 }
 
-static float AnimateHighlight(float progress, bool on, float seconds)
-{
-    const float step = ImGui::GetIO().DeltaTime / seconds;
-    return std::clamp(progress + (on ? step : -step), 0.0f, 1.0f);
-}
-
 void HoverHighlight(const char* label, bool enabled)
 {
-    ImGui::PushID(label);
-    const ImGuiID key = ImGui::GetID("##hover-fade");
-    ImGui::PopID();
-    ImGuiStorage* storage = ImGui::GetStateStorage();
-    const float previous = storage->GetFloat(key);
-    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
-    const float fade = enabled ? AnimateHighlight(previous, hovered, 0.12f) : 0.0f;
-    if (fade != previous) storage->SetFloat(key, fade);
-    if (fade <= 0 || !ImGui::IsItemVisible()) return;
-    const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(min, max, ImGui::GetColorU32(kAccent, fade * 0.10f));
-    draw->AddRect(min, max, ImGui::GetColorU32(kAccent, fade * 0.65f));
+    jdmenu::HoverHighlight(label, enabled);
 }
 
 bool ShopButton(const char* label, bool enabled, bool primary)
 {
-    ImGui::BeginDisabled(!enabled);
-    if (primary)
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, kAccentText);
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(143, 125, 60, 255));
-    }
-    const bool pressed = ImGui::Button(label);
-    if (primary) ImGui::PopStyleColor(2);
-    HoverHighlight(label, enabled);
-    ImGui::EndDisabled();
-    return enabled && pressed;
+    return jdmenu::Button(label, enabled, primary);
 }
 
 bool CompactSettingsTabs(std::initializer_list<const char*> labels)
@@ -264,14 +191,17 @@ void DrawCurrencyAmount(size_t currency, uint64_t amount)
 }
 
 static void CostValues(uint64_t requisition, bool requisitionReady, const unsigned price[CURRENCY_COUNT],
-    const unsigned balance[CURRENCY_COUNT], bool stacked, bool alignCosts)
+    const unsigned balance[CURRENCY_COUNT], bool stacked, bool alignBalances)
 {
-    float costWidth = 0;
-    if (alignCosts)
+    float balanceWidth = 0;
+    if (alignBalances)
         for (size_t i : kUpgradeCurrencies)
         {
             const uint64_t cost = i == REQUISITION_SLIPS ? requisition : price[i];
-            if (cost) costWidth = std::max(costWidth, ImGui::CalcTextSize(std::to_string(cost).c_str()).x);
+            if (!cost) continue;
+            const std::string amount = i == REQUISITION_SLIPS && !requisitionReady ?
+                SMR_TEXT_BALANCE_UNAVAILABLE : std::to_string(balance[i]);
+            balanceWidth = std::max(balanceWidth, ImGui::CalcTextSize(amount.c_str()).x);
         }
     bool first = true;
     for (size_t i : kUpgradeCurrencies)
@@ -279,14 +209,14 @@ static void CostValues(uint64_t requisition, bool requisitionReady, const unsign
         const uint64_t cost = i == REQUISITION_SLIPS ? requisition : price[i];
         if (!cost) continue;
         if (!first && !stacked) ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x);
-        DrawCurrencyIcon(i, SMR_TEXT_COST_WALLET_BALANCE);
-        if (alignCosts)
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + costWidth - ImGui::CalcTextSize(std::to_string(cost).c_str()).x);
         const bool unavailable = i == REQUISITION_SLIPS && !requisitionReady;
+        const std::string amount = unavailable ? SMR_TEXT_BALANCE_UNAVAILABLE : std::to_string(balance[i]);
+        DrawCurrencyIcon(i);
+        if (alignBalances)
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + balanceWidth - ImGui::CalcTextSize(amount.c_str()).x);
         const bool warning = unavailable || balance[i] < cost;
         if (warning) ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-        if (unavailable) ImGui::Text("%llu / %s", static_cast<unsigned long long>(cost), SMR_TEXT_BALANCE_UNAVAILABLE);
-        else ImGui::Text("%llu / %u", static_cast<unsigned long long>(cost), balance[i]);
+        ImGui::Text("%s / %llu", amount.c_str(), static_cast<unsigned long long>(cost));
         if (warning) ImGui::PopStyleColor();
         first = false;
     }

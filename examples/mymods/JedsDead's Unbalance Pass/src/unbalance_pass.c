@@ -133,7 +133,7 @@ static void UpdateDominator(HfMod* mod, int wanted, float dt)
     api->log(mod, "Dominator projectile swap %s; expected after re-equipping or respawning", wanted ? "on" : "off");
 }
 
-/* Live edits let the F7 menu release the swaps without changing other mods' values. */
+/* Live edits let the menu release the swaps without changing other mods' values. */
 static void UpdateSwaps(HfMod* mod, float dt)
 {
     int wanted = atomic_load(&swapsRequested);

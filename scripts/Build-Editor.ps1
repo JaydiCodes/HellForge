@@ -10,15 +10,19 @@
 # needs a GPU and a desktop to draw on, as on CI's hosted runners)
 # Usage: scripts/Build-Editor.ps1 -SpendMyResources [-Test]
 # Usage: scripts/Build-Editor.ps1 -UnbalancePass [-Test]
+# Usage: scripts/Build-Editor.ps1 -JammerOverhaul [-Test]
 # Standalone packages include all versioned changelogs beside the manifest.
-param([string]$Install,[switch]$Test,[switch]$SkipOverlayTest,[switch]$SpendMyResources,[switch]$UnbalancePass)
+param([string]$Install,[switch]$Test,[switch]$SkipOverlayTest,[switch]$SpendMyResources,[switch]$UnbalancePass,[switch]$JammerOverhaul)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
-if($SpendMyResources -and ($Install -or $SkipOverlayTest)){
+if($SpendMyResources -and ($Install -or $SkipOverlayTest -or $JammerOverhaul)){
     throw '-SpendMyResources builds a standalone mod. Do not combine it with -Install or -SkipOverlayTest.'
 }
-if($UnbalancePass -and ($SpendMyResources -or $Install -or $SkipOverlayTest)){
+if($UnbalancePass -and ($SpendMyResources -or $Install -or $SkipOverlayTest -or $JammerOverhaul)){
     throw '-UnbalancePass builds a standalone mod. Do not combine it with -SpendMyResources, -Install or -SkipOverlayTest.'
+}
+if($JammerOverhaul -and ($Install -or $SkipOverlayTest)){
+    throw '-JammerOverhaul builds a standalone mod. Do not combine it with -Install or -SkipOverlayTest.'
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $project=Split-Path -Parent $PSScriptRoot
@@ -69,6 +73,8 @@ if(-not(Test-Path -LiteralPath $marker) -or [IO.File]::ReadAllText($marker) -ne 
 }
 $out=if($SpendMyResources){Join-Path $project 'artifacts/SpendMyResources'}elseif($UnbalancePass){
     Join-Path $project 'artifacts\UnbalancePass'
+}elseif($JammerOverhaul){
+    Join-Path $project 'artifacts\JammerOverhaul'
 }else{Join-Path $project 'artifacts/editor/hellforge-editor'}
 New-Item -ItemType Directory $out -Force|Out-Null
 $sources=@('imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_demo.cpp','backends/imgui_impl_win32.cpp','backends/imgui_impl_dx11.cpp','backends/imgui_impl_dx12.cpp')|ForEach-Object {Join-Path $imgui $_}
@@ -96,13 +102,68 @@ foreach($source in $sources){
     if($LASTEXITCODE){throw ('Dear ImGui did not compile: '+$source)}
     $built+=$object
 }
+$shared=Join-Path $project 'examples\mymods\shared-menu'
+$sharedSources=@((Join-Path $shared 'menu.cpp'),(Join-Path $shared 'theme.cpp'))
+function Build-MenuOverlay([string]$name,[string]$header,[string[]]$includeFolders) {
+    $overlay=Join-Path $objects ($name+'-menu-overlay.o')
+    $includeArgs=foreach($folder in $includeFolders){'-I';$folder}
+    $frontendDefine='-DHF_OVERLAY_FRONTEND=\"'+$header+'\"'
+    & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I (Join-Path $project 'native\editor') -I $shared @includeArgs `
+        $frontendDefine '-Dhellforge_mod_init=jdmenu_overlay_init' '-DJD_MENU_SHARED' `
+        -c (Join-Path $project 'native\editor\editor.cpp') -o $overlay
+    if($LASTEXITCODE){throw "The $name shared menu renderer did not compile."}
+    return $overlay
+}
+function Test-SharedMenu {
+    $fixtureDir=Join-Path $testOut 'shared-menu'
+    New-Item -ItemType Directory $fixtureDir -Force|Out-Null
+    $core=@($built|Where-Object {[IO.Path]::GetFileName($_) -notlike 'imgui_impl_*' -and [IO.Path]::GetFileName($_) -ne 'imgui_demo.o'})
+    foreach($fixture in @(
+        @{define='JD_FAKE_SMR';dll='spend_my_resources.dll'},
+        @{define='JD_FAKE_BALANCE';dll='unbalance_pass.dll'},
+        @{define='JD_FAKE_JAMMER';dll='jammer_overhaul.dll'})){
+        & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -I $shared '-DJD_MENU_TEST' ('-D'+$fixture.define) `
+            (Join-Path $shared 'menu.cpp') (Join-Path $shared 'test\fixture.cpp') @core -o (Join-Path $fixtureDir $fixture.dll)
+        if($LASTEXITCODE){throw "The shared menu $($fixture.define) fixture did not compile."}
+    }
+    $runner=Join-Path $fixtureDir 'shared_menu_test.exe'
+    & $zig c++ @common -Wall -Werror -Wno-unused-parameter (Join-Path $shared 'test\menu_test.cpp') @core -o $runner
+    if($LASTEXITCODE){throw 'The shared menu integration test did not compile.'}
+    $frontendTest=Join-Path $fixtureDir 'shared_menu_frontend_test.exe'
+    $balanceFrontend=Join-Path $project "examples\mymods\JedsDead's Unbalance Pass\overlay"
+    & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $shared -I (Join-Path $project 'native\editor') -I $balanceFrontend `
+        (Join-Path $shared 'test\frontend_test.cpp') @sharedSources (Join-Path $project 'native\editor\json.cpp') @core `
+        -lgdi32 -o $frontendTest
+    if($LASTEXITCODE){throw 'The shared menu frontend fixture did not compile.'}
+    & $frontendTest
+    if($LASTEXITCODE){throw 'The shared menu frontend fixture failed.'}
+    foreach($mask in 1..7){
+        foreach($order in @('normal','reverse')){
+            & $runner $mask $order
+            if($LASTEXITCODE){throw "The shared menu combination $mask ($order) failed."}
+        }
+    }
+    foreach($failed in 0..2){
+        & $runner 7 normal $failed
+        if($LASTEXITCODE){throw "The shared menu failed-initialization case $failed failed."}
+    }
+    foreach($kind in 1..2){
+        & $runner 7 normal -1 1 $kind
+        if($LASTEXITCODE){throw "The incompatible shared menu case $kind failed."}
+    }
+    foreach($mask in 1..7){
+        & $runner $mask normal -1 -1 0 sdk9
+        if($LASTEXITCODE){throw "The SDK 9 shared menu combination $mask failed."}
+    }
+}
+if($Test -and ($SpendMyResources -or $UnbalancePass -or $JammerOverhaul)){Test-SharedMenu}
 if($UnbalancePass){
     $mod=Join-Path $project "examples\mymods\JedsDead's Unbalance Pass"
     $src=Join-Path $mod 'src'
     $frontend=Join-Path $mod 'overlay'
     $editor=Join-Path $project 'native\editor'
     $sdk=Join-Path $project 'native\mod-sdk'
-    # The DLL carries the whole balance pass: the F7 menu regenerates hellforge-stats.json from it with sections or
+    # The DLL carries the whole balance pass: the menu regenerates hellforge-stats.json from it with sections or
     # entries switched off.
     $statsJson=[IO.File]::ReadAllText((Join-Path $mod 'hellforge-stats.json'))
     if($statsJson.Contains(')HFSTATS(')){throw 'hellforge-stats.json cannot be embedded: it contains the raw string delimiter.'}
@@ -112,10 +173,11 @@ if($UnbalancePass){
         -c (Join-Path $src 'unbalance_pass.c') -o $gameplay
     if($LASTEXITCODE){throw 'UnBalance Pass gameplay did not compile.'}
     $dll=Join-Path $out 'unbalance_pass.dll'
-    $renderer=@('editor.cpp','icons.cpp','canvas.cpp','json.cpp','local_stats.cpp','sounds.cpp','translate.cpp')|ForEach-Object {Join-Path $editor $_}
-    & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor -I $frontend -I $objects `
-        '-DHF_OVERLAY_FRONTEND=\"unbalance_frontend.h\"' `
-        @renderer (Join-Path $frontend 'unbalance_frontend.cpp') $gameplay @built `
+    $overlay=Build-MenuOverlay 'balance' 'frontend.h' @($src,$frontend,$objects)
+    $renderer=@('icons.cpp','json.cpp','sounds.cpp')|ForEach-Object {Join-Path $editor $_}
+    & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor -I $frontend -I $objects -I $shared `
+        '-DJD_MENU_BALANCE' '-DJD_MENU_SHARED' $overlay @renderer @sharedSources `
+        (Join-Path $shared 'frontend.cpp') (Join-Path $shared 'entry.cpp') (Join-Path $frontend 'unbalance_frontend.cpp') $gameplay @built `
         -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -luser32 -o $dll
     if($LASTEXITCODE){throw 'UnBalance Pass overlay did not compile.'}
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
@@ -123,7 +185,7 @@ if($UnbalancePass){
         (Join-Path $mod 'README.md'),(Join-Path $mod 'change-list.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
-    Copy-StandaloneModSources $out @($src,$frontend)
+    Copy-StandaloneModSources $out @($src,$frontend,$shared)
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null
@@ -135,14 +197,21 @@ if($UnbalancePass){
         if($LASTEXITCODE){throw 'The UnBalance Pass fixture failed.'}
         $settingsTest=Join-Path $testOut 'unbalance_settings_test.exe'
         $imguiCore=@($built|Where-Object {[IO.Path]::GetFileName($_) -notlike 'imgui_impl_*'})
-        & $zig c++ @common -Wall -Werror -I $sdk -I $src -I $editor -I $objects `
+        & $zig c++ @common -Wall -Werror -I $sdk -I $src -I $editor -I $objects -I $shared `
             (Join-Path $mod 'tests\settings_test.cpp') (Join-Path $editor 'json.cpp') @imguiCore -o $settingsTest
         if($LASTEXITCODE){throw 'The UnBalance Pass settings fixture did not compile.'}
+        $integrationTest=Join-Path $testOut 'unbalance_menu_integration_test.exe'
+        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $sdk -I $src -I $editor -I $frontend -I $objects -I $shared `
+            (Join-Path $mod 'tests\menu_integration_test.cpp') (Join-Path $frontend 'unbalance_frontend.cpp') `
+            (Join-Path $editor 'json.cpp') $gameplay @imguiCore -o $integrationTest
+        if($LASTEXITCODE){throw 'The UnBalance Pass menu integration fixture did not compile.'}
         $settingsDir=Join-Path $testOut ('unbalance-settings-'+[guid]::NewGuid())
         New-Item -ItemType Directory $settingsDir|Out-Null
         try {
             & $settingsTest $settingsDir
             if($LASTEXITCODE){throw 'The UnBalance Pass settings fixture failed.'}
+            & $integrationTest $settingsDir
+            if($LASTEXITCODE){throw 'The UnBalance Pass menu integration fixture failed.'}
         } finally {
             foreach($file in @('hellforge-jedsdeads-unbalance-pass.json','hellforge-jedsdeads-unbalance-pass.json.ingame.tmp',
                 'hellforge-stats.json','hellforge-stats.json.ingame.tmp')){
@@ -151,6 +220,57 @@ if($UnbalancePass){
             }
             if(-not (Get-ChildItem -LiteralPath $settingsDir -Force)){Remove-Item -LiteralPath $settingsDir}
         }
+    }
+    return
+}
+if($JammerOverhaul){
+    $mod=Join-Path $project 'examples\mymods\Stratagem Jammer Scramble'
+    $src=Join-Path $mod 'src'
+    $frontend=Join-Path $mod 'overlay'
+    $editor=Join-Path $project 'native\editor'
+    $sdk=Join-Path $project 'native\mod-sdk'
+    $gameplay=Join-Path $objects 'jammer_overhaul.o'
+    & $zig cc -target x86_64-windows-gnu -O2 -Wall -Werror -Wno-unused-parameter -I $sdk `
+        '-Dhellforge_mod_init=JammerGameplayInit' -c (Join-Path $src 'jammer_scramble.c') -o $gameplay
+    if($LASTEXITCODE){throw 'Jammer Overhaul gameplay did not compile.'}
+    $dll=Join-Path $out 'jammer_overhaul.dll'
+    $overlay=Build-MenuOverlay 'jammer' 'frontend.h' @($src,$frontend)
+    $renderer=@('icons.cpp','json.cpp','sounds.cpp')|ForEach-Object {Join-Path $editor $_}
+    & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $frontend -I $editor -I $shared `
+        '-DJD_MENU_JAMMER' '-DJD_MENU_SHARED' $overlay @renderer @sharedSources `
+        (Join-Path $shared 'frontend.cpp') (Join-Path $shared 'entry.cpp') (Join-Path $frontend 'jammer_frontend.cpp') $gameplay @built `
+        -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -luser32 -o $dll
+    if($LASTEXITCODE){throw 'Jammer Overhaul overlay did not compile.'}
+    Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
+    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-StandaloneModChangelogs $mod $out
+    Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
+    Copy-StandaloneModSources $out @($src,$frontend,$shared)
+    Write-Output "Built standalone mod: $dll"
+    if($Test){
+        New-Item -ItemType Directory $testOut -Force|Out-Null
+        foreach($fixture in @('tower_pairs_test','settings_test')){
+            $executable=Join-Path $testOut ('jammer_'+$fixture+'.exe')
+            & $zig cc -target x86_64-windows-gnu -O1 -UNDEBUG -Wall -Werror -Wno-unused-parameter -I $sdk `
+                (Join-Path $mod ('tests\'+$fixture+'.c')) -o $executable
+            if($LASTEXITCODE){throw "The jammer $fixture fixture did not compile."}
+            Push-Location $testOut
+            try { & $executable; if($LASTEXITCODE){throw "The jammer $fixture fixture failed."} }
+            finally { Pop-Location }
+        }
+        $headerTest=Join-Path $testOut 'jammer_settings_header_test.exe'
+        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $sdk `
+            (Join-Path $mod 'tests\settings_header_cpp_test.cpp') $gameplay -o $headerTest
+        if($LASTEXITCODE){throw 'The jammer C++ settings interface did not compile.'}
+        & $headerTest
+        if($LASTEXITCODE){throw 'The jammer C++ settings interface fixture failed.'}
+        $frontendTest=Join-Path $testOut 'jammer_menu_frontend_test.exe'
+        $imguiCore=@($built|Where-Object {[IO.Path]::GetFileName($_) -notlike 'imgui_impl_*'})
+        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $shared `
+            (Join-Path $mod 'tests\menu_frontend_test.cpp') (Join-Path $shared 'theme.cpp') @imguiCore -o $frontendTest
+        if($LASTEXITCODE){throw 'The jammer menu frontend fixture did not compile.'}
+        & $frontendTest
+        if($LASTEXITCODE){throw 'The jammer menu frontend fixture failed.'}
     }
     return
 }
@@ -328,8 +448,8 @@ if($SpendMyResources){
     if($LASTEXITCODE){throw 'Spend My Resources gameplay did not compile.'}
     $dll=Join-Path $out 'spend_my_resources.dll'
     $frontend=@(
-        'shop\shop_frontend.cpp','shop\frontend\widgets.cpp','shop\frontend\layout.cpp',
-        'shop\frontend\config.cpp','shop\frontend\equipment_settings.cpp','shop\frontend\upgrade_settings.cpp',
+        'shop\shop_frontend.cpp','shop\upgrade_loadouts.cpp','shop\frontend\widgets.cpp','shop\frontend\layout.cpp',
+        'shop\frontend\config.cpp','shop\frontend\equipment_settings.cpp','shop\frontend\upgrade_settings.cpp','shop\frontend\loadouts.cpp',
         'shop\frontend\kill_counter.cpp','shop\frontend\kill_audio.cpp','shop\frontend\checkout.cpp','shop\frontend\destroyer_panel.cpp',
         'shop\frontend\helldiver_panel.cpp','shop\frontend\equipment_panel.cpp','shop\frontend\stratagem_panel.cpp',
         'shop\frontend\exchange.cpp'
@@ -339,8 +459,9 @@ if($SpendMyResources){
         'config\config_path.cpp','config\prices.cpp','config\modded_content.cpp','config\upgrade_config.cpp',
         'config\equipment_config.cpp','config\equipment_import.cpp','currency\currency_ledger.cpp'
     )|ForEach-Object {Join-Path $src $_}
-    & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor -I $objects '-DHF_OVERLAY_FRONTEND=\"shop/shop_frontend.h\"' `
-        (Join-Path $editor 'editor.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage $gameplay @built `
+    $overlay=Build-MenuOverlay 'smr' 'shop/shop_frontend.h' @($src,$objects)
+    & $zig c++ @common -shared -Wall -Werror -Wno-unused-parameter -s -I $src -I $editor -I $objects -I $shared '-DJD_MENU_SMR' '-DJD_MENU_SHARED' `
+        $overlay (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @sharedSources (Join-Path $shared 'entry.cpp') @frontend @storage $gameplay @built `
         -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -luser32 -o $dll
     if($LASTEXITCODE){throw 'Spend My Resources overlay did not compile.'}
     $imageOut=Join-Path $out 'images'
@@ -382,7 +503,7 @@ if($SpendMyResources){
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
-    Copy-StandaloneModSources $out @($src)
+    Copy-StandaloneModSources $out @($src,$shared)
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null
@@ -393,8 +514,8 @@ if($SpendMyResources){
         & $pickerPricesTest (Join-Path $project 'mappings\catalog.json')
         if($LASTEXITCODE){throw 'The picker price audit failed.'}
         $checkoutTest=Join-Path $testOut 'checkout_frontend_test.exe'
-        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $editor -I $objects `
-            (Join-Path $mod 'test/checkout_frontend_test.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @frontend @storage @built `
+        & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $editor -I $objects -I $shared `
+            (Join-Path $mod 'test/checkout_frontend_test.cpp') (Join-Path $editor 'icons.cpp') (Join-Path $editor 'json.cpp') @sharedSources @frontend @storage @built `
             -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -o $checkoutTest
         if($LASTEXITCODE){throw 'The checkout frontend fixture did not compile.'}
         # Keep screenshots available even if a later gameplay fixture fails.

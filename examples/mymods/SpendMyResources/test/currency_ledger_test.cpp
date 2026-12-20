@@ -1,4 +1,5 @@
 #include "../src/currency/currency_ledger.cpp"
+#include "../src/shop/upgrade_loadouts.cpp"
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #test); exit(1); } } while (0)
 
@@ -20,6 +21,102 @@ static void SetProfile(const std::wstring& ready, const std::wstring& profile)
 static void CheckWallet(const SmrWallet& actual, const SmrWallet& expected)
 {
     for (size_t i = 0; i < CURRENCY_COUNT; ++i) CHECK(actual.amount[i] == expected.amount[i]);
+}
+
+static void CheckLoadoutStore(const std::string& logs, const std::string& sandboxLogs,
+    const std::wstring& ready, const std::wstring& root)
+{
+    using namespace editorapp;
+    using namespace hfjson;
+    const auto profile = root + L"\\profil\u00e9.json";
+    SetProfile(ready, profile);
+    UpgradeLoadoutStore store;
+    std::string error, text;
+    CHECK(LoadUpgradeLoadouts(logs.c_str(), store, error) && store.loadouts.empty());
+    UpgradeLoadout loadout;
+    loadout.name = "Mixed equipment";
+    loadout.destroyer = SMR_UPGRADE_EXTRA_SLOT;
+    loadout.extra = 150;
+    loadout.extraStable = 0x1234;
+    loadout.helldiver[SMR_TIER_PLUS] = SMR_PERK_GRENADE_KIT;
+    loadout.equipment.push_back({123, SMR_TIER_SUPER, "fixture-choice"});
+    loadout.stratagems.push_back({5, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE});
+    loadout.stratagems.push_back({HF_STRATAGEM_LIFT850_JUMP_PACK, SMR_TIER_ELITE, SMR_STRAT_JUMP_RAPID});
+    loadout.stratagems.push_back({HF_STRATAGEM_LIFT850_JUMP_PACK, SMR_TIER_SUPER, SMR_STRAT_JUMP_ASSAULT});
+    loadout.stratagems.push_back({HF_STRATAGEM_ORBITAL_GATLING_BARRAGE, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF});
+    store.loadouts.push_back(loadout);
+    store.defaultName = loadout.name;
+    CHECK(SaveUpgradeLoadouts(store, error));
+    const std::wstring first = store.path;
+
+    UpgradeLoadoutStore reloaded;
+    CHECK(LoadUpgradeLoadouts(sandboxLogs.c_str(), reloaded, error) && reloaded.path == first &&
+        reloaded.defaultName == loadout.name && reloaded.loadouts.size() == 1);
+    const auto& saved = reloaded.loadouts[0];
+    CHECK(saved.destroyer == SMR_UPGRADE_EXTRA_SLOT && saved.extra == 150 && saved.extraStable == 0x1234 &&
+        saved.helldiver[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT && saved.equipment.size() == 1 &&
+        saved.equipment[0].item == 123 && saved.equipment[0].tier == SMR_TIER_SUPER &&
+        saved.equipment[0].choice == "fixture-choice" && saved.stratagems.size() == 4 &&
+        saved.stratagems[0].type == 5 && saved.stratagems[0].effect == SMR_STRAT_EAGLE_USE &&
+        saved.stratagems[1].effect == SMR_STRAT_JUMP_RAPID && saved.stratagems[2].effect == SMR_STRAT_JUMP_ASSAULT &&
+        saved.stratagems[3].type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE &&
+        saved.stratagems[3].effect == SMR_STRAT_GATLING_CHAFF);
+    reloaded.loadouts[0].stratagems[1].effect = SMR_STRAT_JUMP_RANGE;
+    CHECK(SaveUpgradeLoadouts(reloaded, error) && LoadUpgradeLoadouts(logs.c_str(), reloaded, error) &&
+        reloaded.loadouts[0].stratagems[1].effect == SMR_STRAT_JUMP_RANGE);
+    reloaded.defaultName.clear();
+    CHECK(SaveUpgradeLoadouts(reloaded, error) && LoadUpgradeLoadouts(logs.c_str(), reloaded, error) &&
+        reloaded.defaultName.empty());
+    reloaded.defaultName = loadout.name;
+    CHECK(SaveUpgradeLoadouts(reloaded, error));
+
+    SetProfile(ready, root + L"\\second-profile.json");
+    UpgradeLoadoutStore other;
+    CHECK(LoadUpgradeLoadouts(logs.c_str(), other, error) && other.path != first && other.loadouts.empty());
+    other.loadouts.push_back(UpgradeLoadout{});
+    other.loadouts[0].name = "Second profile";
+    CHECK(SaveUpgradeLoadouts(other, error));
+    SetProfile(ready, profile);
+    CHECK(LoadUpgradeLoadouts(logs.c_str(), reloaded, error) && reloaded.defaultName == loadout.name);
+
+    std::string valid, why;
+    Value document;
+    CHECK(ReadFile(first, &valid) && Parse(valid, &document, &why) &&
+        document.At("loadouts").items[0].At("stratagems").items[3].GetString("effect") == "gatling_chaff");
+    for (int test = 0; test < 7; ++test)
+    {
+        Value bad = document;
+        auto& row = bad.At("loadouts").items[0];
+        if (test == 0) bad.At("version") = Value::MakeNumber(2, true);
+        else if (test == 1) bad.At("profile") = Value::MakeString("another profile");
+        else if (test == 2) bad.At("default") = Value::MakeString("missing");
+        else if (test == 3) row.At("destroyer") = Value::MakeString("unknown");
+        else if (test == 4) row.At("equipment").items[0].At("tier") = Value::MakeString("unknown");
+        else if (test == 5) row.At("stratagems").items[0].At("effect") = Value::MakeString("unknown");
+        else bad.At("loadouts").items.push_back(row);
+        const auto invalid = Write(bad);
+        CHECK(WriteAtomically(first, invalid));
+        CHECK(!LoadUpgradeLoadouts(logs.c_str(), reloaded, error) && !error.empty() &&
+            reloaded.loadouts.size() == 1 && reloaded.defaultName == loadout.name);
+        CHECK(ReadFile(first, &text) && text == invalid);
+    }
+    CHECK(WriteAtomically(first, valid));
+    for (int test = 0; test < 4; ++test)
+    {
+        auto bad = store;
+        if (test == 0) bad.loadouts[0].destroyer = static_cast<SmrUpgrade>(SMR_UPGRADE_COUNT);
+        else if (test == 1) bad.loadouts[0].helldiver[0] = static_cast<SmrHelldiverPerk>(SMR_PERK_COUNT);
+        else if (test == 2) bad.loadouts[0].equipment[0].tier = static_cast<SmrHelldiverTier>(-1);
+        else bad.loadouts[0].stratagems[0].effect = static_cast<SmrStratagemEffect>(SMR_STRAT_EFFECT_COUNT);
+        CHECK(!SaveUpgradeLoadouts(bad, error) && !error.empty());
+        CHECK(ReadFile(first, &text) && text == valid);
+    }
+    HANDLE locked = CreateFileW(first.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(locked != INVALID_HANDLE_VALUE);
+    CHECK(!SaveUpgradeLoadouts(store, error) && CloseHandle(locked));
+    CHECK(ReadFile(first, &text) && text == valid);
+    CHECK(DeleteFileW(first.c_str()) && DeleteFileW(other.path.c_str()));
+    puts("PASS upgrade loadouts: profile isolation, defaults, round trip, invalid data and atomic save.");
 }
 
 int main()
@@ -93,6 +190,7 @@ int main()
     CHECK(ReadFile(first, &text) && text == valid);
     CHECK(ReadFile(profile, &text) && text == original);
 
+    CheckLoadoutStore(logs, sandboxLogs, ready, root);
     for (const auto& path : {ready, profile, first, second}) CHECK(DeleteFileW(path.c_str()));
     for (const auto& folder : {SmrUserDataFolder(), local, game, backend, root}) CHECK(RemoveDirectoryW(folder.c_str()));
     puts("PASS currency ledger: seed, reopen, sandbox path, per-profile isolation, invalid data refused, atomic save failure, profile unchanged");

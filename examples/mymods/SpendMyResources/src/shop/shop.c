@@ -112,6 +112,8 @@ static void UpdateShop(HfMod* mod, float dt)
         InitExtraSlot(mod);
         InitPickerTint(mod);
     }
+    if (ContentCatalogueReady() && InterlockedExchange(&extra_catalogue_requested, 0))
+        RefreshExtraCatalogue(mod);
     if (!InstallReadyGate(mod))
         return;
     uintptr_t manager = Inventory(api);
@@ -127,6 +129,7 @@ static void UpdateShop(HfMod* mod, float dt)
     int selection_read = ReadEquippedItems(mod, &equipped, items, &stratagems);
     int checking_upgrades = selection_read && api->game_state(mod) == HF_STATE_SHIP;
     int railcannon_ready = checking_upgrades && RailcannonAvailable(mod);
+    int gatling_ready = checking_upgrades && GatlingAvailable(mod);
     const SmrItemSet eagle_ready = checking_upgrades ? EagleCheckoutTypes(mod) : (SmrItemSet){0};
     unsigned balance = 0;
     int ready = manager && ItemRecord(api, manager, REQUISITION, &balance);
@@ -137,6 +140,7 @@ static void UpdateShop(HfMod* mod, float dt)
     int state = charge.state;
     UpdateCheckoutLoadout(equipped, items, stratagems, selection_read);
     railcannon_checkout_available = railcannon_ready;
+    gatling_chaff_checkout_available = gatling_ready;
     eagle_checkout_available = eagle_ready;
     PruneStratagemSelection();
     ReleaseSRWLockExclusive(&shop_lock);

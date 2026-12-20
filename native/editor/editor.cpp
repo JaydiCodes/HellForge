@@ -306,7 +306,11 @@ static LRESULT CALLBACK EditorProc(HWND window, UINT message, WPARAM w, LPARAM l
 {
     if (message == WM_EDITOR_SOUND) return SoundMessage();
 #ifdef HF_OVERLAY_FRONTEND
-    if (message == WM_KEYDOWN && w == hf_overlay_hotkey && !(l & 0x40000000) &&
+    if ((message == WM_KEYDOWN
+#ifdef JD_MENU_SHARED
+        || (message == WM_SYSKEYDOWN && w == VK_F10)
+#endif
+        ) && w == hf_overlay_hotkey && !(l & 0x40000000) &&
         (g_open || (g_ready && CanOpenOverlay(g_api, g_mod)))) { ToggleWindow(); return 0; }
 #else
     if (message == WM_KEYDOWN && w == VK_F8 && !(l & 0x40000000)) { ToggleWindow(); return 0; }

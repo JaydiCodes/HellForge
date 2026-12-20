@@ -101,6 +101,10 @@ typedef struct SmrExtraChoice {
     uint32_t base;
     const char* icon;
 } SmrExtraChoice;
+typedef struct SmrExtraBrowseChoice {
+    uint32_t type, category, stable_id, base;
+    char name[192], icon[192];
+} SmrExtraBrowseChoice;
 
 /* Helldiver upgrades stack: one perk from each tier. */
 typedef enum SmrHelldiverTier { SMR_TIER_PLUS, SMR_TIER_ELITE, SMR_TIER_SUPER, SMR_TIER_COUNT } SmrHelldiverTier;
@@ -168,6 +172,7 @@ typedef struct SmrEquipmentGroup {
     const char* tier;
     SmrEquipmentChoice* choices;
     size_t count;
+    SmrHelldiverTier tier_id;
 } SmrEquipmentGroup;
 enum { SMR_MAX_EQUIPMENT_TIERS = SMR_TIER_COUNT, SMR_MAX_EQUIPMENT_GROUPS = 256, SMR_MAX_EQUIPMENT_EDITS = 256 };
 enum {
@@ -197,6 +202,7 @@ typedef struct SmrConfigInput {
 #endif
 SmrEquipmentStatus SmrEquipment(void);
 int SmrSelectEquipment(HfMod* mod, const SmrEquipmentGroup* group, unsigned choice);
+const SmrEquipmentGroup* SmrAllEquipment(size_t* count, int* configured);
 typedef struct SmrEquipmentCatalogue SmrEquipmentCatalogue;
 int SmrLoadEquipmentConfig(SmrEquipmentCatalogue** catalogue, char* result, size_t size, SMR_CONFIG_INPUT);
 const SmrEquipmentGroup* SmrEquipmentGroups(const SmrEquipmentCatalogue* catalogue, size_t* count);
@@ -206,14 +212,22 @@ typedef enum SmrStratagemEffect {
     SMR_STRAT_LASER_DAMAGE, SMR_STRAT_LASER_DURATION, SMR_STRAT_LASER_TRACKING, SMR_STRAT_RAILCANNON_REPEAT,
     SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_EXOSUIT_HEALTH, SMR_STRAT_PATRIOT_BOLT_GUN,
     SMR_STRAT_GATLING_SLOW, SMR_STRAT_GATLING_FAST, SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_GATLING_STEADY,
+    SMR_STRAT_JUMP_RAPID, SMR_STRAT_JUMP_RANGE, SMR_STRAT_JUMP_ASSAULT,
+    SMR_STRAT_GATLING_CHAFF,
     SMR_STRAT_EFFECT_COUNT
 } SmrStratagemEffect;
-enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 25 };
+enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 26 };
 typedef struct SmrSampleOverride { unsigned amount; int set; } SmrSampleOverride;
 typedef enum SmrStratagemValue {
     SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING,
     SMR_STRAT_VALUE_DISTANCE_MIN, SMR_STRAT_VALUE_DISTANCE_MAX,
-    SMR_STRAT_VALUE_ANGLE_MIN, SMR_STRAT_VALUE_ANGLE_MAX, SMR_STRAT_VALUE_COUNT,
+    SMR_STRAT_VALUE_ANGLE_MIN, SMR_STRAT_VALUE_ANGLE_MAX,
+    SMR_STRAT_VALUE_JUMP_LAUNCH_TIME, SMR_STRAT_VALUE_JUMP_FORWARD_SPEED,
+    SMR_STRAT_VALUE_JUMP_TAKEOFF_SPEED, SMR_STRAT_VALUE_JUMP_SUSTAIN_TIME,
+    SMR_STRAT_VALUE_JUMP_SUSTAIN_RATIO, SMR_STRAT_VALUE_JUMP_SUSTAIN_THRUST,
+    SMR_STRAT_VALUE_JUMP_AIR_ACCELERATION, SMR_STRAT_VALUE_JUMP_AIR_MAX_SPEED,
+    SMR_STRAT_VALUE_JUMP_SUSTAIN_START, SMR_STRAT_VALUE_JUMP_SUSTAIN_DELAY,
+    SMR_STRAT_VALUE_JUMP_SUSTAIN_CUTOFF, SMR_STRAT_VALUE_COUNT,
     SMR_STRAT_VALUE_PROJECTILE = SMR_STRAT_VALUE_AMOUNT,
     SMR_STRAT_VALUE_FIRE_RATE = SMR_STRAT_VALUE_DURATION,
     SMR_STRAT_VALUE_CAPACITY = SMR_STRAT_VALUE_TRACKING,
@@ -221,7 +235,13 @@ typedef enum SmrStratagemValue {
     SMR_STRAT_VALUE_AIM_STEP_MIN = SMR_STRAT_VALUE_AMOUNT,
     SMR_STRAT_VALUE_AIM_STEP_MAX = SMR_STRAT_VALUE_DURATION,
     SMR_STRAT_VALUE_SALVO_SCATTER = SMR_STRAT_VALUE_TRACKING,
-    SMR_STRAT_VALUE_SHELL_SCATTER = SMR_STRAT_VALUE_DISTANCE_MIN
+    SMR_STRAT_VALUE_TRACKING_SPEED = SMR_STRAT_VALUE_TRACKING,
+    SMR_STRAT_VALUE_SHELL_SCATTER = SMR_STRAT_VALUE_DISTANCE_MIN,
+    SMR_STRAT_VALUE_JUMP_VERTICAL = SMR_STRAT_VALUE_TRACKING,
+    SMR_STRAT_VALUE_JUMP_LAUNCH = SMR_STRAT_VALUE_DISTANCE_MIN,
+    SMR_STRAT_VALUE_JUMP_DELAY = SMR_STRAT_VALUE_DISTANCE_MAX,
+    SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED = SMR_STRAT_VALUE_ANGLE_MIN,
+    SMR_STRAT_VALUE_JUMP_LAUNCH_RATIO = SMR_STRAT_VALUE_ANGLE_MAX
 } SmrStratagemValue;
 typedef struct SmrStratagemOverrides {
     double values[SMR_STRAT_VALUE_COUNT];
@@ -267,6 +287,29 @@ static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, s
     case SMR_STRAT_GATLING_COOLDOWN: return -50;
     case SMR_STRAT_GATLING_STEADY:
         return field == SMR_STRAT_VALUE_SALVO_SCATTER ? 2 : field == SMR_STRAT_VALUE_SHELL_SCATTER ? 10 : 0;
+    case SMR_STRAT_GATLING_CHAFF:
+        return field == SMR_STRAT_VALUE_TRACKING_SPEED || field == SMR_STRAT_VALUE_COOLDOWN ? 20 : 35;
+    case SMR_STRAT_JUMP_RAPID: return -25;
+    case SMR_STRAT_JUMP_RANGE: return 25;
+    case SMR_STRAT_JUMP_ASSAULT:
+        switch (field)
+        {
+        case SMR_STRAT_VALUE_COOLDOWN: return 3.5;
+        case SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED: return 28;
+        case SMR_STRAT_VALUE_JUMP_LAUNCH_RATIO: return 0.1;
+        case SMR_STRAT_VALUE_JUMP_LAUNCH_TIME: return 0.35;
+        case SMR_STRAT_VALUE_JUMP_FORWARD_SPEED: return 5;
+        case SMR_STRAT_VALUE_JUMP_TAKEOFF_SPEED: return 2;
+        case SMR_STRAT_VALUE_JUMP_SUSTAIN_TIME: return 0.25;
+        case SMR_STRAT_VALUE_JUMP_SUSTAIN_RATIO: return 0.1;
+        case SMR_STRAT_VALUE_JUMP_SUSTAIN_THRUST: return 15;
+        case SMR_STRAT_VALUE_JUMP_AIR_ACCELERATION: return 6;
+        case SMR_STRAT_VALUE_JUMP_AIR_MAX_SPEED: return 6;
+        case SMR_STRAT_VALUE_JUMP_SUSTAIN_START: return 15;
+        case SMR_STRAT_VALUE_JUMP_SUSTAIN_DELAY: return 0.28;
+        case SMR_STRAT_VALUE_JUMP_SUSTAIN_CUTOFF: return 10;
+        default: return 0;
+        }
     default:
         return ((effect == SMR_STRAT_LASER_DAMAGE && field == SMR_STRAT_VALUE_AMOUNT) ||
             (effect == SMR_STRAT_LASER_DURATION && field == SMR_STRAT_VALUE_DURATION) ||
@@ -292,9 +335,10 @@ typedef struct SmrStratagemStatus {
     size_t count;
     SmrStratagemTuning tuning;
     unsigned balance[CURRENCY_COUNT];
-    int available, configured, railcannon_available;
+    int available, configured, railcannon_available, gatling_chaff_available;
 } SmrStratagemStatus;
 SmrStratagemStatus SmrStratagems(void);
+SmrStratagemStatus SmrAllStratagems(void);
 int SmrSelectStratagem(HfMod* mod, uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect);
 int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size, SMR_CONFIG_INPUT);
 
@@ -306,6 +350,8 @@ int SmrLoadHelldiverConfig(SmrHelldiverTuning tuning[SMR_PERK_COUNT], char* resu
 SmrDestroyerStatus SmrDestroyer(HfMod* mod);
 int SmrSelectUpgrade(HfMod* mod, SmrUpgrade upgrade, uint32_t extra);
 size_t SmrExtraChoices(SmrExtraChoice* choices, size_t capacity);
+void SmrRequestExtraCatalogue(void);
+size_t SmrExtraCatalogue(SmrExtraBrowseChoice* choices, size_t capacity, int* ready);
 const char* SmrExtraName(uint32_t type);
 const SmrUpgradeTuning* SmrGetUpgradeTuning(SmrUpgrade upgrade);
 int SmrLoadUpgradeConfig(SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT], char* result, size_t size, SMR_CONFIG_INPUT);
@@ -317,6 +363,27 @@ int SmrLoadoutOpen(HfMod* mod);
 int SmrQuoteLoadout(HfMod* mod, SmrLoadoutQuote* out);
 int SmrBalance(unsigned* out);
 void SmrMessage(char* out, size_t size);
+typedef struct SmrSavedEquipmentPick {
+    uint32_t item;
+    SmrHelldiverTier tier;
+    const char* choice;
+} SmrSavedEquipmentPick;
+typedef struct SmrSavedStratagemPick {
+    uint32_t type;
+    SmrHelldiverTier tier;
+    SmrStratagemEffect effect;
+} SmrSavedStratagemPick;
+typedef struct SmrSavedUpgrades {
+    SmrUpgrade destroyer;
+    uint32_t extra, extra_stable;
+    SmrHelldiverPerk helldiver[SMR_TIER_COUNT];
+    const SmrSavedEquipmentPick* equipment;
+    size_t equipment_count;
+    const SmrSavedStratagemPick* stratagems;
+    size_t stratagem_count;
+} SmrSavedUpgrades;
+int SmrApplyUpgradeLoadout(HfMod* mod, const SmrSavedUpgrades* saved, unsigned* skipped);
+int SmrClearUpgradeSelection(HfMod* mod);
 typedef enum SmrCheckoutAction {
     SMR_CHECKOUT_BLOCKED, SMR_CHECKOUT_PURCHASE, SMR_CHECKOUT_CONTINUE
 } SmrCheckoutAction;
@@ -352,9 +419,10 @@ int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, 
 /* Kill rewards: an enemy missing from kill-rewards.json is worth the default; 0 excludes it. */
 enum {
     SMR_KILL_DEFAULT_VALUE = 1, SMR_KILL_MAX_VALUE = 1000000, SMR_KILL_BONUS_PERCENT = 5,
-    SMR_KILL_REDUCED_PERCENT = 20
+    SMR_KILL_REDUCED_PERCENT = 20, SMR_TIME_REWARD_MAX_RATE = 1000000
 };
 int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size, SMR_CONFIG_INPUT);
+int SmrLoadMissionRewards(unsigned* rate, char* result, size_t size, SMR_CONFIG_INPUT);
 /* The last counted kill: Requisition with this mission's projected reward before and after it, capped. base is the
  * amount without this mission's kills. sequence changes with each kill and is 0 before the first. */
 typedef struct SmrKillNotice { uint32_t sequence; unsigned base, before, after; uint64_t recorded_at; } SmrKillNotice;
@@ -362,13 +430,14 @@ void SmrLastKill(SmrKillNotice* out);
 typedef enum SmrKillOutcome {
     SMR_KILL_OUTCOME_UNKNOWN, SMR_KILL_OUTCOME_NORMAL, SMR_KILL_OUTCOME_ABANDONED, SMR_KILL_OUTCOME_FAILED
 } SmrKillOutcome;
-/* Completed mission rewards, before the wallet cap, retained after the live tally resets. earned is share + bonus,
- * or SMR_KILL_REDUCED_PERCENT of it when the mission was abandoned or failed. */
+/* earned is the kill reward before the wallet cap; time_bonus is paid separately from it. */
 typedef struct SmrKillSummary {
     uint32_t sequence;
     unsigned team_kills, own_kills, players;
     uint64_t team, mine, share, bonus, earned;
     SmrKillOutcome outcome;
+    uint64_t time_bonus;
+    unsigned time_left_seconds;
 } SmrKillSummary;
 void SmrLastKillSummary(SmrKillSummary* out);
 int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t size, SMR_CONFIG_INPUT);

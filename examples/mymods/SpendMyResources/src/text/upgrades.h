@@ -140,6 +140,19 @@
 #define SMR_TEXT_STEADY_SPREAD_NAME "Steady Spread"
 #define SMR_TEXT_STEADY_SPREAD_DESCRIPTION \
     "Gatling barrage is stabilized on a point and zeroed nearer, causing a slightly larger shell spread"
+#define SMR_TEXT_JUMP_RAPID_TILE "JR"
+#define SMR_TEXT_JUMP_RAPID_NAME "Rapid Recharge"
+#define SMR_TEXT_JUMP_RAPID_DESCRIPTION "Trades jump distance for faster pack recharge."
+#define SMR_TEXT_JUMP_RANGE_TILE "JL"
+#define SMR_TEXT_JUMP_RANGE_NAME "Extended Range"
+#define SMR_TEXT_JUMP_RANGE_DESCRIPTION "Trades pack recharge speed for longer jumps."
+#define SMR_TEXT_JUMP_ASSAULT_TILE "AP"
+#define SMR_TEXT_JUMP_ASSAULT_NAME "Assault Pack"
+#define SMR_TEXT_JUMP_ASSAULT_DESCRIPTION "Retunes the pack for a short forward burst and faster recharge."
+#define SMR_TEXT_GATLING_CHAFF_TILE "CT"
+#define SMR_TEXT_GATLING_CHAFF_NAME "Chaff Targeting"
+#define SMR_TEXT_GATLING_CHAFF_DESCRIPTION \
+    "Targets the smallest nearby enemies first, then larger enemies. Falls back to normal aim when none are found. Increases cooldown."
 #define SMR_TEXT_SENTRY_AMMO_STATS "+%g%% %s capacity"
 #define SMR_TEXT_SENTRY_HEAT "heat"
 #define SMR_TEXT_SENTRY_AMMO "ammo"
@@ -152,10 +165,18 @@
 #define SMR_TEXT_BARRAGE_STATS "%+g%% salvos, %+g%% cooldown"
 #define SMR_TEXT_BARRAGE_SALVO_HELP "Salvos round to the nearest whole salvo (minimum one)."
 #define SMR_TEXT_STEADY_SPREAD_STATS "Aim step: %g-%g, salvo scatter: %g, shell scatter: %g."
+#define SMR_TEXT_GATLING_CHAFF_STATS \
+    "Searches %g m around the beacon; tracks at %g m/s. Shots keep their normal scatter. %+g%% cooldown."
 #define SMR_TEXT_EAGLE_CALL_IN_STATS "Call-in time: %+g s."
 #define SMR_TEXT_ORBITAL_LASER_STATS "%+g%% damage, %+g%% duration, %+g%% tracking speed"
+#define SMR_TEXT_JUMP_ELITE_STATS \
+    "Forward flight tuning: %+g%%. Pack recharge: %+g%%. Distance varies with movement and terrain."
+#define SMR_TEXT_JUMP_ASSAULT_STATS \
+    "Pack recharge: %g s before Elite modifiers. Forward speed: %g. Vertical launch: %g."
+#define SMR_TEXT_JUMP_ASSAULT_TIMING "Launch: %g s. Sustain: %g s."
 #define SMR_TEXT_RAILCANNON_FOLLOWUP_UNAVAILABLE "Railcannon follow-up is unavailable."
 #define SMR_TEXT_EAGLE_FOLLOWUP_UNAVAILABLE "Eagle follow-up is unavailable."
+#define SMR_TEXT_GATLING_CHAFF_UNAVAILABLE "Gatling chaff targeting is unavailable."
 #define SMR_TEXT_STRATAGEM_DISABLED "Stratagem upgrades disabled: check stratagem-upgrades.json and the mod log."
 #define SMR_TEXT_STRATAGEM_NO_UPGRADES "No upgrades available for your equipped stratagems."
 #define SMR_TEXT_STRATAGEM_TIER_HELP "Pick one upgrade per tier for one mission. Click again to clear."

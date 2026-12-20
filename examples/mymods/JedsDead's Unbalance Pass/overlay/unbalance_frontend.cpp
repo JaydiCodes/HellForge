@@ -1,44 +1,55 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <algorithm>
+#include <atomic>
 #include <vector>
-#include "app.h"
+#include "imgui.h"
 #include "json.h"
+#include "theme.h"
 #include "unbalance_frontend.h"
+#include "unbalance_pass.h"
 #include "unbalance_stats.inc"
 
-struct MenuBinding { unsigned key; const char* label; };
-static constexpr MenuBinding defaultMenuBinding{VK_F7, "F7"};
-std::atomic<unsigned> hf_overlay_hotkey{defaultMenuBinding.key};
-const char* hf_overlay_key_label = defaultMenuBinding.label;
-
-namespace editorapp
+namespace unbalance_menu
 {
-// Keep the editor's and SpendMyResources' shortcuts free; F10 uses WM_SYSKEYDOWN.
+struct MenuBinding { unsigned key; const char* label; };
+static constexpr MenuBinding defaultMenuBinding{VK_F2, "F2"};
 static constexpr MenuBinding menuBindings[] = {
-    {VK_F1, "F1"}, {VK_F2, "F2"}, {VK_F3, "F3"}, 
-    {VK_F4, "F4"}, {VK_F5, "F5"},  {VK_F6, "F6"}, 
-    defaultMenuBinding,  {VK_F8, "F8"}, {VK_F9, "F9"}, 
+    {VK_F1, "F1"}, defaultMenuBinding, {VK_F3, "F3"},
+    {VK_F4, "F4"}, {VK_F5, "F5"}, {VK_F6, "F6"},
+    {VK_F7, "F7"}, {VK_F8, "F8"}, {VK_F9, "F9"},
     {VK_F10, "F10"}, {VK_F11, "F11"}, {VK_F12, "F12"}
 };
+static std::atomic<unsigned> menuHotkey{defaultMenuBinding.key};
+struct Host { const HfApi* api; HfMod* mod; };
 static Host host;
 static std::wstring settingsPath;
 static int saved = UNBALANCE_DEFAULT_MITIGATION, draft = saved;
 static const char* changeTiming;
-static bool menuKeySaveFailed;
+static const char* menuKeyError;
 static constexpr const char* settingKey = "knockdown_mitigation_percent";
 static constexpr const char* menuKey = "menu_key";
+static constexpr const char* explicitMenuKey = "menu_key_explicit";
 static constexpr const char* pendingKey = "stats_sync_pending";
 
 /* The menu's switches over the balance pass: every section and entry of the built-in stats, each on by default. */
 struct StatsTarget { std::string name; bool enabled; };
 struct StatsSection { std::string name; bool enabled; std::vector<StatsTarget> targets; };
 static hfjson::Value settings;   /* the settings file's document, written back with every change */
+static bool settingsLoaded;
 static hfjson::Value master;     /* the full balance pass, as built into the DLL */
 static bool masterParsed;
 static std::vector<StatsSection> sections;
 static bool statsEnabled = true; /* the "all together" switch */
 static bool swapsEnabled = true; /* the gameplay code's projectile swaps, shown under weapons */
 static std::wstring statsPath;
+
+static const MenuBinding* FindBinding(unsigned key)
+{
+    for (const MenuBinding& binding : menuBindings)
+        if (binding.key == key) return &binding;
+    return nullptr;
+}
 
 static StatsSection* SectionNamed(const std::string& name)
 {
@@ -138,7 +149,7 @@ static bool DesiredStats(std::string* text)
 
 static bool StoreSettings(hfjson::Value next)
 {
-    if (settingsPath.empty() || !hfjson::WriteAtomically(settingsPath, hfjson::Write(next))) return false;
+    if (!settingsLoaded || settingsPath.empty() || !hfjson::WriteAtomically(settingsPath, hfjson::Write(next))) return false;
     settings = std::move(next);
     return true;
 }
@@ -220,31 +231,44 @@ static void LoadMenuKey()
     if (value == nullptr) return;
 
     if (value->kind == hfjson::Value::String)
+    {
+        // Legacy F7 defaults have no marker; an explicitly selected F7 must survive later launches.
+        if (value->text == "F7" && !settings.GetBool(explicitMenuKey, false))
+        {
+            hfjson::Value next = settings;
+            next.At(menuKey) = hfjson::Value::MakeString(defaultMenuBinding.label);
+            if (!StoreSettings(std::move(next)))
+            {
+                menuKeyError = "Could not save the F2 menu key. It will be retried next time.";
+                host.api->log(host.mod, "UnBalance Pass: could not migrate the menu key to F2.");
+            }
+            return;
+        }
         for (const MenuBinding& binding : menuBindings)
             if (value->text == binding.label)
             {
-                hf_overlay_hotkey = binding.key;
-                hf_overlay_key_label = binding.label;
+                menuHotkey = binding.key;
                 return;
             }
-    host.api->log(host.mod, "UnBalance Pass: invalid menu_key; choose F1, F4, F7, F11, or F12. Using %s.", defaultMenuBinding.label);
+    }
+    host.api->log(host.mod, "UnBalance Pass: invalid menu_key; choose F1 through F12. Using %s.", defaultMenuBinding.label);
 }
 
-void Init(const Host& context)
+static void Init(const HfApi* api, HfMod* mod, const char* modFolder)
 {
-    host = context;
-    hf_overlay_hotkey = defaultMenuBinding.key;
-    hf_overlay_key_label = defaultMenuBinding.label;
+    host = {api, mod};
+    menuHotkey = defaultMenuBinding.key;
     settingsPath.clear();
     statsPath.clear();
     saved = draft = UNBALANCE_DEFAULT_MITIGATION;
     changeTiming = nullptr;
-    menuKeySaveFailed = false;
+    menuKeyError = nullptr;
     statsEnabled = swapsEnabled = true;
+    settingsLoaded = false;
     settings = hfjson::Value();
     settings.kind = hfjson::Value::Object;
     LoadMaster();
-    if (!host.modFolder.empty()) statsPath = hfjson::Wide(host.modFolder) + L"\\hellforge-stats.json";
+    if (modFolder != nullptr && *modFolder) statsPath = hfjson::Wide(modFolder) + L"\\hellforge-stats.json";
     UnbalanceRequestMitigation(saved);
     UnbalanceSetProjectileSwaps(1);
     wchar_t local[MAX_PATH];
@@ -274,6 +298,7 @@ void Init(const Host& context)
         host.api->log(host.mod, "UnBalance Pass: invalid settings JSON; using defaults.");
         return;
     }
+    settingsLoaded = true;
     LoadMenuKey();
     if (const hfjson::Value* mitigation = settings.Find(settingKey))
     {
@@ -343,96 +368,121 @@ static void SaveToggles(bool statsChanged)
     if (!statsChanged || SyncStats()) changeTiming = "Applies on restart.";
 }
 
-static void SaveMenuKey(const MenuBinding& binding)
+static int SetMenuKey(unsigned key)
 {
+    const MenuBinding* binding = FindBinding(key);
+    if (binding == nullptr || host.api == nullptr) return 0;
     hfjson::Value next = settings;
-    next.At(menuKey) = hfjson::Value::MakeString(binding.label);
+    next.At(menuKey) = hfjson::Value::MakeString(binding->label);
+    next.At(explicitMenuKey) = hfjson::Value::MakeBool(true);
     if (!StoreSettings(std::move(next)))
     {
-        menuKeySaveFailed = true;
+        menuKeyError = "Could not save the menu key. Previous key kept.";
         host.api->log(host.mod, "UnBalance Pass: could not save the menu key. Previous key kept.");
-        return;
+        return 0;
     }
-    hf_overlay_key_label = binding.label;
-    hf_overlay_hotkey = binding.key;
-    menuKeySaveFailed = false;
+    menuHotkey = binding->key;
+    menuKeyError = nullptr;
+    return 1;
 }
 
-void Opened() { draft = saved; changeTiming = nullptr; menuKeySaveFailed = false; }
-void Closed() {}
+static void Opened() { draft = saved; changeTiming = nullptr; }
 
-void Frame(ImDrawList*, float, float, float)
+static void Draw()
 {
-    if (!CanOpenOverlay(host.api, host.mod) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-    {
-        host.close();
-        return;
-    }
+    ImGui::PushID("UnbalancePass");
+    const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_TabSelectedOverline);
+    const ImVec4 accentText = ImGui::GetStyleColorVec4(ImGuiCol_NavCursor);
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, accentText);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, accent);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, accentText);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", changeTiming ? changeTiming : "Changes save automatically.");
+    ImGui::PopTextWrapPos();
+    if (menuKeyError != nullptr) ImGui::TextWrapped("%s", menuKeyError);
 
-    ImGui::SetNextWindowSize(ImVec2(390, 0), ImGuiCond_FirstUseEver);
-    bool open = true;
-    if (ImGui::Begin("JedsDead's UnBalance Pass", &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
-    {
-        const auto state = UnbalanceMitigationStatus();
-        const bool enabled = state == UNBALANCE_SOLO || state == UNBALANCE_REFUSED;
-        if (!enabled) draft = saved;
-        ImGui::TextUnformatted("Blunt-Force Mitigation");
-        ImGui::BeginDisabled(!enabled);
-        ImGui::SetNextItemWidth(350);
-        if (ImGui::SliderInt("##knockdown", &draft, 0, 100, "%d%% knockdown mitigation", ImGuiSliderFlags_AlwaysClamp) &&
-            enabled && draft != saved) Save();
-        ImGui::EndDisabled();
-        if (state == UNBALANCE_COOP) ImGui::TextUnformatted("Solo only. Co-op uses the balance pass default.");
-        if (state == UNBALANCE_WAITING) ImGui::TextUnformatted("Waiting for solo loadout and perk data.");
-        if (state == UNBALANCE_REFUSED) ImGui::TextUnformatted("The game could not apply the saved setting.");
-        if (state == UNBALANCE_RESTORE_REFUSED) ImGui::TextUnformatted("Could not restore the balance pass default.");
+    const auto state = UnbalanceMitigationStatus();
+    const bool enabled = state == UNBALANCE_SOLO || state == UNBALANCE_REFUSED;
+    if (!enabled) draft = saved;
+    ImGui::SeparatorText("Blunt-Force Mitigation");
+    ImGui::TextUnformatted("Knockdown mitigation");
+    ImGui::BeginDisabled(!enabled);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderInt("##knockdown", &draft, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp) &&
+        enabled && draft != saved) Save();
+    ImGui::EndDisabled();
+    if (state == UNBALANCE_COOP) ImGui::TextWrapped("Solo only. Co-op uses the balance pass default.");
+    if (state == UNBALANCE_WAITING) ImGui::TextWrapped("Waiting for solo loadout and perk data.");
+    if (state == UNBALANCE_REFUSED) ImGui::TextWrapped("The game could not apply the saved setting.");
+    if (state == UNBALANCE_RESTORE_REFUSED) ImGui::TextWrapped("Could not restore the balance pass default.");
 
-        ImGui::Separator();
-        ImGui::TextUnformatted("Balance pass changes");
-        bool statsChanged = ImGui::Checkbox("All changes", &statsEnabled);
-        bool swapsChanged = false;
-        ImGui::BeginDisabled(!statsEnabled);
-        if (ImGui::BeginChild("sections", ImVec2(350, 240), ImGuiChildFlags_Borders))
-            for (StatsSection& section : sections)
-            {
-                ImGui::PushID(section.name.c_str());
-                statsChanged |= ImGui::Checkbox("##section", &section.enabled);
-                ImGui::SameLine();
-                if (ImGui::TreeNode(section.name.c_str()))
-                {
-                    ImGui::BeginDisabled(!section.enabled);
-                    for (StatsTarget& target : section.targets) statsChanged |= ImGui::Checkbox(target.name.c_str(), &target.enabled);
-                    if (section.name == "weapons") swapsChanged = ImGui::Checkbox("projectile swaps (code)", &swapsEnabled);
-                    ImGui::EndDisabled();
-                    ImGui::TreePop();
-                }
-                ImGui::PopID();
-            }
-        ImGui::EndChild();
-        ImGui::EndDisabled();
-        if (statsChanged || swapsChanged) SaveToggles(statsChanged);
-        if (changeTiming != nullptr) ImGui::TextUnformatted(changeTiming);
-        ImGui::Separator();
-        ImGui::SetNextItemWidth(150);
-        if (ImGui::BeginCombo("Menu key", hf_overlay_key_label))
+    ImGui::SeparatorText("Balance pass changes");
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("Changes apply on restart.");
+    ImGui::PopTextWrapPos();
+    bool statsChanged = ImGui::Checkbox("All changes", &statsEnabled);
+    bool swapsChanged = false;
+    ImGui::BeginDisabled(!statsEnabled);
+    const float listHeight = std::max(ImGui::GetFrameHeightWithSpacing() * 3.0f, ImGui::GetContentRegionAvail().y);
+    if (ImGui::BeginChild("sections", ImVec2(0, listHeight)))
+        for (StatsSection& section : sections)
         {
-            for (const MenuBinding& binding : menuBindings)
-                if (ImGui::Selectable(binding.label, hf_overlay_hotkey == binding.key))
-                    SaveMenuKey(binding);
-            ImGui::EndCombo();
+            ImGui::PushID(section.name.c_str());
+            statsChanged |= ImGui::Checkbox("##section", &section.enabled);
+            ImGui::SameLine();
+            const std::string label = jdmenu::SettingName(section.name);
+            ImGui::PushStyleColor(ImGuiCol_Text, accentText);
+            const bool open = ImGui::TreeNodeEx(section.name.c_str(),
+                ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_SpanAvailWidth, "%s", label.c_str());
+            ImGui::PopStyleColor();
+            if (open)
+            {
+                ImGui::BeginDisabled(!section.enabled);
+                for (StatsTarget& target : section.targets)
+                {
+                    std::string name = jdmenu::SettingName(target.name);
+                    const bool renamed = name != target.name;
+                    if (renamed) name += "###" + target.name;
+                    statsChanged |= ImGui::Checkbox(name.c_str(), &target.enabled);
+                    if (renamed) ImGui::SetItemTooltip("%s", target.name.c_str());
+                }
+                if (section.name == "weapons") swapsChanged = ImGui::Checkbox("projectile swaps (code)", &swapsEnabled);
+                ImGui::EndDisabled();
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
         }
-        if (menuKeySaveFailed) ImGui::TextUnformatted("Could not save the menu key. Previous key kept.");
+    ImGui::EndChild();
+    ImGui::EndDisabled();
+    if (statsChanged || swapsChanged) SaveToggles(statsChanged);
+    ImGui::PopStyleColor(3);
+    ImGui::PopID();
+}
+} // namespace unbalance_menu
+
+int UnbalanceMenuInit(const HfApi* api, HfMod* mod)
+{
+    if (api == nullptr || api->size < offsetof(HfApi, mod_folder) + sizeof api->mod_folder || !api->mod_folder)
+        return 1;
+    const char* path = api->mod_folder(mod);
+    if (path == nullptr || !*path)
+    {
+        if (api->log) api->log(mod, "UnBalance Pass: could not locate the mod folder.");
+        return 1;
     }
-    ImGui::End();
-    if (!open) host.close();
+    const std::string folder(path);
+    const int result = UnbalanceInit(api, mod);
+    if (result != 0) return result;
+    unbalance_menu::Init(api, mod, folder.c_str());
+    return 0;
 }
 
-float PixelScale(float, float) { return 1.0f; }
-bool NoticeShown() { return false; }
-void AddModContent() {}
-void ModsChanged() {}
-void Tick() {}
-void Overlay(ImDrawList*, float, float) {}
-void Modal(ImDrawList*, float, float, float) {}
-void SaveStatus(bool, const std::string&) {}
-} // namespace editorapp
+void UnbalanceMenuOpened() { unbalance_menu::Opened(); }
+void UnbalanceMenuDraw() { unbalance_menu::Draw(); }
+unsigned UnbalanceMenuKey() { return unbalance_menu::menuHotkey.load(); }
+const char* UnbalanceMenuKeyLabel()
+{
+    const unbalance_menu::MenuBinding* binding = unbalance_menu::FindBinding(UnbalanceMenuKey());
+    return binding == nullptr ? unbalance_menu::defaultMenuBinding.label : binding->label;
+}
+int UnbalanceMenuSetKey(unsigned key) { return unbalance_menu::SetMenuKey(key); }

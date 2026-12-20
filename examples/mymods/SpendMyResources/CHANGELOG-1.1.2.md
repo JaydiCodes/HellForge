@@ -16,6 +16,19 @@ Changes since [1.0.1](CHANGELOG-1.0.1.md).
   lowest value, and a purchase that sets one field to two different values is cancelled before you are charged.
 - **Price picker.** Add unlisted primaries, secondaries, throwables and stratagems, including registered items from other
   mods, in **Settings > Prices**. New entries start at zero Requisition; save the file to keep them.
+- **Upgrade loadouts.** Browse upgrades and save loadouts per offline profile from **Upgrades** in the mod menu. Apply
+  one at checkout, or choose a default. Use **X** to remove individual upgrades or clear them all on the purchase invoice
+  without changing the saved loadout. Purchase is still manual.
+- **Steady Spread.** A Plus upgrade for the Orbital Gatling Barrage stabilizes its aim and adjusts its spread. By default,
+  both aim steps are 0, salvo scatter is 2, shell scatter is 10, and the upgrade costs 15 Common Samples. Its values and
+  price are configurable.
+- **Chaff Targeting prototype.** A Gatling Super upgrade targets the smallest registered enemies within 35 m of the
+  beacon, then larger enemies. Aim moves between targets at 20 m/s; shots retain normal scatter. The cooldown increases
+  by 20%, and normal aim resumes without a target. Radius, tracking speed, cooldown, and price are configurable;
+  co-op is unverified.
+- **Jump Pack upgrades.** Elite options trade 25% recharge time against forward flight tuning. The Super Assault Pack
+  makes a short dash with a 3.5-second base recharge; Elite modifiers stack with it. Flight settings are configurable.
+  Percentage overrides scale the new settings. Actual distance varies.
 
 ## Changed
 
@@ -43,6 +56,8 @@ Changes since [1.0.1](CHANGELOG-1.0.1.md).
 - **Complex Operations compatibility.** SMR recognizes its supported briefing and player layouts, restoring wallet and
   checkout access and allowing Eagle and Railcannon follow-ups and fifth-slot checks. An unrecognized briefing layout
   pauses the shop rather than charging. Kill-reward splitting is not supported for teams larger than four.
+- **Checkout totals.** Upgrade prices and invoice totals show wallet balances first. The invoice highlights shortages or
+  an unavailable Requisition balance. The separate balance and warning at the top have been removed.
 - Failed missions and returning to the ship during a mission now pay **20%** of kill rewards, rounded down, instead of the
   full amount, as abandoned missions already did. Other outcomes still pay in full.
 - The mission summary highlights the Requisition reward. After a failed or abandoned mission it shows the reduced reward,

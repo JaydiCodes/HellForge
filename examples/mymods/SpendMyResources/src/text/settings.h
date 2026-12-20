@@ -6,6 +6,7 @@
 #define SMR_TEXT_TAB_EXCHANGE_RATES "Exchange Rates"
 #define SMR_TEXT_TAB_HELLDIVER_UPGRADES "Helldiver Upgrades"
 #define SMR_TEXT_TAB_KILL_REWARDS "Kill Rewards"
+#define SMR_TEXT_TAB_MISSION_REWARDS "Mission Rewards"
 #define SMR_TEXT_TAB_MODDED_CONTENT "Modded Content"
 #define SMR_TEXT_TAB_PRICES "Prices"
 #define SMR_TEXT_TAB_STRATAGEM_UPGRADES "Stratagem Upgrades"
@@ -56,7 +57,12 @@
 #define SMR_TEXT_SETTINGS_SHORTCUTS_HELP "Shortcut changes apply immediately."
 #define SMR_TEXT_HOST_SHARING "Share gameplay settings when hosting"
 #define SMR_TEXT_HOST_SHARING_HELP \
-    "Shares saved prices, exchange rates, kill rewards, and upgrades. Wallets and local files are not shared."
+    "Shares saved prices, exchange rates, rewards, and upgrades. Wallets and local files are not shared. " \
+    "Use the same SMR build on all players."
+#define SMR_TEXT_MISSION_REWARD_HELP \
+    "Earn Requisition for time left when the mission ends. Failed or abandoned missions pay no time bonus. " \
+    "Other outcomes count as success. Partial minutes are prorated, then the bonus is rounded down. " \
+    "Set the rate to 0 to disable it."
 #define SMR_TEXT_HOST_SHARING_SAVE_FAILED "Could not save host sharing. Previous setting kept."
 #define SMR_TEXT_HOST_SHARING_ACTIVE "Playing with the host's gameplay settings."
 #define SMR_TEXT_LAYOUT_CHECKOUT "Checkout"

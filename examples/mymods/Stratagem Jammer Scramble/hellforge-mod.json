@@ -3,7 +3,7 @@
   "id": "jedsdead.jammer-overhaul",
   "name": "JedsDead's Strategem Jammer Overhaul",
   "version": "1.0.0",
-  "description": "Automaton towers pulse from 50 m to a 300 m cap, favoring short ranges. The cap and scramble range gain 60 m per extra active tower.",
+  "description": "Automaton jammer towers overhaul with configurable scrambling and hard-block pulses. F2 opens the menu by default.",
   "gameplay": true,
-  "code": { "dll": "jammer_overhaul.dll", "sdk": 16 }
+  "code": { "dll": "jammer_overhaul.dll", "sdk": 16, "prebuilt": true, "game": "25480438" }
 }

@@ -4,7 +4,10 @@
 #define SMR_TEXT_INVOICE_ITEM "Item"
 #define SMR_TEXT_INVOICE_AMOUNT "Amount"
 #define SMR_TEXT_INVOICE_UPGRADES "Mission upgrades"
-#define SMR_TEXT_INVOICE_BALANCE "Total costs / wallet balance"
+#define SMR_TEXT_INVOICE_REMOVE_HELP "Remove this upgrade from the invoice."
+#define SMR_TEXT_CLEAR_UPGRADE_LOADOUT "Clear upgrade loadout"
+#define SMR_TEXT_CLEAR_UPGRADE_LOADOUT_HELP "Remove all selected upgrades. Saved loadouts are unchanged."
+#define SMR_TEXT_INVOICE_BALANCE "Wallet balance / total cost"
 #define SMR_TEXT_PURCHASE_RESTRICTED_ACCESS "Restricted item access"
 #define SMR_TEXT_ACCESS_READY "Access ready"
 #define SMR_TEXT_ACCESS_READY_FORMAT "%s - " SMR_TEXT_ACCESS_READY

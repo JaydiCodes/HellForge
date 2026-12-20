@@ -1,7 +1,9 @@
 #include "frontend_internal.h"
+#include "../../text/loadouts.h"
 #include "../../text/upgrades.h"
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace editorapp
 {
@@ -118,6 +120,7 @@ static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending, f
 {
     size_t preview = destroyerSelection;
     size_t hovered = IM_ARRAYSIZE(kDestroyerUpgrades);
+    const bool previewOnly = BrowsingUpgrades() && !UpgradeDraftEditable();
     ImGui::TextUnformatted(SMR_TEXT_DESTROYER_CHOOSE);
     for (size_t i = 0; i < IM_ARRAYSIZE(kDestroyerUpgrades); ++i)
     {
@@ -125,17 +128,23 @@ static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending, f
         char label[48];
         snprintf(label, sizeof label, "##%s", kDestroyerUpgrades[i].name);
         const auto& choice = kDestroyerUpgrades[i];
-        const bool enabled = upgrade.available && !upgrade.purchased && !pending && SmrGetUpgradeTuning(choice.upgrade);
+        const bool enabled = (previewOnly || (upgrade.available && !upgrade.purchased && !pending)) &&
+            SmrGetUpgradeTuning(choice.upgrade);
         ImGui::BeginDisabled(!enabled);
         if (UpgradeTile(label, side, choice.upgrade == upgrade.selected) && enabled)
         {
-            const SmrUpgrade selected = choice.upgrade == upgrade.selected ? SMR_UPGRADE_NONE : choice.upgrade;
-            const uint32_t extra = selected == SMR_UPGRADE_EXTRA_SLOT ? destroyerExtra : 0;
-            if (SmrSelectUpgrade(mod, selected == SMR_UPGRADE_EXTRA_SLOT && !extra ? SMR_UPGRADE_NONE : selected, extra))
+            if (previewOnly)
+                destroyerSelection = preview = i;
+            else
             {
-                destroyerSelection = i;
-                preview = i;
-                if (selected != SMR_UPGRADE_EXTRA_SLOT) destroyerExtra = 0;
+                const SmrUpgrade selected = choice.upgrade == upgrade.selected ? SMR_UPGRADE_NONE : choice.upgrade;
+                const uint32_t extra = selected == SMR_UPGRADE_EXTRA_SLOT ? destroyerExtra : 0;
+                if (ChooseDestroyer(selected == SMR_UPGRADE_EXTRA_SLOT && !extra ? SMR_UPGRADE_NONE : selected, extra, 0))
+                {
+                    destroyerSelection = i;
+                    preview = i;
+                    if (selected != SMR_UPGRADE_EXTRA_SLOT) destroyerExtra = 0;
+                }
             }
         }
         ImGui::EndDisabled();
@@ -152,7 +161,7 @@ static size_t DestroyerPicker(const SmrDestroyerStatus& upgrade, bool pending, f
     const bool canRemove = !pending && !upgrade.purchased && (upgrade.selected || destroyerExtra || destroyerSelection);
     ImGui::BeginDisabled(!canRemove);
     if (UpgradeTile(SMR_TEXT_CLEAR_TILE "##Clear destroyer", side, false) && canRemove &&
-        SmrSelectUpgrade(mod, SMR_UPGRADE_NONE, 0))
+        ChooseDestroyer(SMR_UPGRADE_NONE, 0, 0))
     {
         destroyerSelection = 0;
         destroyerExtra = 0;
@@ -175,8 +184,8 @@ static void ExtraTile(const SmrExtraChoice& choice, ImU32 tint, float side, bool
 {
     ImGui::PushID(static_cast<int>(choice.type));
     ImGui::BeginDisabled(!enabled);
-    if (UpgradeTile("##Stratagem", side, choice.type == destroyerExtra) && enabled &&
-        SmrSelectUpgrade(mod, SMR_UPGRADE_EXTRA_SLOT, choice.type))
+    if (UpgradeTile("##Stratagem", side, UpgradeExtraSelected(choice)) && enabled &&
+        ChooseDestroyer(SMR_UPGRADE_EXTRA_SLOT, choice.type, choice.stable_id))
         destroyerExtra = choice.type;
     ImGui::EndDisabled();
     if (ImGui::IsItemVisible())
@@ -200,18 +209,48 @@ static void ExtraTile(const SmrExtraChoice& choice, ImU32 tint, float side, bool
                 ImGui::GetColorU32(tint), caption, nullptr, wrap, &clip);
         }
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", choice.name);
     ImGui::PopID();
 }
 
+static bool MissingLoadoutExtra()
+{
+    if (!BrowsingUpgrades()) return false;
+    const SmrDestroyerStatus status = UpgradeDestroyer();
+    return status.selected == SMR_UPGRADE_EXTRA_SLOT && status.extra;
+}
+
 static bool ExtraPicker(bool enabled)
 {
-    SmrExtraChoice choices[SMR_MAX_EXTRA_CHOICES];
-    const size_t count = SmrExtraChoices(choices, IM_ARRAYSIZE(choices));
+    static std::vector<SmrExtraChoice> choices;
+    static std::vector<SmrExtraBrowseChoice> catalogue;
+    size_t count;
+    choices.resize(SMR_MAX_EXTRA_CHOICES);
+    if (BrowsingUpgrades())
+    {
+        catalogue.resize(SMR_MAX_EXTRA_CHOICES);
+        int ready;
+        count = SmrExtraCatalogue(catalogue.data(), catalogue.size(), &ready);
+        if (ready <= 0)
+        {
+            ImGui::TextWrapped("%s", ready < 0 ? SMR_TEXT_LOADOUTS_EXTRA_UNAVAILABLE : SMR_TEXT_LOADOUTS_EXTRA_LOADING);
+            if (ready < 0 && ShopButton(SMR_TEXT_LOADOUTS_RETRY, true)) SmrRequestExtraCatalogue();
+            return false;
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto& item = catalogue[i];
+            choices[i] = {item.type, item.name, item.category, item.stable_id, item.base,
+                item.icon[0] ? item.icon : nullptr};
+        }
+    }
+    else count = SmrExtraChoices(choices.data(), choices.size());
+    choices.resize(count);
     if (!count)
     {
         ImGui::TextDisabled(SMR_TEXT_EXTRA_SLOT_NO_CHOICES);
+        if (MissingLoadoutExtra()) ImGui::TextWrapped(SMR_TEXT_LOADOUTS_EXTRA_SELECTED_UNAVAILABLE);
         return false;
     }
     static constexpr struct { uint32_t category; const char* name; ImU32 tint; } groups[] = {
@@ -252,12 +291,13 @@ static bool ExtraPicker(bool enabled)
     }
     ImGui::EndChild();
     for (size_t i = 0; i < count; ++i)
-        if (choices[i].type == destroyerExtra)
+        if (UpgradeExtraSelected(choices[i]))
         {
             ImGui::TextWrapped(SMR_TEXT_EXTRA_SLOT_SELECTED, choices[i].name);
             return true;
         }
-    ImGui::TextDisabled(SMR_TEXT_EXTRA_SLOT_NOT_SELECTED);
+    if (MissingLoadoutExtra()) ImGui::TextWrapped(SMR_TEXT_LOADOUTS_EXTRA_SELECTED_UNAVAILABLE);
+    else ImGui::TextDisabled(SMR_TEXT_EXTRA_SLOT_NOT_SELECTED);
     return false;
 }
 
@@ -270,11 +310,12 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending, float tileSide)
             ImGui::TextWrapped(SMR_TEXT_EXTRA_STRATAGEM_FORMAT, upgrade.extra_name);
     }
     else if (upgrade.selected)
-        ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, UpgradeName(upgrade.selected));
+        ImGui::TextWrapped(BrowsingUpgrades() ? SMR_TEXT_LOADOUTS_SELECTED : SMR_TEXT_SELECTED_FOR_PURCHASE,
+            UpgradeName(upgrade.selected));
     else ImGui::TextDisabled(SMR_TEXT_DESTROYER_NOT_SELECTED);
     ImGui::Separator();
     const size_t preview = DestroyerPicker(upgrade, pending, tileSide);
-    upgrade = SmrDestroyer(mod);
+    upgrade = UpgradeDestroyer();
     if (!ImGui::BeginChild("Destroyer description", ImVec2(0, 0), ImGuiChildFlags_Borders))
     {
         ImGui::EndChild();
@@ -295,7 +336,7 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending, float tileSide)
     ImGui::Separator();
     if (tuning && !upgrade.purchased)
     {
-        if (!upgrade.available) ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
+        if (!upgrade.available && !BrowsingUpgrades()) ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
         else
         {
             ImGui::TextUnformatted(SMR_TEXT_COST);
@@ -303,7 +344,7 @@ void DestroyerPanel(SmrDestroyerStatus upgrade, bool pending, float tileSide)
             UpgradeCostValues(tuning->price, upgrade.balance);
             if (extraSlot)
             {
-                ExtraPicker(!pending);
+                ExtraPicker(upgrade.available && !pending);
             }
         }
     }

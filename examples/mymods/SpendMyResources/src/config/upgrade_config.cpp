@@ -184,6 +184,39 @@ extern "C" int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* resul
         { return ReadExchangeRates(text, points, result, size); });
 }
 
+static int ReadMissionRewards(const std::string& text, unsigned* rate, char* result, size_t size)
+{
+    using namespace hfjson;
+    Value document;
+    std::string why;
+    if (!Parse(text, &document, &why))
+    {
+        snprintf(result, size, "%s", why.c_str());
+        return 0;
+    }
+    constexpr const char* key = "requisition_per_minute_remaining";
+    if (document.kind != Value::Object || document.members.size() != 1 || document.members[0].first != key)
+    {
+        snprintf(result, size, SMR_TEXT_EXPECTED_MISSION_REWARD_RATE);
+        return 0;
+    }
+    double number;
+    if (!ReadConfigNumber(document.members[0].second, 0, SMR_TIME_REWARD_MAX_RATE, true, &number))
+    {
+        snprintf(result, size, SMR_TEXT_MISSION_REWARD_RATE_RANGE, key, (unsigned)SMR_TIME_REWARD_MAX_RATE);
+        return 0;
+    }
+    *rate = static_cast<unsigned>(number);
+    if (size) result[0] = '\0';
+    return 1;
+}
+
+extern "C" int SmrLoadMissionRewards(unsigned* rate, char* result, size_t size, const SmrConfigInput* input)
+{
+    return LoadGameplayFile(L"mission-rewards.json", input, result, size, [&](const auto& text)
+        { return ReadMissionRewards(text, rate, result, size); });
+}
+
 static int ReadHelldiverConfig(const std::string& text, SmrHelldiverTuning tuning[SMR_PERK_COUNT],
     char* result, size_t size)
 {
@@ -438,6 +471,31 @@ static constexpr StratagemEffectField kStratagemEffectFields[] = {
         {"orbital.aim_step_max", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX, 0, 100},
         {"orbital.salvo_scatter", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SALVO_SCATTER, 0, 100},
         {"orbital.scatter", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SHELL_SCATTER, 0, 100},
+        {"search_radius", 1u << SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_AMOUNT, 1, 100, true},
+        {"tracking_speed", 1u << SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_TRACKING_SPEED, 0.01, 1000},
+        {"cooldown_percent", 1u << SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_COOLDOWN, 0, 1000},
+        {"range_percent", 1u << SMR_STRAT_JUMP_RAPID, SMR_STRAT_VALUE_AMOUNT, -99, 0},
+        {"cooldown_percent", 1u << SMR_STRAT_JUMP_RAPID, SMR_STRAT_VALUE_COOLDOWN, -99, 0},
+        {"range_percent", 1u << SMR_STRAT_JUMP_RANGE, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
+        {"cooldown_percent", 1u << SMR_STRAT_JUMP_RANGE, SMR_STRAT_VALUE_COOLDOWN, 0, 1000},
+        {"forward_speed_percent", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
+        {"cooldown_seconds", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_COOLDOWN, 0.1, 86400},
+        {"vertical_launch_percent", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_VERTICAL, -99, 0},
+        {"launch_duration_percent", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_LAUNCH, -99, 0},
+        {"landing_delay_percent", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_DELAY, -99, 0},
+        {"jump.vertical_launch_velocity", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED, 0, FLT_MAX},
+        {"jump.launch_forward_ratio", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_LAUNCH_RATIO, 0, 1},
+        {"jump.launch_duration", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_LAUNCH_TIME, 0, FLT_MAX},
+        {"jump.takeoff_forward_speed", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_FORWARD_SPEED, 0, 50},
+        {"jump.takeoff_speed", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_TAKEOFF_SPEED, 0, 50},
+        {"jump.sustain_duration", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_TIME, 0, FLT_MAX},
+        {"jump.sustain_forward_ratio", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_RATIO, 0, 1},
+        {"jump.sustain_thrust", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_THRUST, 0, FLT_MAX},
+        {"jump.air_control_acceleration", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_AIR_ACCELERATION, 0, FLT_MAX},
+        {"jump.air_control_max_speed", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_AIR_MAX_SPEED, 0, FLT_MAX},
+        {"jump.sustain_start_speed", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_START, 0, FLT_MAX},
+        {"jump.sustain_start_delay", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_DELAY, 0, FLT_MAX},
+        {"jump.sustain_cutoff_speed", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_CUTOFF, 0, FLT_MAX},
 };
 
 static const StratagemEffectField* FindStratagemEffectField(SmrStratagemEffect effect, const std::string& key)
@@ -494,7 +552,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
     constexpr const char* effects[SMR_STRAT_EFFECT_COUNT] = {
         "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike",
         "follow_up_run", "up_armored", "bolt_gun", "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown",
-        "steady_spread"
+        "steady_spread", "rapid_recharge", "extended_range", "assault_pack", "chaff_targeting"
     };
     if (!StratagemObject(object, path, why)) return false;
     for (const auto& stratagem : object.members)
@@ -695,6 +753,11 @@ static bool ValidateGameplayText(const char* name, const std::string& text, char
     {
         unsigned points[CURRENCY_COUNT];
         return ReadExchangeRates(text, points, result, size) != 0;
+    }
+    if (!strcmp(name, "mission-rewards.json"))
+    {
+        unsigned rate;
+        return ReadMissionRewards(text, &rate, result, size) != 0;
     }
     hfjson::Value document;
     std::string why;

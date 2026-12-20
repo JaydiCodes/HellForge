@@ -444,7 +444,7 @@ static bool ReadWeapon(const Value& weapon, const Value& prices, SmrEquipmentCat
             return false;
         }
         catalogue.groups.push_back({static_cast<uint32_t>(item), catalogue.Keep(name), tier.name,
-            choices.data(), choices.size()});
+            choices.data(), choices.size(), static_cast<SmrHelldiverTier>(&tier - kEquipmentTiers)});
     }
     return true;
 }

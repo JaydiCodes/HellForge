@@ -16,7 +16,8 @@ enum class ChoiceNames { Plain, Tier, Destroyer, Perk, Effect };
 struct Choice { std::string key, label; };
 static constexpr const char* kEffectKeys[] = {"", "extra_ammo", "reinforced", "extra_eagle_use", "damage",
     "duration", "tracking", "follow_up_strike", "follow_up_run", "up_armored", "bolt_gun",
-    "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown", "steady_spread"};
+    "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown", "steady_spread",
+    "rapid_recharge", "extended_range", "assault_pack", "chaff_targeting"};
 static_assert(std::size(kEffectKeys) == SMR_STRAT_EFFECT_COUNT);
 
 static std::string ChoiceName(const std::string& key, ChoiceNames names)

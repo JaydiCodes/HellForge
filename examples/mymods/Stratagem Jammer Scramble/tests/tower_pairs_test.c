@@ -27,6 +27,10 @@ static uint32_t removed[8];
 static const void* spawn_context[8];
 static unsigned pulse_writes;
 static float blocker_radius = 50;
+static float base_radius = 50;
+static unsigned base_writes;
+static unsigned live_attempts;
+static int refuse_live_update;
 
 static uintptr_t Global(HfMod* mod, const char* name)
 {
@@ -57,14 +61,28 @@ static int SetLive(HfMod* mod, HfRef target, const HfField* field, const HfValue
     (void)mod;
     assert(target == JAMMER_TOWER && !flags && !strcmp(field->component, "StratagemBlockerComponentData"));
     assert(field->offset == 12 && field->type == HF_TYPE_F32);
+    ++live_attempts;
+    if (refuse_live_update) return 0;
     if (value)
     {
-        assert(value->type == HF_TYPE_F32 && value->number >= 50 && value->number <= 420);
+        JammerSettings settings;
+        JammerGetSettings(&settings);
+        assert(value->type == HF_TYPE_F32 && value->number >= settings.minimum_radius &&
+            value->number <= TowerRange(&settings, pulse_towers));
         blocker_radius = (float)value->number;
         ++pulse_writes;
     }
-    else blocker_radius = 50;
+    else blocker_radius = base_radius;
     return HF_APPLIES_RESPAWN;
+}
+
+static int SetField(HfMod* mod, HfRef target, const HfField* field, const HfValue* value)
+{
+    (void)mod;
+    assert(target == JAMMER_TOWER && field->offset == 12 && value->type == HF_TYPE_F32);
+    ++base_writes;
+    base_radius = (float)value->number;
+    return 0;
 }
 
 static float CloneRadius(void)
@@ -79,13 +97,13 @@ static void CheckPulseDistribution(void)
     unsigned short_rolls = 0, long_rolls = 0;
     for (uint32_t i = 0; i < 4096; ++i)
     {
-        const float radius = PulseRadius(300, i << 20);
+        const float radius = PulseRadius(&default_settings, 300, i << 20);
         assert(radius >= 50 && radius <= 300);
         short_rolls += radius < 100;
         long_rolls += radius > 250;
     }
     assert(short_rolls > 1400 && short_rolls < 1550 && long_rolls > 140 && long_rolls < 190);
-    assert(PulseRadius(300, 0) == 50 && PulseRadius(300, UINT32_MAX) > 299);
+    assert(PulseRadius(&default_settings, 300, 0) == 50 && PulseRadius(&default_settings, 300, UINT32_MAX) > 299);
 }
 
 static void Log(HfMod* mod, const char* fmt, ...) { (void)mod; (void)fmt; }
@@ -134,11 +152,75 @@ static void Update(HfMod* mod)
     clock_ms += 100;
 }
 
+static void PublishForTest(const JammerSettings* settings)
+{
+    AcquireSRWLockExclusive(&settings_lock);
+    live_settings = *settings;
+    ReleaseSRWLockExclusive(&settings_lock);
+}
+
+static void CheckRuntimeSettings(HfMod* mod)
+{
+    mounts[5] = (EntityDescriptor){0};
+    Update(mod);
+    blocker_active[0] = 1;
+    Update(mod);
+    Update(mod);
+    assert(spawn_calls == 7 && remove_calls == 6 && CloneRadius() == 300);
+    const uint32_t old_roll = pulse_rng;
+    const uint64_t old_next = next_pulse;
+    const float old_radius = blocker_radius;
+    const unsigned old_writes = pulse_writes;
+    JammerSettings changed = {25, 400, 80, 1500};
+    PublishForTest(&changed);
+    Update(mod);
+    assert(spawn_calls == 7 && remove_calls == 6 && CloneRadius() == 400);
+    assert(base_writes == 0 && base_radius == 50 && pulse_writes == old_writes + 1);
+    assert(pulse_rng == old_roll && next_pulse == old_next - 1000 + 1500);
+    assert(fabsf(blocker_radius - (25 + (old_radius - 50) * 375 / 250)) < 0.001f);
+
+    changed.pulse_ms = 250;
+    PublishForTest(&changed);
+    const uint64_t due = old_next - 1000 + 250, now = clock_ms;
+    Update(mod);
+    assert(spawn_calls == 7 && remove_calls == 6 && CloneRadius() == 400);
+    assert(now >= due && pulse_rng != old_roll && next_pulse == now + 250 - (now - due) % 250);
+
+    const uint32_t three = 3;
+    towers[2].resource = 1;
+    memcpy(blockers + 0xC, &three, sizeof three);
+    Update(mod);
+    assert(spawn_calls == 8 && remove_calls == 6 && CloneRadius() == 480);
+    int surviving = 0;
+    for (unsigned i = 0; i < MAX_TOWERS; ++i) surviving |= pairs[i].tower == 25 && pairs[i].mount == 87;
+    assert(surviving);
+
+    blocker_active[0] = blocker_active[1] = 0;
+    Update(mod);
+    assert(blocker_radius == 25 && base_writes == 0 && idle_clean);
+    PublishForTest(&default_settings);
+    Update(mod);
+    assert(blocker_radius == 50 && base_writes == 0 && idle_clean);
+
+    changed = (JammerSettings){10, 300, 0, 1000};
+    PublishForTest(&changed);
+    refuse_live_update = 1;
+    const unsigned previous_attempts = live_attempts;
+    Update(mod);
+    assert(live_attempts == previous_attempts + 1 && blocker_radius == 50);
+    Update(mod);
+    assert(live_attempts == previous_attempts + 1);
+    refuse_live_update = 0;
+    clock_ms = next_idle_retry;
+    Update(mod);
+    assert(live_attempts == previous_attempts + 2 && blocker_radius == 10 && base_writes == 0);
+}
+
 int main(void)
 {
     CheckPulseDistribution();
     pulse_rng = UINT32_C(0x12345678);
-    const HfApi api = {.size = sizeof api, .log = Log, .read = Read, .write = Write,
+    const HfApi api = {.size = sizeof api, .log = Log, .read = Read, .write = Write, .set_field = SetField,
         .set_live = SetLive, .game_state = State, .global = Global, .is_authority = Authority};
     HfMod mod = {&api};
     native.game = 1;
@@ -290,5 +372,6 @@ int main(void)
     mounts[5].resource = tower_mount;
     Update(&mod);
     assert(remove_calls == 6 && removed[5] == 86);
+    CheckRuntimeSettings(&mod);
     puts("Tower pair tests passed");
 }

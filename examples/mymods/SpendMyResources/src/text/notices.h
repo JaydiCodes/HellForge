@@ -20,6 +20,7 @@
 #define SMR_TEXT_DEDUCTION_UNVERIFIED "Runtime deduction failed verification; ledger unchanged."
 #define SMR_TEXT_PURCHASE_SUCCEEDED "Loadout purchased. Readying automatically."
 #define SMR_TEXT_PURCHASE_STOPPED "Purchase stopped. %s No access or upgrade granted; shop disabled."
+#define SMR_TEXT_UPGRADE_CLEAR_UNAVAILABLE "Cannot clear upgrades while checkout is unavailable or a transaction is pending."
 #define SMR_TEXT_DESTROYER_SELECTION_UNAVAILABLE "Destroyer upgrade selection unavailable."
 #define SMR_TEXT_DESTROYER_CHANGE_TOO_LATE "Too late to set stratagem uses; upgrade retained for a later mission."
 #define SMR_TEXT_DESTROYER_APPLY_FAILED "Destroyer upgrade could not be applied; purchase retained for a later mission."
@@ -45,6 +46,9 @@
 #define SMR_TEXT_KILL_REWARD_STOPPED "Kill reward stopped. %s Shop disabled; do not retry."
 #define SMR_TEXT_KILL_REWARD_PAID_WITH_OVERFLOW "Kill reward: %u Req added; %llu Req over the cap forfeited."
 #define SMR_TEXT_KILL_REWARD_PAID "Kill reward: %u Req added."
+#define SMR_TEXT_MISSION_REWARD_STOPPED "Mission reward stopped. %s Shop disabled; do not retry."
+#define SMR_TEXT_MISSION_REWARD_PAID_WITH_OVERFLOW "Mission reward: %u Req added; %llu Req over the cap forfeited."
+#define SMR_TEXT_MISSION_REWARD_PAID "Mission reward: %u Req added."
 #define SMR_TEXT_EXCHANGE_INVALID_REQUEST \
     "Exchange unavailable: choose different currencies and a valid batch count on the ship."
 #define SMR_TEXT_EXCHANGE_PROCESSING "Exchanging currencies..."

@@ -57,6 +57,10 @@
       "Eagle Napalm Airstrike": {"extra_eagle_use": {"extra_uses": null}},
       "Eagle Smoke Strike": {"extra_eagle_use": {"extra_uses": null}},
       "Eagle Strafing Run": {"extra_eagle_use": {"extra_uses": null}},
+      "LIFT-850 Jump Pack": {
+        "rapid_recharge": {"range_percent": null, "cooldown_percent": null},
+        "extended_range": {"range_percent": null, "cooldown_percent": null}
+      },
       "Orbital Gatling Barrage": {
         "reduce_fire_rate": {"shell_interval_percent": null},
         "increase_fire_rate": {"shell_interval_percent": null},
@@ -86,6 +90,7 @@
       "Eagle Napalm Airstrike": {"extra_eagle_use": -1},
       "Eagle Smoke Strike": {"extra_eagle_use": -1},
       "Eagle Strafing Run": {"extra_eagle_use": -1},
+      "LIFT-850 Jump Pack": {"rapid_recharge": -1, "extended_range": -1},
       "Orbital Gatling Barrage": {"reduce_fire_rate": -1, "increase_fire_rate": -1, "reduce_cooldown": -1}
     }
   },
@@ -140,6 +145,18 @@
           "weapon.capacity": 750
         }
       },
+      "LIFT-850 Jump Pack": {"assault_pack": {
+        "forward_speed_percent": null, "cooldown_seconds": null, "vertical_launch_percent": null,
+        "launch_duration_percent": null, "landing_delay_percent": null,
+        "jump.vertical_launch_velocity": null, "jump.launch_forward_ratio": null, "jump.launch_duration": null,
+        "jump.takeoff_forward_speed": null, "jump.takeoff_speed": null,
+        "jump.sustain_duration": null, "jump.sustain_forward_ratio": null, "jump.sustain_thrust": null,
+        "jump.air_control_acceleration": null, "jump.air_control_max_speed": null, "jump.sustain_start_speed": null,
+        "jump.sustain_start_delay": null, "jump.sustain_cutoff_speed": null
+      }},
+      "Orbital Gatling Barrage": {"chaff_targeting": {
+        "search_radius": 35, "tracking_speed": 20, "cooldown_percent": 20
+      }},
       "Orbital Laser": {
         "damage": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
         "duration": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
@@ -157,6 +174,8 @@
       "Eagle Smoke Strike": {"follow_up_run": -1},
       "Eagle Strafing Run": {"follow_up_run": -1},
       "EXO-45 Patriot Exosuit": {"bolt_gun": -1},
+      "LIFT-850 Jump Pack": {"assault_pack": -1},
+      "Orbital Gatling Barrage": {"chaff_targeting": -1},
       "Orbital Laser": {"damage": -1, "duration": -1, "tracking": -1},
       "Orbital Railcannon Strike": {"follow_up_strike": -1}
     }

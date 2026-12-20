@@ -1,7 +1,20 @@
 # Test the Stratagem Jammer Overhaul
 <!-- diataxis: how-to -->
 
-Enable the same mod version on every client in a private HellForge lobby. Use a mission with a regular Automaton Stratagem Jammer tower.
+Build with `powershell -NoProfile -File scripts\Build-Editor.ps1 -JammerOverhaul` and install the
+`artifacts\JammerOverhaul` package. The source folder does not contain the built DLL.
+
+Open the menu with F2 by default, select Settings, and choose JedsDead's Jammer Overhaul. Save changes to the
+minimum radius, base range, extra range per tower, and pulse interval. Reopen the game to check they persist.
+
+Drag a slider or type in its number box. Each control shows its current minimum and maximum, which can depend on other
+settings. Typed values are limited to that range. Base range is at most 1000 m; pulse interval is 250-5000 ms.
+Values accepted by earlier versions are limited on load and reported in the mod log.
+
+SMR uses its own shortcut setting. Without SMR, the other mods share a separate shortcut setting.
+
+Update all installed JedsDead mods to use one shared menu. Enable the same mod versions on every client in a private
+HellForge lobby. Use a mission with a regular Automaton Stratagem Jammer tower.
 
 1. On both clients, check `mod-jedsdead.jammer-overhaul.log` for `tower <id> paired with mount <id>` and `scramble area active`. IDs are local to each client. The mod waits for the mount's assets before spawning.
 2. With one active tower, compare hard blocking at 100 m and at 250 m. Expect it more often at 100 m. Check for scrambled arrows when not blocked within 300 m, then normal arrows beyond 300 m. Use points at similar elevation.

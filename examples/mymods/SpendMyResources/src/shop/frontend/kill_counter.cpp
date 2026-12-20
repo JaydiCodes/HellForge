@@ -120,8 +120,8 @@ void FollowKillSummary()
     }
     if (!onShip || !summaryPending || now - shipAt < kSummaryDelayMs) return;
     summaryPending = false;
-    killCard.from = static_cast<double>(missionSummary.earned);
-    killCard.reward = missionSummary.earned;
+    killCard.reward = missionSummary.earned + missionSummary.time_bonus;
+    killCard.from = static_cast<double>(killCard.reward);
     killCard.shownAt = now;
     killCard.visible = killCard.summary = true;
 }
@@ -147,7 +147,8 @@ void KillRewardFrame(float width, float height)
         ImGuiWindowFlags_NoNav;
     if (ImGui::Begin(SMR_TEXT_KILL_REWARD, nullptr, flags))
     {
-        const char* title = killCard.summary ? SMR_TEXT_MISSION_KILL_REWARDS : SMR_TEXT_KILL_REWARD;
+        const char* title = !killCard.summary ? SMR_TEXT_KILL_REWARD :
+            missionSummary.time_bonus ? SMR_TEXT_MISSION_REWARDS : SMR_TEXT_MISSION_KILL_REWARDS;
         CenterNextLine(ImGui::CalcTextSize(title).x);
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kAccentText), "%s", title);
         const uint64_t reward = static_cast<uint64_t>(std::llround(KillCardAmount(now)));
@@ -168,6 +169,7 @@ void KillRewardFrame(float width, float height)
                 ImGui::Text(SMR_TEXT_OWN_KILL_COUNT, missionSummary.own_kills);
                 ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kWarning), reduced,
                     static_cast<unsigned>(SMR_KILL_REDUCED_PERCENT));
+                ImGui::TextDisabled(SMR_TEXT_TIME_REWARD_NOT_PAID);
             }
             else
             {
@@ -179,6 +181,9 @@ void KillRewardFrame(float width, float height)
                     missionSummary.players == 1 ? "" : SMR_TEXT_PLURAL_S,
                     static_cast<unsigned long long>(missionSummary.share));
                 ImGui::Text(SMR_TEXT_KILL_REWARD_BONUS, static_cast<unsigned long long>(missionSummary.bonus));
+                if (missionSummary.time_bonus)
+                    ImGui::Text(SMR_TEXT_TIME_REWARD, missionSummary.time_left_seconds / 60,
+                        missionSummary.time_left_seconds % 60, static_cast<unsigned long long>(missionSummary.time_bonus));
             }
             ImGui::TextDisabled(SMR_TEXT_KILL_REWARD_BEFORE_CAP);
         }

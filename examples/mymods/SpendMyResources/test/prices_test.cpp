@@ -319,6 +319,36 @@ static void TestKillRewards(const std::wstring& shippedPath, const std::wstring&
     puts("PASS kill rewards config: legacy and custom fallbacks, per-enemy rewards, and strict validation.");
 }
 
+static void TestMissionRewards()
+{
+    hfjson::Value defaults;
+    std::string error;
+    char result[256] = {};
+    unsigned rate = 0;
+    const auto load = [&](const std::string& text) {
+        const SmrConfigInput input = {text.c_str(), nullptr};
+        return SmrLoadMissionRewards(&rate, result, sizeof result, &input);
+    };
+    CHECK(ReadDefaultConfig("mission-rewards.json", defaults, error));
+    CHECK(load(hfjson::Write(defaults)) && rate == 100);
+    for (unsigned value : {0u, 250u, static_cast<unsigned>(SMR_TIME_REWARD_MAX_RATE)})
+    {
+        const auto text = std::string(R"({"requisition_per_minute_remaining":)") + std::to_string(value) + "}";
+        CHECK(load(text) && rate == value && ValidateGameplayText("mission-rewards.json", text, result, sizeof result));
+    }
+    for (const char* invalid : {
+            R"({"requisition_per_minute_remaining":-1})", R"({"requisition_per_minute_remaining":1.5})",
+            R"({"requisition_per_minute_remaining":1e2})", R"({"requisition_per_minute_remaining":"100"})",
+            R"({"requisition_per_minute_remaining":1000001})", R"({"requisition_per_minute_remaining":null})",
+            R"({"requisition_per_minute_remaining":1,"requisition_per_minute_remaining":2})",
+            R"({"requisition_per_minute_remaining":100,"extra":1})", R"({"other":100})", "{}", "[]", "broken"})
+    {
+        CHECK(!load(invalid) && result[0] && rate == SMR_TIME_REWARD_MAX_RATE);
+        CHECK(!ValidateGameplayText("mission-rewards.json", invalid, result, sizeof result));
+    }
+    puts("PASS mission rewards config: embedded default, custom rates, disabling and strict validation.");
+}
+
 static void TestEquipmentConfig(const std::wstring& shippedPath)
 {
     using namespace hfjson;
@@ -422,10 +452,16 @@ static void TestEquipmentConfig(const std::wstring& shippedPath)
 int main(int argc, char** argv)
 {
     using namespace hfjson;
+    const bool missionOnly = argc == 2 && !strcmp(argv[1], "--mission-rewards");
     const bool pricesOnly = argc == 3 && !strcmp(argv[1], "--prices");
     const bool equipmentOnly = argc == 3 && !strcmp(argv[1], "--equipment");
     const bool exchangeOnly = argc == 3 && !strcmp(argv[1], "--exchange");
-    CHECK(argc == 7 || pricesOnly || equipmentOnly || exchangeOnly);
+    CHECK(argc == 7 || missionOnly || pricesOnly || equipmentOnly || exchangeOnly);
+    if (missionOnly)
+    {
+        TestMissionRewards();
+        return 0;
+    }
     if (equipmentOnly)
     {
         TestEquipmentConfig(Wide(argv[2]));
@@ -439,6 +475,7 @@ int main(int argc, char** argv)
         TestExchangeRates(Wide(argv[exchangeOnly ? 2 : 6]), path);
         if (exchangeOnly) return 0;
     }
+    if (!pricesOnly) TestMissionRewards();
     if (!pricesOnly) TestEquipmentConfig(Wide(argv[5]));
     const char* names[PRICE_COUNT];
     unsigned prices[PRICE_COUNT] = {};

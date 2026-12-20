@@ -16,6 +16,7 @@ static unsigned char picker_screen[READY_CARD + READY_PEER + sizeof(uint64_t)];
 static unsigned char tint_wrapper[PICKER_WRAPPER_LIST + PICKER_LIST_KIND + sizeof(uint32_t)];
 static HfLocalUser local;
 static HfLocalUser* local_pointer = &local;
+static HfClock* fixture_clock;
 static uintptr_t slot_players, slot_mode;
 static int package_state, grant_calls, refuse_grant;
 enum { TEST_MODDED_EXTRA = 1173 };
@@ -33,7 +34,8 @@ static int wallet_exists, wallet_refused, wallet_writes;
 static SmrWallet stored_wallet;
 #define saved_currency (stored_wallet.amount)
 #define saved_wallet (saved_currency[0])
-static int prices_refused, subscription_calls, config_file_checks;
+static int prices_refused, kill_rewards_refused, subscription_calls, config_file_checks;
+static unsigned fixture_mission_rate = 100;
 static HfEventCallback entities_ready_callback;
 static HfStratagemListener stratagem_callback;
 static int input_result = 1, hook_refused;
@@ -47,7 +49,7 @@ static double strafing_cooldown = 8, strafing_call_in = 3, strafing_uses = 3;
 static double sentry_cooldown = 90, rearm_cooldown = 120, sentry_uses = 4, support_uses = 3;
 static double eagle_uses = 3, second_eagle_uses = 2;
 static unsigned starting_uses_writes;
-static const HfField* refused_field;
+static const HfField* refused_field, *unavailable_field;
 static int live_sets;
 static uint32_t equipment_live_flags;
 static int stim_limb_refused_logs, stim_limb_unavailable_logs, player_layout_unavailable_logs;
@@ -99,7 +101,7 @@ static double* Cooldown(uint32_t type)
 }
 /* Helldiver upgrade targets, by target and field or stat offset. */
 typedef struct HelldiverValue { int stat; uint64_t target; const HfField* field; int64_t record; uint32_t offset; double now; } HelldiverValue;
-static HelldiverValue helldiver_values[80];
+static HelldiverValue helldiver_values[128];
 static size_t helldiver_value_count;
 static int helldiver_stat_sets_before_refusal = -1;
 static const HfField fixture_stim_duration = HF_FIELD(StatusEffectSettings, duration);
@@ -149,6 +151,11 @@ static double HelldiverBase(const HelldiverValue* key)
     if (key->field == &kGatlingAimMax) return 5;
     if (key->field == &kGatlingSalvoScatter) return 6;
     if (key->field == &kGatlingScatter) return 8;
+    if (key->field == &kJumpLaunchForward) return 0.4;
+    if (key->field == &kJumpSustainForward) return 0.3;
+    if (key->field == &kJumpSustain || key->field == &kJumpDelay) return 4;
+    if (key->field == &kJumpCutoff) return 18;
+    if (key->field == &kJumpLaunch) return 2;
     return 10;
 }
 static HelldiverValue* HelldiverFixtureValue(int stat, uint64_t target, const HfField* field, int64_t record, uint32_t offset)
@@ -205,10 +212,16 @@ static int StratagemFixtureField(const HfField* field)
         field == &kLaserTracking || field == &kPatriotProjectile || field == &kPatriotFireRate ||
         field == &kPatriotCapacity || field == &kGatlingInterval || field == &kGatlingRandomInterval ||
         field == &kGatlingSalvos || field == &kGatlingAimMin || field == &kGatlingAimMax ||
-        field == &kGatlingSalvoScatter || field == &kGatlingScatter;
+        field == &kGatlingSalvoScatter || field == &kGatlingScatter || field == &kJumpRecharge ||
+        field == &kJumpForward || field == &kJumpLaunchForward || field == &kJumpSustainForward ||
+        field == &kJumpVertical || field == &kJumpTakeoff || field == &kJumpTakeoffAlternate ||
+        field == &kJumpLaunch || field == &kJumpSustain || field == &kJumpSustainThrust ||
+        field == &kJumpAirAcceleration || field == &kJumpAirMaxSpeed || field == &kJumpSustainStart ||
+        field == &kJumpDelay || field == &kJumpCutoff;
 }
 static int GetLive(HfMod* mod, HfRef type, const HfField* field, HfLiveValue* out)
 {
+    if (field == unavailable_field) return 0;
     if (StratagemFixtureField(field))
     {
         out->now.number = HelldiverNow(type, field);
@@ -355,6 +368,7 @@ static uintptr_t Global(HfMod* unused, const char* name)
     if (!strcmp(name, "PlayerManager")) return (uintptr_t)&slot_players;
     if (!strcmp(name, "GameMode")) return (uintptr_t)&slot_mode;
     if (!strcmp(name, "HealthManager")) return (uintptr_t)&health_manager_pointer;
+    if (!strcmp(name, "Clock")) return (uintptr_t)&fixture_clock;
     return local_ready ? (uintptr_t)&local_pointer : 0;
 }
 static int Subscribe(HfMod* unused, uint32_t kind, HfListener listener, void* data, int32_t priority)
@@ -647,6 +661,14 @@ int SmrLoadExchangeRates(unsigned points[CURRENCY_COUNT], char* result, size_t s
     CaptureFixtureConfig(input, "50");
     return 1;
 }
+int SmrLoadMissionRewards(unsigned* rate, char* result, size_t size, const SmrConfigInput* input)
+{
+    *rate = input && input->text ? (unsigned)atoi(input->text) : fixture_mission_rate;
+    char text[32];
+    snprintf(text, sizeof text, "%u", fixture_mission_rate);
+    CaptureFixtureConfig(input, text);
+    return 1;
+}
 int SmrLoadModdedContent(HfMod* mod, AccessItem* items, const char** item_keys, size_t* item_count,
     unsigned* declared_prices, SmrModdedEnemy* enemies, size_t* enemy_count, unsigned* declared_rewards,
     const char* const* builtin_enemy_names,
@@ -665,6 +687,11 @@ static size_t EnemyNamed(const char* name)
 int SmrLoadKillRewards(const char* const* names, unsigned* values, size_t count, char* result, size_t size,
     const SmrConfigInput* input)
 {
+    if (kill_rewards_refused)
+    {
+        snprintf(result, size, "Synthetic invalid kill rewards.");
+        return 0;
+    }
     CHECK(count == ENEMY_COUNT);
     for (size_t i = 0; i < count; ++i)
     {
@@ -1982,8 +2009,8 @@ static void TestEquipmentStack(void)
     SmrEquipmentChoice plusOptions[] = {{"plus", "Plus", "", plus, 1, {[COMMON_SAMPLES] = 2}}};
     SmrEquipmentChoice eliteOptions[] = {{"elite", "Elite", "", elite, 1, {[RARE_SAMPLES] = 3}}};
     const SmrEquipmentGroup groups[] = {
-        {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Plus", plusOptions, 1},
-        {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Elite", eliteOptions, 1},
+        {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Plus", plusOptions, 1, SMR_TIER_PLUS},
+        {HF_ITEM_SG8S_SLUGGER, "SG-8S Slugger", "Elite", eliteOptions, 1, SMR_TIER_ELITE},
         kEquipmentGroups[2]
     };
     equipment_groups = groups;
@@ -2026,9 +2053,9 @@ static void TestEquipmentSlots(void)
     SmrEquipmentChoice grenadeSuper = {"super", "Super", "", &grenade, 1, {[SUPER_SAMPLES] = 4}};
     const SmrEquipmentGroup groups[] = {
         kEquipmentGroups[0],
-        {HF_ITEM_P2_PEACEMAKER, "P-2 Peacemaker", "Plus", &pistolPlus, 1},
-        {HF_ITEM_P2_PEACEMAKER, "P-2 Peacemaker", "Elite", &pistolElite, 1},
-        {HF_ITEM_G12_HIGH_EXPLOSIVE, "G-12 High Explosive", "Super", &grenadeSuper, 1}
+        {HF_ITEM_P2_PEACEMAKER, "P-2 Peacemaker", "Plus", &pistolPlus, 1, SMR_TIER_PLUS},
+        {HF_ITEM_P2_PEACEMAKER, "P-2 Peacemaker", "Elite", &pistolElite, 1, SMR_TIER_ELITE},
+        {HF_ITEM_G12_HIGH_EXPLOSIVE, "G-12 High Explosive", "Super", &grenadeSuper, 1, SMR_TIER_SUPER}
     };
     equipment_groups = groups;
     equipment_group_count = sizeof groups / sizeof *groups;
@@ -2108,8 +2135,8 @@ static void TestImportedEquipment(void)
     legacy.flags = 0;
     SmrEquipmentChoice choices[] = {{"legacy", "Legacy", "", &legacy, 1, {0}}, {"import", "Imported", "", edits, 2, {0}}};
     SmrEquipmentGroup groups[] = {
-        {HF_ITEM_SG8S_SLUGGER, "Slugger", "Plus", &choices[0], 1},
-        {HF_ITEM_SG8S_SLUGGER, "Slugger", "Elite", &choices[1], 1}
+        {HF_ITEM_SG8S_SLUGGER, "Slugger", "Plus", &choices[0], 1, SMR_TIER_PLUS},
+        {HF_ITEM_SG8S_SLUGGER, "Slugger", "Elite", &choices[1], 1, SMR_TIER_ELITE}
     };
     equipment_groups = groups;
     equipment_group_count = 2;
@@ -2341,6 +2368,17 @@ static void TestExtraEagle(void)
     SmrStratagemStatus status = SmrStratagems();
     CHECK(status.count == 1 && status.rows[0].type == eagle && status.rows[0].eagle_repeat_available);
     CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE));
+    SmrItem extra_item;
+    CHECK(SmrShopItem(bomb, &extra_item) && extra_item.selected);
+    CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_NONE, 0) && !extra_pick &&
+        !SmrStratagems().count && !StratagemPicksAny(&stratagem_selected));
+    CHECK(SmrShopItem(bomb, &extra_item) && !extra_item.selected);
+    unsigned gear, price[CURRENCY_COUNT];
+    int pending;
+    SmrCheckout(&gear, price, &pending);
+    for (size_t i = 0; i < CURRENCY_COUNT; ++i) CHECK(!price[i]);
+    CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, eagle) &&
+        SmrSelectStratagem(&mod, eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE));
     CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, HF_STRATAGEM_MS11_SOLO_SILO));
     CHECK(!SmrStratagems().count);
     CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, eagle));
@@ -2354,6 +2392,10 @@ static void TestExtraEagle(void)
     CHECK(ResumeReady(&mod, (uintptr_t)PickerCard()));
     CHECK(SmrStratagems().rows[0].purchased[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
     OpenCheckout();
+    CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT));
+    CHECK(SmrClearUpgradeSelection(&mod) && upgrade_purchased == SMR_UPGRADE_EXTRA_SLOT && extra_pick == eagle &&
+        SmrStratagems().rows[0].purchased[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE &&
+        !SmrStratagems().rows[0].selected[SMR_TIER_SUPER]);
     CHECK(SmrSelectStratagem(&mod, eagle, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT) && BuyCheckout());
     package_state = 0;
     Tick();
@@ -2415,6 +2457,102 @@ static void TestExtraEagle(void)
     }
     eagle_listening = was_listening;
     puts("PASS extra Eagles: upgrade checkout, capacity, shared Rearm, starting charges, and cleanup");
+}
+
+static void TestUpgradeLoadouts(void)
+{
+    ResetExchange();
+    const uint32_t eagle = HF_STRATAGEM_EAGLE_AIRSTRIKE;
+    Pick(HF_ITEM_R4_HYENA, eagle);
+    Tick();
+    OpenCheckout();
+    const SmrEquipmentGroup* hyena = SmrEquipment().tiers[0].group;
+    CHECK(hyena && SmrSelectUpgrade(&mod, SMR_UPGRADE_ORBITAL, 0) &&
+        SmrSelectHelldiver(&mod, SMR_TIER_PLUS, SMR_PERK_PRIMARY_TRADEOFF) &&
+        SmrSelectEquipment(&mod, hyena, 1));
+    SmrSavedEquipmentPick equipment[] = {
+        {HF_ITEM_R4_HYENA, SMR_TIER_SUPER, "API"},
+        {HF_ITEM_R36_ERUPTOR, SMR_TIER_SUPER, "no-longer-present"}
+    };
+    SmrSavedStratagemPick stratagems[] = {
+        {eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE},
+        {HF_STRATAGEM_ORBITAL_LASER, SMR_TIER_SUPER, SMR_STRAT_LASER_DAMAGE}
+    };
+    SmrSavedUpgrades saved = {
+        .destroyer = SMR_UPGRADE_SUPPORT,
+        .helldiver = {[SMR_TIER_PLUS] = SMR_PERK_GRENADE_KIT},
+        .equipment = equipment, .equipment_count = 2,
+        .stratagems = stratagems, .stratagem_count = 2
+    };
+    unsigned skipped, total, price[CURRENCY_COUNT];
+    int pending;
+    upgrade_funds_ready = 0;
+    CHECK(SmrApplyUpgradeLoadout(&mod, &saved, &skipped) && !skipped);
+    CHECK(upgrade_selected == SMR_UPGRADE_SUPPORT && helldiver_selected[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT &&
+        SmrEquipment().tiers[0].selected == 2 && SmrStratagems().rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    CHECK(SmrCheckout(&total, price, &pending) == SMR_CHECKOUT_BLOCKED && !wallet_writes);
+    const unsigned gear_cost = total;
+    CHECK(SmrSelectEquipment(&mod, hyena, 0) && SmrSelectStratagem(&mod, eagle, SMR_TIER_ELITE, SMR_STRAT_NONE));
+    CHECK(!SmrEquipment().tiers[0].selected && !SmrStratagems().rows[0].selected[SMR_TIER_ELITE]);
+    CHECK(!SmrSelectEquipment(&mod, hyena, 2) &&
+        !SmrSelectStratagem(&mod, eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE));
+    CHECK(SmrApplyUpgradeLoadout(&mod, &saved, &skipped) && !skipped);
+    charge.state = CHARGE_QUEUED;
+    CHECK(!SmrClearUpgradeSelection(&mod) && upgrade_selected == SMR_UPGRADE_SUPPORT &&
+        SmrEquipment().tiers[0].selected == 2 && SmrStratagems().rows[0].selected[SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    charge.state = CHARGE_IDLE;
+    wallet_adjusting = 1;
+    CHECK(!SmrClearUpgradeSelection(&mod) && upgrade_selected == SMR_UPGRADE_SUPPORT);
+    wallet_adjusting = 0;
+    game_state = HF_STATE_MISSION;
+    CHECK(!SmrClearUpgradeSelection(&mod) && upgrade_selected == SMR_UPGRADE_SUPPORT);
+    game_state = HF_STATE_SHIP;
+    shop_failed = 1;
+    CHECK(SmrClearUpgradeSelection(&mod) && !upgrade_selected && !helldiver_selected[SMR_TIER_PLUS] &&
+        !SmrEquipment().tiers[0].selected && !SmrStratagems().rows[0].selected[SMR_TIER_ELITE] && !wallet_writes);
+    shop_failed = 0;
+    SmrCheckout(&total, price, &pending);
+    CHECK(total == gear_cost && !pending);
+    for (size_t i = 0; i < CURRENCY_COUNT; ++i) CHECK(!price[i]);
+    CHECK(SmrApplyUpgradeLoadout(&mod, &saved, &skipped) && !skipped);
+    upgrade_funds_ready = 1;
+    CHECK(SmrCheckout(&total, price, &pending) == SMR_CHECKOUT_PURCHASE && !pending && !wallet_writes);
+
+    equipment[0].choice = "removed";
+    stratagems[0] = (SmrSavedStratagemPick){eagle, SMR_TIER_SUPER, SMR_STRAT_EAGLE_REPEAT};
+    eagle_checkout_available = (SmrItemSet){0};
+    CHECK(SmrApplyUpgradeLoadout(&mod, &saved, &skipped) && skipped == 2 &&
+        !SmrEquipment().tiers[0].selected && !SmrStratagems().rows[0].selected[SMR_TIER_ELITE] &&
+        !SmrStratagems().rows[0].selected[SMR_TIER_SUPER]);
+
+    equipment[0].choice = "API";
+    stratagems[0] = (SmrSavedStratagemPick){eagle, SMR_TIER_ELITE, SMR_STRAT_EAGLE_USE};
+    const size_t eagle_row = SmrStratagems().rows[0].config_index;
+    upgrade_purchased = SMR_UPGRADE_ORBITAL;
+    helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_PRIMARY_TRADEOFF;
+    equipment_purchased[1] = 1;
+    stratagem_purchased.rows[eagle_row][SMR_TIER_ELITE] = SMR_STRAT_EAGLE_USE;
+    CHECK(SmrApplyUpgradeLoadout(&mod, &saved, &skipped) && skipped == 3 &&
+        upgrade_purchased == SMR_UPGRADE_ORBITAL && !upgrade_selected &&
+        helldiver_purchased[SMR_TIER_PLUS] == SMR_PERK_PRIMARY_TRADEOFF &&
+        equipment_purchased[1] == 1 && stratagem_purchased.rows[eagle_row][SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE &&
+        !wallet_writes);
+    CHECK(SmrSelectHelldiver(&mod, SMR_TIER_SUPER, SMR_PERK_AUTO_STIM) && SmrClearUpgradeSelection(&mod) &&
+        !helldiver_selected[SMR_TIER_SUPER] && upgrade_purchased == SMR_UPGRADE_ORBITAL &&
+        helldiver_purchased[SMR_TIER_PLUS] == SMR_PERK_PRIMARY_TRADEOFF && equipment_purchased[1] == 1 &&
+        stratagem_purchased.rows[eagle_row][SMR_TIER_ELITE] == SMR_STRAT_EAGLE_USE);
+    upgrade_purchased = SMR_UPGRADE_NONE;
+    helldiver_purchased[SMR_TIER_PLUS] = SMR_PERK_NONE;
+    equipment_purchased[1] = 0;
+    stratagem_purchased.rows[eagle_row][SMR_TIER_ELITE] = SMR_STRAT_NONE;
+    SmrRequestExtraCatalogue();
+    shop_failed = 1;
+    int catalogue_ready = 0;
+    SmrExtraBrowseChoice choice;
+    CHECK(!SmrExtraCatalogue(&choice, 1, &catalogue_ready) && catalogue_ready < 0);
+    shop_failed = 0;
+    ResetExchange();
+    puts("PASS upgrade loadouts: replacement, unavailable choices, purchased preservation and manual purchase gate.");
 }
 
 static void TestStratagems(void)
@@ -2668,6 +2806,152 @@ static void TestSteadySpread(void)
     puts("PASS Steady Spread: Plus checkout, Elite stacking, configured values, rollback, and cleanup.");
 }
 
+static void CheckJumpPackValues(int assault, double recharge, double forward, double launch_ratio)
+{
+    const HfRef pack = HF_ENTITY_LIFT850_JUMP_PACK;
+    CHECK(fabs(HelldiverNow(pack, &kJumpRecharge) - recharge) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpForward) - forward) < 0.0001);
+    CHECK(fabs(HelldiverNow(pack, &kJumpLaunchForward) - launch_ratio) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpSustainForward) - (assault ? 0.1 : 0.3)) < 0.0001);
+    CHECK(fabs(HelldiverNow(pack, &kJumpVertical) - (assault ? 28 : 10)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpTakeoff) - (assault ? 2 : 10)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpTakeoffAlternate) - 10) < 0.0001);
+    CHECK(fabs(HelldiverNow(pack, &kJumpLaunch) - (assault ? 0.35 : 2)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpSustain) - (assault ? 0.25 : 4)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpDelay) - (assault ? 0.28 : 4)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpCutoff) - (assault ? 10 : 18)) < 0.0001);
+    CHECK(fabs(HelldiverNow(pack, &kJumpSustainThrust) - (assault ? 15 : 10)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpAirAcceleration) - (assault ? 6 : 10)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpAirMaxSpeed) - (assault ? 6 : 10)) < 0.0001 &&
+        fabs(HelldiverNow(pack, &kJumpSustainStart) - (assault ? 15 : 10)) < 0.0001);
+}
+
+static void TestJumpPackUpgrades(void)
+{
+    const uint32_t pack = HF_STRATAGEM_LIFT850_JUMP_PACK;
+    const HfStateEvent prepare = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
+    const HfStateEvent cancel = {.from = HF_STATE_PREPARE_MISSION, .to = HF_STATE_SHIP};
+    const struct { SmrStratagemEffect elite, super; double recharge, forward, launch_ratio; } cases[] = {
+        {SMR_STRAT_JUMP_RAPID, SMR_STRAT_NONE, 7.5, 7.5, 0.3},
+        {SMR_STRAT_JUMP_RANGE, SMR_STRAT_NONE, 12.5, 12.5, 0.5},
+        {SMR_STRAT_NONE, SMR_STRAT_JUMP_ASSAULT, 3.5, 5, 0.1},
+        {SMR_STRAT_JUMP_RAPID, SMR_STRAT_JUMP_ASSAULT, 2.625, 3.75, 0.075},
+        {SMR_STRAT_JUMP_RANGE, SMR_STRAT_JUMP_ASSAULT, 4.375, 6.25, 0.125},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+    {
+        ResetExchange();
+        access[PriceIndex("LIFT-850 Jump Pack")] = 1;
+        Pick(HF_ITEM_AR23_LIBERATOR, pack);
+        Tick();
+        OpenCheckout();
+        const SmrStratagemStatus status = SmrStratagems();
+        CHECK(status.count == 1 && status.rows[0].type == pack &&
+            status.rows[0].first[SMR_TIER_ELITE] == SMR_STRAT_JUMP_RAPID &&
+            status.rows[0].last[SMR_TIER_ELITE] == SMR_STRAT_JUMP_RANGE &&
+            status.rows[0].first[SMR_TIER_SUPER] == SMR_STRAT_JUMP_ASSAULT);
+        CHECK(!SmrSelectStratagem(&mod, pack, SMR_TIER_PLUS, SMR_STRAT_JUMP_RAPID));
+        if (cases[i].elite) CHECK(SmrSelectStratagem(&mod, pack, SMR_TIER_ELITE, cases[i].elite));
+        if (i == 3)
+        {
+            CHECK(BuyCheckout());
+            Tick();
+            CHECK(SmrCheckoutComplete() && ResumeReady(&mod, (uintptr_t)PickerCard()));
+            OpenCheckout();
+        }
+        if (cases[i].super) CHECK(SmrSelectStratagem(&mod, pack, SMR_TIER_SUPER, cases[i].super));
+        unsigned gear, price[CURRENCY_COUNT];
+        int pending;
+        CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE && !gear && !pending &&
+            price[RARE_SAMPLES] == (cases[i].elite && i != 3 ? 10u : 0u) &&
+            price[SUPER_SAMPLES] == (cases[i].super ? 5u : 0u));
+        if (i == 3)
+        {
+            unavailable_field = &kJumpSustainThrust;
+            CHECK(BuyCheckout());
+            Tick();
+            CHECK(!SmrCheckoutComplete() && Amount(kCurrencies[SUPER_SAMPLES].id) == 50);
+            unavailable_field = NULL;
+        }
+        if (i == 1)
+        {
+            SmrStratagemOverrides* range = &stratagem_tuning.effects[status.rows[0].config_index][SMR_STRAT_JUMP_RANGE];
+            *range = (SmrStratagemOverrides){.values = {[SMR_STRAT_VALUE_AMOUNT] = 200},
+                .set = 1u << SMR_STRAT_VALUE_AMOUNT};
+            CHECK(BuyCheckout());
+            Tick();
+            CHECK(!SmrCheckoutComplete() && Amount(kCurrencies[RARE_SAMPLES].id) == 100);
+            *range = (SmrStratagemOverrides){0};
+        }
+        CHECK(BuyCheckout());
+        Tick();
+        CHECK(SmrCheckoutComplete() && Amount(kCurrencies[RARE_SAMPLES].id) == (cases[i].elite ? 90u : 100u) &&
+            Amount(kCurrencies[SUPER_SAMPLES].id) == (cases[i].super ? 45u : 50u));
+        if (i == 3)
+        {
+            const HfField* refused[] = {&kJumpSustainStart, &kJumpCutoff};
+            for (size_t j = 0; j < sizeof refused / sizeof refused[0]; ++j)
+            {
+                refused_field = refused[j];
+                game_state = HF_STATE_PREPARE_MISSION;
+                UpgradeStateChanged(&mod, &prepare, NULL);
+                CheckJumpPackValues(0, 10, 10, 0.4);
+                game_state = HF_STATE_SHIP;
+                UpgradeStateChanged(&mod, &cancel, NULL);
+                CHECK(StratagemPicksAny(&stratagem_purchased));
+            }
+            refused_field = NULL;
+        }
+        game_state = HF_STATE_PREPARE_MISSION;
+        UpgradeStateChanged(&mod, &prepare, NULL);
+        CheckJumpPackValues(cases[i].super != SMR_STRAT_NONE, cases[i].recharge, cases[i].forward, cases[i].launch_ratio);
+        game_state = HF_STATE_SHIP;
+        UpgradeStateChanged(&mod, &cancel, NULL);
+        CheckJumpPackValues(0, 10, 10, 0.4);
+        CHECK(StratagemPicksAny(&stratagem_purchased));
+        if (i == 2)
+        {
+            SmrStratagemOverrides* assault = &stratagem_tuning.effects[status.rows[0].config_index][SMR_STRAT_JUMP_ASSAULT];
+            *assault = (SmrStratagemOverrides){
+                .values = {[SMR_STRAT_VALUE_COOLDOWN] = 4, [SMR_STRAT_VALUE_JUMP_FORWARD_SPEED] = 6,
+                    [SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED] = 30, [SMR_STRAT_VALUE_JUMP_SUSTAIN_THRUST] = 140,
+                    [SMR_STRAT_VALUE_AMOUNT] = 20, [SMR_STRAT_VALUE_JUMP_VERTICAL] = -20,
+                    [SMR_STRAT_VALUE_JUMP_LAUNCH] = -50, [SMR_STRAT_VALUE_JUMP_DELAY] = -25,
+                    [SMR_STRAT_VALUE_JUMP_SUSTAIN_DELAY] = 0.4, [SMR_STRAT_VALUE_JUMP_SUSTAIN_CUTOFF] = 7.5},
+                .set = (1u << SMR_STRAT_VALUE_COOLDOWN) | (1u << SMR_STRAT_VALUE_JUMP_FORWARD_SPEED) |
+                    (1u << SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED) | (1u << SMR_STRAT_VALUE_JUMP_SUSTAIN_THRUST) |
+                    (1u << SMR_STRAT_VALUE_AMOUNT) | (1u << SMR_STRAT_VALUE_JUMP_VERTICAL) |
+                    (1u << SMR_STRAT_VALUE_JUMP_LAUNCH) | (1u << SMR_STRAT_VALUE_JUMP_DELAY) |
+                    (1u << SMR_STRAT_VALUE_JUMP_SUSTAIN_DELAY) | (1u << SMR_STRAT_VALUE_JUMP_SUSTAIN_CUTOFF)};
+            game_state = HF_STATE_PREPARE_MISSION;
+            UpgradeStateChanged(&mod, &prepare, NULL);
+            const HfRef payload = HF_ENTITY_LIFT850_JUMP_PACK;
+            CHECK(fabs(HelldiverNow(payload, &kJumpRecharge) - 4) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpForward) - 7.2) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpVertical) - 24) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpTakeoff) - 1.6) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpTakeoffAlternate) - 8) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpLaunch) - 0.175) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpDelay) - 0.3) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpCutoff) - 7.5) < 0.0001 &&
+                fabs(HelldiverNow(payload, &kJumpSustainThrust) - 140) < 0.0001);
+            game_state = HF_STATE_SHIP;
+            UpgradeStateChanged(&mod, &cancel, NULL);
+            CheckJumpPackValues(0, 10, 10, 0.4);
+            *assault = (SmrStratagemOverrides){0};
+        }
+        game_state = HF_STATE_PREPARE_MISSION;
+        UpgradeStateChanged(&mod, &prepare, NULL);
+        game_state = HF_STATE_MISSION;
+        MissionStart(&mod, NULL, NULL);
+        MissionEnd(&mod, NULL, NULL);
+        CheckJumpPackValues(0, 10, 10, 0.4);
+        CHECK(!StratagemPicksAny(&stratagem_purchased));
+    }
+    ResetExchange();
+    puts("PASS Jump Pack: Elite and Assault checkout, stacking, rollback, and cleanup.");
+}
+
 static void TestExosuitUpgrades(void)
 {
     ResetExchange();
@@ -2733,6 +3017,19 @@ static uintptr_t SlotStratagemRow(uint32_t type)
     return type == TEST_MODDED_EXTRA ? (uintptr_t)&modded_extra_row : 0;
 }
 
+static void CheckExtraCatalogueMatches(const SmrExtraChoice* choices, size_t count)
+{
+    SmrExtraBrowseChoice catalogue[8];
+    int ready = 0;
+    RefreshExtraCatalogue(&mod);
+    CHECK(SmrExtraCatalogue(catalogue, 8, &ready) == count && ready == 1);
+    for (size_t i = 0; i < count; ++i)
+        CHECK(catalogue[i].type == choices[i].type && catalogue[i].category == choices[i].category &&
+            catalogue[i].stable_id == choices[i].stable_id && catalogue[i].base == choices[i].base &&
+            !strcmp(catalogue[i].name, choices[i].name) &&
+            !strcmp(catalogue[i].icon, choices[i].icon ? choices[i].icon : ""));
+}
+
 static void TestModdedExtraSlot(void)
 {
     ResetExchange();
@@ -2741,16 +3038,19 @@ static void TestModdedExtraSlot(void)
     api.content = SlotContent;
     api.stratagem_row = SlotStratagemRow;
     CHECK(!ExtraPackageCatalogued(modded_extra_package));
+    SmrExtraChoice choices[8];
     Pick(HF_ITEM_AR23_LIBERATOR, TEST_MODDED_EXTRA);
     RefreshExtraOptions(&mod);
+    size_t count = SmrExtraChoices(choices, 8);
+    CheckExtraCatalogueMatches(choices, count);
     OpenCheckout();
     CHECK(!SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, TEST_MODDED_EXTRA));
     SmrFinishCheckout(0);
 
     Pick(HF_ITEM_AR23_LIBERATOR, HF_STRATAGEM_ORBITAL_PRECISION_STRIKE);
     RefreshExtraOptions(&mod);
-    SmrExtraChoice choices[8];
-    size_t count = SmrExtraChoices(choices, 8);
+    count = SmrExtraChoices(choices, 8);
+    CheckExtraCatalogueMatches(choices, count);
     unsigned matching = 0;
     for (size_t i = 0; i < count; ++i)
         if (choices[i].type == TEST_MODDED_EXTRA)
@@ -2761,6 +3061,15 @@ static void TestModdedExtraSlot(void)
         }
     CHECK(matching == 1 && !modded_extra_requests);
     OpenCheckout();
+    SmrSavedUpgrades preset = {.destroyer = SMR_UPGRADE_EXTRA_SLOT, .extra = TEST_MODDED_EXTRA + 1,
+        .extra_stable = modded_extra_row.stable_id};
+    unsigned skipped;
+    CHECK(SmrApplyUpgradeLoadout(&mod, &preset, &skipped) && !skipped &&
+        upgrade_selected == SMR_UPGRADE_EXTRA_SLOT && extra_pick == TEST_MODDED_EXTRA &&
+        extra_pick_stable == modded_extra_row.stable_id);
+    ++preset.extra_stable;
+    CHECK(SmrApplyUpgradeLoadout(&mod, &preset, &skipped) && skipped == 1 &&
+        !upgrade_selected && !extra_pick);
     CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, TEST_MODDED_EXTRA));
     CHECK(!strcmp(SmrDestroyer(&mod).extra_name, "Custom Sentry"));
     package_state = 0;
@@ -2870,6 +3179,40 @@ static void TestExtraSlot(void)
     CHECK(choices[0].type == HF_STRATAGEM_EAGLE_500KG_BOMB && choices[0].category == HF_CATEGORY_OFFENSIVE);
     CHECK(choices[1].type == HF_STRATAGEM_EAGLE_AIRSTRIKE && choices[1].category == HF_CATEGORY_OFFENSIVE);
     CHECK(choices[2].type == type && choices[2].category == HF_CATEGORY_SUPPLY && !strcmp(choices[2].name, "MS-11 Solo Silo"));
+    CheckExtraCatalogueMatches(choices, 3);
+
+    SmrExtraBrowseChoice catalogue[8];
+    int catalogue_ready = 0, found_orbital = 0;
+    Put32(picker_menu, 0);
+    RefreshExtraCatalogue(&mod);
+    size_t catalogue_count = SmrExtraCatalogue(catalogue, 8, &catalogue_ready);
+    CHECK(catalogue_ready == 1 && catalogue_count == 4);
+    for (size_t i = 0; i < catalogue_count; ++i)
+    {
+        CHECK(catalogue[i].type != HF_STRATAGEM_AG16_GATLING_SENTRY &&
+            catalogue[i].type != HF_STRATAGEM_EAGLE_STRAFING_RUN);
+        if (catalogue[i].type == HF_STRATAGEM_ORBITAL_PRECISION_STRIKE) found_orbital = 1;
+    }
+    CHECK(found_orbital);
+    CHECK(SmrExtraChoices(choices, 4) == 3);
+    Put32(picker_menu, 11);
+
+    rows[0].traits = rows[1].traits = HF_TRAIT_VEHICLE;
+    RefreshExtraOptions(&mod);
+    CHECK(SmrExtraChoices(choices, 4) == 2);
+    CheckExtraCatalogueMatches(choices, 2);
+    rows[0].traits = rows[1].traits = 0;
+    RefreshExtraOptions(&mod);
+
+    SetPickerSelection(NULL);
+    RefreshExtraCatalogue(&mod);
+    CHECK(!SmrExtraCatalogue(catalogue, 8, &catalogue_ready) && catalogue_ready < 0);
+    SetPickerSelection(history + LOADOUT);
+    Put32(manager + INVENTORY_STATUS, 0);
+    RefreshExtraCatalogue(&mod);
+    CHECK(!SmrExtraCatalogue(catalogue, 8, &catalogue_ready) && catalogue_ready < 0);
+    Put32(manager + INVENTORY_STATUS, 2);
+
     OpenCheckout();
     CHECK(!SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, 0));
     CHECK(!SmrSelectUpgrade(&mod, SMR_UPGRADE_EXTRA_SLOT, HF_STRATAGEM_EAGLE_REARM));
@@ -3455,6 +3798,166 @@ static void TestKillRewards(void)
         "abandoned or failed, paid on the ship");
 }
 
+static void TestMissionRewards(void)
+{
+    const uintptr_t previous_mode = slot_mode;
+    const uint32_t previous_role = session_role;
+    HfHiveMindManager* timer = calloc(1, sizeof *timer);
+    HfGameMode mode = {0};
+    unsigned char mission[16] = {0}, director[16] = {0};
+    CHECK(timer);
+    mode.mode = 1;
+    mode.mission = mission;
+    slot_mode = (uintptr_t)&mode;
+    Put32(mission + 8, 77);
+    Put32(director + 8, 77);
+    timer->timer_count = 1;
+    timer->director = director;
+    PutPointer(MISSION_TIMER_CELL, timer);
+    const uint64_t titan = kEnemies[EnemyNamed("Bile Titan - Strider")].resource;
+    const struct { const char* outcome; unsigned rate; float seconds; unsigned bonus; SmrKillOutcome expected; } cases[] = {
+        {"success", 100, 750, 1250, SMR_KILL_OUTCOME_NORMAL},
+        {"partial", 250, 30.5f, 127, SMR_KILL_OUTCOME_NORMAL},
+        {"disconnected", 100, 60, 100, SMR_KILL_OUTCOME_NORMAL},
+        {NULL, 100, 60, 100, SMR_KILL_OUTCOME_UNKNOWN},
+        {"failed", 100, 600, 0, SMR_KILL_OUTCOME_FAILED},
+        {"abandoned", 100, 600, 0, SMR_KILL_OUTCOME_ABANDONED},
+        {"host_abandoned", 100, 600, 0, SMR_KILL_OUTCOME_ABANDONED},
+        {"left", 100, 600, 0, SMR_KILL_OUTCOME_ABANDONED},
+        {"success", 0, 600, 0, SMR_KILL_OUTCOME_NORMAL}
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+    {
+        ResetExchange();
+        session_role = i == 0 ? HF_SESSION_HOST : i == 1 ? HF_SESSION_JOINER : HF_SESSION_SOLO;
+        mission_time_rate = cases[i].rate;
+        timer->countdown_left = cases[i].seconds;
+        game_state = HF_STATE_MISSION;
+        MissionStart(&mod, NULL, NULL);
+        KillsTick(&mod);
+        const int with_kill = i == 0 || (cases[i].outcome && !strcmp(cases[i].outcome, "failed"));
+        if (with_kill)
+        {
+            EnemySpawned(&mod, &(HfSpawnEvent){.entity = 10, .resource = titan}, NULL);
+            Kill(10, local.peer);
+        }
+        if (i == 0)
+        {
+            PutPointer(MISSION_TIMER_CELL, NULL);
+            KillsTick(&mod);
+            PutPointer(MISSION_TIMER_CELL, timer);
+        }
+        MissionEnd(&mod, NULL, NULL);
+        if (cases[i].outcome) MissionOutcome(cases[i].outcome);
+        game_state = HF_STATE_SHIP;
+        Tick();
+        SmrKillSummary summary;
+        SmrLastKillSummary(&summary);
+        const unsigned kills = with_kill ? (cases[i].expected == SMR_KILL_OUTCOME_FAILED ? 100 : 500) : 0;
+        const unsigned total = kills + cases[i].bonus;
+        CHECK(summary.outcome == cases[i].expected && summary.earned == kills && summary.time_bonus == cases[i].bonus);
+        CHECK(Amount(REQUISITION) == 10000 + total && saved_wallet == 10000 + total &&
+            wallet_writes == (total != 0));
+        Tick();
+        CHECK(Amount(REQUISITION) == 10000 + total && wallet_writes == (total != 0));
+    }
+
+    for (int invalid = 0; invalid < 9; ++invalid)
+    {
+        ResetExchange();
+        mission_time_rate = 100;
+        timer->timer_count = invalid == 1 ? 2 : 1;
+        timer->countdown_left = invalid == 3 ? NAN : invalid == 4 ? INFINITY : invalid == 8 ? -1 : 600;
+        timer->expired = invalid == 5 ? 2 : invalid == 7 ? 1 : 0;
+        Put32(director + 8, invalid == 2 ? 78 : 77);
+        PutPointer(MISSION_TIMER_CELL, invalid == 0 ? NULL : timer);
+        game_state = HF_STATE_MISSION;
+        MissionStart(&mod, NULL, NULL);
+        if (invalid == 6) pins_match = 0;
+        KillsTick(&mod);
+        pins_match = 1;
+        MissionEnd(&mod, NULL, NULL);
+        MissionOutcome("success");
+        game_state = HF_STATE_SHIP;
+        Tick();
+        SmrKillSummary summary;
+        SmrLastKillSummary(&summary);
+        CHECK(!summary.time_bonus && Amount(REQUISITION) == 10000 && !wallet_writes);
+    }
+
+    ResetExchange();
+    timer->timer_count = 1;
+    timer->countdown_left = 750;
+    timer->expired = 0;
+    Put32(director + 8, 77);
+    PutPointer(MISSION_TIMER_CELL, timer);
+    SetAmount(REQUISITION, 49990);
+    Tick();
+    wallet_writes = 0;
+    game_state = HF_STATE_MISSION;
+    MissionStart(&mod, NULL, NULL);
+    KillsTick(&mod);
+    EnemySpawned(&mod, &(HfSpawnEvent){.entity = 10, .resource = titan}, NULL);
+    Kill(10, local.peer);
+    MissionEnd(&mod, NULL, NULL);
+    MissionOutcome("success");
+    game_state = HF_STATE_SHIP;
+    Tick();
+    SmrKillSummary summary;
+    SmrLastKillSummary(&summary);
+    CHECK(summary.earned == 500 && summary.time_bonus == 1250 && Amount(REQUISITION) == 50000 &&
+        saved_wallet == 50000 && wallet_writes == 1);
+    Tick();
+    CHECK(Amount(REQUISITION) == 50000 && wallet_writes == 1);
+
+    ResetExchange();
+    timer->countdown_left = 60;
+    game_state = HF_STATE_MISSION;
+    MissionStart(&mod, NULL, NULL);
+    KillsTick(&mod);
+    MissionEnd(&mod, NULL, NULL);
+    MissionOutcome("success");
+    game_state = HF_STATE_SHIP;
+    Put32(manager + INVENTORY_STATUS, 0);
+    Tick();
+    CHECK(time_reward_due == 100 && !wallet_writes);
+    Put32(manager + INVENTORY_STATUS, 2);
+    Tick();
+    CHECK(!time_reward_due && Amount(REQUISITION) == 10100 && saved_wallet == 10100 && wallet_writes == 1);
+    Tick();
+    CHECK(Amount(REQUISITION) == 10100 && wallet_writes == 1);
+
+    kill_rewards_refused = 1;
+    telemetry_detour = NULL;
+    kill_rewards_ready = InitKillRewards(&mod, NULL);
+    CHECK(!kill_rewards_ready && telemetry_detour);
+    for (int failed = 0; failed < 2; ++failed)
+    {
+        ResetExchange();
+        mission_time_rate = 100;
+        timer->countdown_left = 60;
+        game_state = HF_STATE_MISSION;
+        MissionStart(&mod, NULL, NULL);
+        KillsTick(&mod);
+        MissionEnd(&mod, NULL, NULL);
+        MissionOutcome(failed ? "failed" : "success");
+        game_state = HF_STATE_SHIP;
+        Tick();
+        SmrLastKillSummary(&summary);
+        CHECK(summary.time_bonus == (failed ? 0u : 100u) && Amount(REQUISITION) == (failed ? 10000u : 10100u));
+    }
+    kill_rewards_refused = 0;
+    kill_rewards_ready = InitKillRewards(&mod, NULL);
+    CHECK(kill_rewards_ready);
+    PutPointer(MISSION_TIMER_CELL, NULL);
+    slot_mode = previous_mode;
+    session_role = previous_role;
+    free(timer);
+    mission_time_rate = fixture_mission_rate;
+    ResetExchange();
+    puts("PASS mission rewards: time, outcomes, invalid timers, caps, exactly-once payouts and independent kill config.");
+}
+
 static void TestInventoryLayouts(void)
 {
     CHECK(LayoutMatches(&api, (uintptr_t)image) && inventory_layout == &kOriginalInventory);
@@ -3576,6 +4079,18 @@ static void TestPublicConfig(void)
     CHECK(kLoadoutPrices[PRICE_COUNT].requisition == 600 && modded_enemies[0].value == 10);
     modded_enemy_count = 0;
     loadout_price_count = PRICE_COUNT;
+    fixture_mission_rate = 250;
+    SmrRequestConfigApply(&mod, "mission-rewards.json");
+    game_state = HF_STATE_MISSION;
+    Tick();
+    CHECK(mission_time_rate == 100);
+    game_state = HF_STATE_SHIP;
+    Tick();
+    CHECK(mission_time_rate == 250);
+    fixture_mission_rate = 100;
+    SmrRequestConfigApply(&mod, "mission-rewards.json");
+    Tick();
+    CHECK(mission_time_rate == 100);
     puts("PASS public config: validated overrides wait for a safe ship update and survive saved-file reloads");
 }
 
@@ -3618,11 +4133,13 @@ static void TestHostConfig(void)
     SmrSetHostConfigSharing(1);
     strcpy(local_config[CONFIG_PRICES], "123");
     strcpy(local_config[CONFIG_EXCHANGE], "25");
+    strcpy(local_config[CONFIG_MISSION], "250");
     RuleFrame();
     CHECK(fixture_rules[0].bytes && fixture_rules[1].bytes);
     const struct FixtureRuleRow valid_header = fixture_rules[0];
     strcpy(local_config[CONFIG_PRICES], "750");
     strcpy(local_config[CONFIG_EXCHANGE], "50");
+    strcpy(local_config[CONFIG_MISSION], "100");
 
     session_role = HF_SESSION_JOINER;
     game_state = HF_STATE_MISSION;
@@ -3635,10 +4152,11 @@ static void TestHostConfig(void)
     CHECK(exchange_points[COMMON_SAMPLES] == 50 && !SmrUsingHostConfig());
     fixture_rules[1] = data;
     RuleFrame();
-    CHECK(exchange_points[COMMON_SAMPLES] == 25 && kLoadoutPrices[0].requisition == 123 && SmrUsingHostConfig());
+    CHECK(exchange_points[COMMON_SAMPLES] == 25 && kLoadoutPrices[0].requisition == 123 &&
+        mission_time_rate == 250 && SmrUsingHostConfig());
     CHECK(!strcmp(local_config[CONFIG_EXCHANGE], "50"));
 
-    const char bad_rules[] = "999\0" "0\0" "{}\0" "{}\0" "{}\0" "{}\0" "{}";
+    const char bad_rules[] = "999\0" "0\0" "{}\0" "{}\0" "{}\0" "{}\0" "{}\0" "100";
     const uint64_t header[] = {sizeof bad_rules, RuleHash(bad_rules, sizeof bad_rules)};
     session_role = HF_SESSION_HOST;
     SetFixtureRule(&mod, SMR_RULES_KEY, header, sizeof header);
@@ -3654,7 +4172,8 @@ static void TestHostConfig(void)
     CHECK(!fixture_rules[0].bytes && !fixture_rules[1].bytes);
     session_role = HF_SESSION_JOINER;
     RuleFrame();
-    CHECK(exchange_points[COMMON_SAMPLES] == 50 && kLoadoutPrices[0].requisition == 750 && !SmrUsingHostConfig());
+    CHECK(exchange_points[COMMON_SAMPLES] == 50 && kLoadoutPrices[0].requisition == 750 &&
+        mission_time_rate == 100 && !SmrUsingHostConfig());
 
     fixture_rules[0] = valid_header;
     fixture_rules[1] = data;
@@ -4189,6 +4708,421 @@ static void TestRailcannon(int relocated)
         relocated ? "Complex Operations" : "original");
 }
 
+typedef struct GatlingFixtureEnemy {
+    GatlingDescriptor descriptor;
+    uint8_t settings[0x2C];
+    float position[3];
+    int alive, valid;
+} GatlingFixtureEnemy;
+static GatlingFixtureEnemy gatling_enemies[4];
+static GatlingDescriptor gatling_barrages[2];
+static uint32_t gatling_indices[4], gatling_index_count, gatling_spawn_entity;
+static float gatling_last_scatter, gatling_scatter_direction;
+static int gatling_write_fail_after, gatling_chained_change;
+
+static int GatlingFixtureWrite(uintptr_t at, const void* data, size_t size)
+{
+    if (!gatling_write_fail_after) return 1;
+    if (gatling_write_fail_after > 0) --gatling_write_fail_after;
+    memcpy((void*)at, data, size);
+    return 0;
+}
+
+static uint8_t* GatlingFixtureDescriptor(uint32_t entity)
+{
+    for (size_t i = 0; i < 2; ++i)
+        if (gatling_barrages[i].entity == entity) return (uint8_t*)&gatling_barrages[i];
+    for (size_t i = 0; i < 4; ++i)
+        if (gatling_enemies[i].descriptor.entity == entity) return (uint8_t*)&gatling_enemies[i].descriptor;
+    return NULL;
+}
+
+static void* GatlingFixtureHealth(void* descriptor)
+{
+    for (size_t i = 0; i < 4; ++i)
+        if (&gatling_enemies[i].descriptor == descriptor) return gatling_enemies[i].settings;
+    return NULL;
+}
+
+static uint8_t GatlingFixtureValid(void* unused, uint32_t entity, void* info)
+{
+    for (size_t i = 0; i < 4; ++i)
+        if (gatling_enemies[i].descriptor.entity == entity) return (uint8_t)gatling_enemies[i].valid;
+    return 0;
+}
+
+static uint8_t GatlingFixtureAlive(uint32_t unit)
+{
+    for (size_t i = 0; i < 4; ++i)
+        if (gatling_enemies[i].descriptor.unit == unit) return (uint8_t)gatling_enemies[i].alive;
+    return 0;
+}
+
+static const float* GatlingFixturePosition(uint32_t unit, int32_t node)
+{
+    CHECK(node == 0);
+    for (size_t i = 0; i < 4; ++i)
+        if (gatling_enemies[i].descriptor.unit == unit) return gatling_enemies[i].position;
+    return NULL;
+}
+
+static uint32_t GatlingFixtureSearch(uint32_t radius, uint32_t* indices, uint32_t capacity,
+    const float* center, float distance, uint32_t factions, uint32_t exclude, const void* cone)
+{
+    CHECK(radius == 35 && distance == 35 && capacity == GATLING_FACTION_LIMIT &&
+        !center[0] && !center[1] && !center[2] && factions == UINT32_C(0xFFFFFFDE) && !exclude && !cone);
+    memcpy(indices, gatling_indices, gatling_index_count * sizeof *indices);
+    return gatling_index_count;
+}
+
+static float* GatlingFixtureAim(void* barrage, float* out, uint32_t index, float scatter)
+{
+    uintptr_t records;
+    memcpy(&records, (uint8_t*)barrage + 0x58, sizeof records);
+    uint8_t* record = (uint8_t*)records + index * GATLING_RECORD_STRIDE;
+    float center[3];
+    uint64_t seed;
+    memcpy(center, record + GATLING_RECORD_AIM, sizeof center);
+    memcpy(&seed, record + 0x20, sizeof seed);
+    ++seed;
+    memcpy(record + 0x20, &seed, sizeof seed);
+    gatling_last_scatter = scatter;
+    out[0] = center[0] + gatling_scatter_direction * scatter * 0.5f;
+    out[1] = center[1] - gatling_scatter_direction * scatter * 0.25f;
+    out[2] = center[2];
+    if (gatling_chained_change)
+    {
+        const float changed[3] = {-7, -8, -9};
+        memcpy(record + GATLING_RECORD_AIM, changed, sizeof changed);
+    }
+    return out;
+}
+
+static uint64_t GatlingFixtureSpawn(void* native, uint32_t entity, uint64_t resource, const uint8_t* info,
+    uint64_t s5, uint64_t s6)
+{
+    return 73;
+}
+
+static uint64_t GatlingFixtureActivate(void* native, int32_t element, uint32_t thrower, const float* position,
+    void* record, uint32_t type, uint64_t s7, uint64_t s8, uint64_t s9, uint64_t s10)
+{
+    const uint8_t authority = 1;
+    CHECK(GatlingObserveSpawn(native, gatling_spawn_entity, kGatlingPayload, &authority, 0, 0) == 73);
+    return 91;
+}
+
+static void TestGatlingChaff(void)
+{
+    ResetExchange();
+    HfClock clock = {.now = 1000000};
+    fixture_clock = &clock;
+    const uint32_t type = HF_STRATAGEM_ORBITAL_GATLING_BARRAGE, local_thrower = 0x101;
+    uint8_t engine[0x20] = {0}, scene[0x728] = {0}, players[0xA50] = {0}, player[12] = {0};
+    uint8_t barrage[0x60] = {0}, records[2 * GATLING_RECORD_STRIDE] = {0};
+    uint8_t* factions = calloc(1, GATLING_FACTION_ENTRIES + 4 * 8);
+    CHECK(factions);
+    uintptr_t ptr = (uintptr_t)scene;
+    memcpy(engine + 0x18, &ptr, sizeof ptr);
+    ptr = (uintptr_t)GatlingFixturePosition;
+    memcpy(scene + 0x88, &ptr, sizeof ptr);
+    ptr = (uintptr_t)GatlingFixtureAlive;
+    memcpy(scene + 0x720, &ptr, sizeof ptr);
+    PutPointer(GATLING_ENGINE_API, engine);
+    PutPointer(GATLING_FACTIONS, factions);
+    uint64_t payload = kGatlingPayload;
+    HfStratagemSettings row = {.type = type, .delivery = DELIVERY_BARRAGE,
+        .payload = (uintptr_t)&payload, .payload_count = 1};
+    Put32(image + EXTRA_TABLE_LEA + 3, (uint32_t)(0x5000 - (EXTRA_TABLE_LEA + 7)));
+    PutPointer(0x5000 + type * sizeof(uintptr_t), &row);
+    SetPlayerSignatures(0);
+    Put32(players + offsetof(HfPlayerManager, count), 1);
+    SetFollowupPlayer(players, 0x2C8, 0, local.peer, player, local_thrower, 7);
+    const uintptr_t previous_players = slot_players;
+    slot_players = (uintptr_t)players;
+    gatling_mod = &mod;
+    gatling_aim = GatlingFixtureAim;
+    gatling_search = GatlingFixtureSearch;
+    gatling_descriptor = GatlingFixtureDescriptor;
+    gatling_valid_target = GatlingFixtureValid;
+    gatling_health_settings = GatlingFixtureHealth;
+    gatling_alive = GatlingFixtureAlive;
+    gatling_position = GatlingFixturePosition;
+    gatling_activate = GatlingFixtureActivate;
+    gatling_spawn = GatlingFixtureSpawn;
+    int (*previous_write)(uintptr_t, const void*, size_t) = api.write;
+    api.write = GatlingFixtureWrite;
+    gatling_write_fail_after = -1;
+    gatling_scatter_direction = 1;
+    gatling_chained_change = 0;
+    gatling_listening = 0;
+    access[PriceIndex("Orbital Gatling Barrage")] = 1;
+    Pick(HF_ITEM_AR23_LIBERATOR, type);
+    Tick();
+    OpenCheckout();
+    SmrSavedStratagemPick pick = {type, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF};
+    SmrSavedUpgrades saved = {.stratagems = &pick, .stratagem_count = 1};
+    unsigned skipped, gear, price[CURRENCY_COUNT];
+    int pending;
+    CHECK(!SmrStratagems().gatling_chaff_available &&
+        !SmrSelectStratagem(&mod, type, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF));
+    CHECK(SmrApplyUpgradeLoadout(&mod, &saved, &skipped) && skipped == 1);
+    gatling_listening = 1;
+    fixture_clock = NULL;
+    Tick();
+    CHECK(!SmrStratagems().gatling_chaff_available);
+    fixture_clock = &clock;
+    Tick();
+    CHECK(SmrStratagems().gatling_chaff_available &&
+        SmrSelectStratagem(&mod, type, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF));
+    CHECK(SmrCheckout(&gear, price, &pending) == SMR_CHECKOUT_PURCHASE &&
+        !gear && !pending && price[SUPER_SAMPLES] == 5);
+    gatling_listening = 0;
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(!wallet_writes && Amount(kCurrencies[SUPER_SAMPLES].id) == 50 && !StratagemPicksAny(&stratagem_purchased));
+    gatling_listening = 1;
+    Tick();
+    unavailable_field = &kCooldown;
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(!wallet_writes && Amount(kCurrencies[SUPER_SAMPLES].id) == 50 && !StratagemPicksAny(&stratagem_purchased));
+    unavailable_field = NULL;
+    Tick();
+    const SmrStratagemStatus status = SmrStratagems();
+    const float default_speed = (float)SmrStratagemEffectValue(&stratagem_tuning, status.rows[0].config_index,
+        SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_TRACKING_SPEED);
+    CHECK(default_speed == 20 && SmrStratagemEffectValue(&stratagem_tuning, status.rows[0].config_index,
+        SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_COOLDOWN) == 20);
+    SmrStratagemOverrides* chaff = &stratagem_tuning.effects[status.rows[0].config_index][SMR_STRAT_GATLING_CHAFF];
+    *chaff = (SmrStratagemOverrides){.values = {[SMR_STRAT_VALUE_TRACKING_SPEED] = 10},
+        .set = 1u << SMR_STRAT_VALUE_TRACKING_SPEED};
+    CHECK(BuyCheckout());
+    Tick();
+    CHECK(SmrCheckoutComplete() && Amount(kCurrencies[SUPER_SAMPLES].id) == 45);
+
+    gatling_barrages[0] = (GatlingDescriptor){.resource = kGatlingPayload, .entity = 4001, .network = 0x7FFF, .flags = 1};
+    gatling_barrages[1] = (GatlingDescriptor){.resource = kGatlingPayload, .entity = 4002, .network = 0x7FFF, .flags = 1};
+    uintptr_t descriptor_addresses[] = {(uintptr_t)&gatling_barrages[0], (uintptr_t)&gatling_barrages[1]};
+    Put32(barrage + 0x20, 2);
+    ptr = (uintptr_t)descriptor_addresses; memcpy(barrage + 0x48, &ptr, sizeof ptr);
+    ptr = (uintptr_t)records; memcpy(barrage + 0x58, &ptr, sizeof ptr);
+    const float native_center[3] = {100, 200, 300};
+    memcpy(records + GATLING_RECORD_AIM, native_center, sizeof native_center);
+    memcpy(records + GATLING_RECORD_STRIDE + GATLING_RECORD_AIM, native_center, sizeof native_center);
+    const uint32_t sizes[] = {2, 0, 0, 1};
+    const float distances[] = {3, 35, 36, 2};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        gatling_enemies[i] = (GatlingFixtureEnemy){
+            .descriptor = {.resource = kEnemies[0].resource, .entity = (uint32_t)(5000 + i), .unit = (uint32_t)(6000 + i)},
+            .position = {distances[i], 0, 0}, .alive = 1, .valid = 1};
+        Put32(gatling_enemies[i].settings + 0x28, sizes[i]);
+        Put32(factions + GATLING_FACTION_ENTRIES + i * 8, gatling_enemies[i].descriptor.entity);
+        Put32(factions + GATLING_FACTION_ENTRIES + i * 8 + 4, 2);
+        gatling_indices[i] = (uint32_t)i;
+    }
+    gatling_enemies[1].position[0] = 0;
+    gatling_enemies[1].position[1] = 21;
+    gatling_enemies[1].position[2] = 28;
+    gatling_index_count = 4;
+    const HfStateEvent prepare = {.from = HF_STATE_SHIP, .to = HF_STATE_PREPARE_MISSION};
+    game_state = HF_STATE_PREPARE_MISSION;
+    UpgradeStateChanged(&mod, &prepare, NULL);
+    CHECK(!GatlingEnabled() && gatling_cooldown == 50);
+    game_state = HF_STATE_MISSION;
+    MissionStart(&mod, NULL, NULL);
+    CHECK(GatlingEnabled() && gatling_radius == 35 && gatling_speed == 10 && fabs(gatling_cooldown - 60) < 0.0001);
+    const float beacon[3] = {0, 0, 0};
+    float tracked_beacon[3], radius, out[3];
+    gatling_spawn_entity = gatling_barrages[0].entity;
+    CHECK(GatlingObserveActivation(manager, 0, 0x202, beacon, &row, type, 0, 0, 0, 0) == 91 &&
+        !GatlingTracked(gatling_barrages[0].entity, 0x7FFF, tracked_beacon, &radius));
+    CHECK(GatlingObserveActivation(manager, 0, local_thrower, beacon, &row, type, 0, 0, 0, 0) == 91 &&
+        GatlingTracked(gatling_barrages[0].entity, 0x7FFF, tracked_beacon, &radius));
+    gatling_spawn_entity = gatling_barrages[1].entity;
+    CHECK(GatlingObserveActivation(manager, 0, local_thrower, beacon, &row,
+        HF_STRATAGEM_ORBITAL_PRECISION_STRIKE, 0, 0, 0, 0) == 91 &&
+        !GatlingTracked(gatling_barrages[1].entity, 0x7FFF, tracked_beacon, &radius));
+    CHECK(GatlingAim(barrage, out, 1, 7) == out && out[0] == 103.5f && gatling_last_scatter == 7);
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 3.5f && out[1] == 19.25f && out[2] == 28 &&
+        gatling_last_scatter == 7);
+    CHECK(!memcmp(records + GATLING_RECORD_AIM, native_center, sizeof native_center));
+    gatling_scatter_direction = -1;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == -3.5f && out[1] == 22.75f && out[2] == 28);
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 0 && out[1] == 21 && out[2] == 28 &&
+        gatling_last_scatter == 0 && !memcmp(records + GATLING_RECORD_AIM, native_center, sizeof native_center));
+    uint64_t seed;
+    memcpy(&seed, records + 0x20, sizeof seed);
+    CHECK(seed == 3);
+    gatling_scatter_direction = 1;
+    gatling_enemies[1].position[0] = 35.01f;
+    gatling_enemies[1].position[1] = gatling_enemies[1].position[2] = 0;
+    clock.now += 6000000;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 5.5f && gatling_last_scatter == 7);
+    gatling_enemies[3].valid = 0;
+    clock.now += 6000000;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 6.5f);
+    gatling_enemies[1].position[0] = 20;
+    gatling_enemies[2].position[0] = 1;
+    clock.now += 6000000;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 4.5f);
+    gatling_enemies[1].alive = gatling_enemies[2].alive = gatling_enemies[0].valid = 0;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 103.5f && gatling_last_scatter == 7);
+    gatling_enemies[0].valid = 1;
+    Put32(factions + GATLING_FACTION_ENTRIES + 4, 1);
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 103.5f && gatling_last_scatter == 7);
+    Put32(factions + GATLING_FACTION_ENTRIES + 4, 2);
+    gatling_enemies[0].descriptor.resource = UINT64_C(0xDEADBEEF);
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 103.5f && gatling_last_scatter == 7);
+    gatling_enemies[0].descriptor.resource = kEnemies[0].resource;
+    gatling_indices[0] = GATLING_FACTION_LIMIT;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 103.5f && gatling_last_scatter == 7);
+    gatling_indices[0] = 0;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 3);
+    gatling_enemies[0].position[0] = 23;
+    clock.now += 500000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 8);
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 11.5f && gatling_last_scatter == 7);
+    CHECK(GatlingObserveActivation(manager, 0, local_thrower, beacon, &row, type, 0, 0, 0, 0) == 91 &&
+        GatlingTracked(gatling_barrages[1].entity, 0x7FFF, tracked_beacon, &radius));
+    CHECK(GatlingAim(barrage, out, 1, 0) == out && out[0] == 23);
+    clock.now += 500000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 13);
+    CHECK(GatlingAim(barrage, out, 1, 0) == out && out[0] == 23);
+    clock.now += 2000000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 23);
+    gatling_enemies[3].valid = 1;
+    gatling_enemies[3].position[0] = 3;
+    clock.now += 500000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 18);
+    gatling_enemies[3].position[0] = 5;
+    clock.now += 500000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 13);
+    gatling_enemies[3].valid = 0;
+    clock.now += 500000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 18);
+    gatling_enemies[0].valid = 0;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 100);
+    gatling_enemies[0].valid = 1;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 23);
+    gatling_enemies[0].position[0] = 20;
+    gatling_enemies[0].position[1] = 4;
+    clock.now += 250000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 21.5f && out[1] == 2);
+    clock.now += 250000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 20 && out[1] == 4);
+    gatling_enemies[0].position[0] = 23;
+    gatling_enemies[0].position[1] = 0;
+    clock.now += 500000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 23 && out[1] == 0);
+    fixture_clock = NULL;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 100);
+    fixture_clock = &clock;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 23);
+    unreadable_at = (uintptr_t)&clock.now;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 100);
+    unreadable_at = 0;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 23);
+    clock.now = 1;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 100);
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 23);
+    StartGatling(35, default_speed);
+    gatling_spawn_entity = gatling_barrages[0].entity;
+    CHECK(GatlingObserveActivation(manager, 0, local_thrower, beacon, &row, type, 0, 0, 0, 0) == 91);
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 23);
+    gatling_enemies[0].position[0] = 3;
+    clock.now += 250000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 18);
+    clock.now += 750000;
+    CHECK(GatlingAim(barrage, out, 0, 0) == out && out[0] == 3);
+    gatling_write_fail_after = 0;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 103.5f &&
+        !memcmp(records + GATLING_RECORD_AIM, native_center, sizeof native_center));
+    gatling_write_fail_after = -1;
+    gatling_chained_change = 1;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 6.5f);
+    const float chained_center[3] = {-7, -8, -9};
+    CHECK(!memcmp(records + GATLING_RECORD_AIM, chained_center, sizeof chained_center));
+    gatling_chained_change = 0;
+    memcpy(records + GATLING_RECORD_AIM, native_center, sizeof native_center);
+    InterlockedExchange(&gatling_aim_busy, 1);
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 103.5f);
+    InterlockedExchange(&gatling_aim_busy, 0);
+    gatling_write_fail_after = 1;
+    CHECK(GatlingAim(barrage, out, 0, 7) == out && out[0] == 6.5f && !GatlingEnabled());
+    gatling_write_fail_after = -1;
+    memcpy(records + GATLING_RECORD_AIM, native_center, sizeof native_center);
+    const uint8_t authority = 1;
+    CHECK(GatlingObserveSpawn(manager, gatling_barrages[0].entity, kGatlingPayload, &authority, 0, 0) == 73 &&
+        !GatlingTracked(gatling_barrages[0].entity, 0x7FFF, tracked_beacon, &radius));
+    MissionEnd(&mod, NULL, NULL);
+    CHECK(!GatlingEnabled() && !StratagemPicksAny(&stratagem_purchased) && gatling_cooldown == 50 &&
+        GatlingAim(barrage, out, 0, 7) == out && out[0] == 103.5f && gatling_last_scatter == 7);
+    for (int late = 0; late < 2; ++late)
+    {
+        ResetExchange();
+        const uint32_t precision = HF_STRATAGEM_ORBITAL_PRECISION_STRIKE;
+        access[PriceIndex("Orbital Gatling Barrage")] = access[PriceIndex("Orbital Precision Strike")] = 1;
+        Pick(HF_ITEM_AR23_LIBERATOR, type);
+        unsigned char* loadout = history + LOADOUT;
+        Put32(loadout + STRATAGEM_COUNT, 2);
+        Put32(loadout + STRATAGEM_SLOTS + STRATAGEM_STRIDE, precision);
+        Tick();
+        OpenCheckout();
+        CHECK(SmrSelectUpgrade(&mod, SMR_UPGRADE_ORBITAL, 0));
+        CHECK(SmrSelectStratagem(&mod, type, SMR_TIER_ELITE, SMR_STRAT_GATLING_COOLDOWN));
+        CHECK(SmrSelectStratagem(&mod, type, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF));
+        *chaff = (SmrStratagemOverrides){.values = {[SMR_STRAT_VALUE_COOLDOWN] = late ? 40 : 20},
+            .set = 1u << SMR_STRAT_VALUE_COOLDOWN};
+        CHECK(BuyCheckout());
+        Tick();
+        CHECK(SmrCheckoutComplete());
+        if (late) refused_type = precision;
+        game_state = HF_STATE_PREPARE_MISSION;
+        UpgradeStateChanged(&mod, &prepare, NULL);
+        CHECK(fabs(gatling_cooldown - (late ? 25 : 8.5)) < 0.0001 && !GatlingEnabled());
+        game_state = HF_STATE_MISSION;
+        if (!late)
+        {
+            refused_type = type;
+            refused_field = &kCooldown;
+        }
+        MissionStart(&mod, NULL, NULL);
+        if (!late)
+        {
+            CHECK(!GatlingEnabled() && fabs(gatling_cooldown - 8.5) < 0.0001 &&
+                stratagem_purchased.rows[status.rows[0].config_index][SMR_TIER_SUPER] == SMR_STRAT_GATLING_CHAFF);
+            refused_type = 0;
+            refused_field = NULL;
+            const uint32_t equipped[] = {type, precision};
+            ApplyStratagems(&mod, (uintptr_t)loadout, equipped, 2, 0, 0);
+        }
+        CHECK(GatlingEnabled() && fabs(gatling_cooldown - (late ? 35 : 10.2)) < 0.0001);
+        if (late)
+        {
+            ApplyUpgrade(&mod, (uintptr_t)loadout, 0);
+            CHECK(!upgraded_count && fabs(gatling_cooldown - 35) < 0.0001);
+            refused_type = 0;
+            ApplyUpgrade(&mod, (uintptr_t)loadout, 0);
+            CHECK(upgraded_count && fabs(gatling_cooldown - 11.9) < 0.0001);
+        }
+        MissionEnd(&mod, NULL, NULL);
+        CHECK(!GatlingEnabled() && !StratagemPicksAny(&stratagem_purchased) && gatling_cooldown == 50);
+    }
+    *chaff = (SmrStratagemOverrides){0};
+    gatling_listening = 0;
+    fixture_clock = NULL;
+    api.write = previous_write;
+    slot_players = previous_players;
+    PutPointer(0x5000 + type * sizeof(uintptr_t), NULL);
+    PutPointer(GATLING_ENGINE_API, NULL);
+    PutPointer(GATLING_FACTIONS, NULL);
+    free(factions);
+    ResetExchange();
+    puts("PASS Gatling Chaff: purchase, cooldown stacking, targeting, timed tracking, scatter, fallback and cleanup.");
+}
+
 static void TestPickerTint(uint32_t priced_key, size_t price, size_t alternate_price, uint32_t machine_gun_key,
     uint32_t hellbomb_key, uint32_t mission_hellbomb_key)
 {
@@ -4573,6 +5507,11 @@ int main(int argc, char** argv)
         TestKillRewards();
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--mission-rewards"))
+    {
+        TestMissionRewards();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--public-api"))
     {
         TestPublicConfig();
@@ -4589,6 +5528,8 @@ int main(int argc, char** argv)
         TestStratagems();
         TestGatlingUpgrades();
         TestSteadySpread();
+        TestGatlingChaff();
+        TestJumpPackUpgrades();
         TestExosuitUpgrades();
         TestEagleApproach();
         TestEagleCheckout(HF_STRATAGEM_EAGLE_AIRSTRIKE);
@@ -4597,9 +5538,19 @@ int main(int argc, char** argv)
         TestRailcannon(1);
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--gatling-chaff"))
+    {
+        TestGatlingChaff();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--equipment"))
     {
         TestEquipment();
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--upgrade-loadouts"))
+    {
+        TestUpgradeLoadouts();
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--extra-slot"))
@@ -4625,9 +5576,12 @@ int main(int argc, char** argv)
     TestHelldiverAmmo();
     TestHelldiver();
     TestEquipment();
+    TestUpgradeLoadouts();
     TestStratagems();
     TestGatlingUpgrades();
     TestSteadySpread();
+    TestGatlingChaff();
+    TestJumpPackUpgrades();
     TestExosuitUpgrades();
     TestEagleApproach();
     TestEagleCheckout(HF_STRATAGEM_EAGLE_AIRSTRIKE);
@@ -4637,6 +5591,7 @@ int main(int argc, char** argv)
     TestExtraSlot();
     TestExchanges();
     TestKillRewards();
+    TestMissionRewards();
     TestLoadoutRefresh();
     CHECK(Amount(REQUISITION) == 5000 && !access[0] && !access[silo]);
     SmrLoadoutQuote quote;

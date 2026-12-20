@@ -33,6 +33,9 @@ struct HfMod { const HfApi* api; };
 static HfMod g_mod;
 static HfApi g_api;
 static HfEventCallback g_ready;
+static struct { HfMod mod; const char* id; HMODULE module; } g_menuMods[3];
+static struct { HfMod* mod; HfEventCallback callback; void* user; } g_menuReady[16];
+static unsigned g_menuModCount, g_menuReadyCount, g_menuHosts, g_menuSections, g_menuDrawFailures;
 static int g_drawing, g_hooked, g_lives, g_presetImports;
 static void* g_drawnQueue; /* the queue the editor says it draws on (D3D12) */
 static int g_again; /* times the editor got in front of an overlay that hooked over it */
@@ -155,6 +158,8 @@ static void Log(HfMod*, const char* format, ...)
     vsnprintf(line, sizeof line, format, arguments);
     va_end(arguments);
     printf("  mod: %s\n", line);
+    if (sscanf(line, "Shared menu: hosting %u mod section(s).", &g_menuSections) == 1) g_menuHosts++;
+    if (strstr(line, "uses an incompatible ImGui layout or could not draw")) g_menuDrawFailures++;
     if (strncmp(line, "Purchase saved:", sizeof("Purchase saved:") - 1) == 0) g_testPurchases++;
     if (strstr(line, "drawing on the game's queue") || strstr(line, "drawing with Direct3D 11")) g_drawing = 1;
     if (const char* at = strstr(line, "drawing on the game's queue ")) sscanf(at + strlen("drawing on the game's queue "), "%p", &g_drawnQueue);
@@ -184,9 +189,29 @@ static int UnavailableRead(uintptr_t, void*, size_t) { return 1; }
 static int UnavailableWrite(uintptr_t, const void*, size_t) { return 1; }
 static int OnGameThread(HfMod*, HfTickCallback, void*) { return 1; }
 static uint32_t AddShopToken(HfMod*, const HfWeapon*) { return 0x12345678u; }
+static uint64_t AddJammerEntity(HfMod*, const HfEntity*) { return 1; }
+static int SetField(HfMod*, HfRef, const HfField*, const HfValue*) { return 0; }
+static int SetPassives(HfMod*, uint32_t, uint32_t) { return 1; }
+static int GetPassives(HfMod*, HfPassives*) { return 0; }
+static int SetStat(HfMod*, const HfStat*, const HfValue*, uint32_t) { return HF_APPLIES_NOW; }
+static int LoadPackage(HfMod*, uint64_t) { return HF_PACKAGE_LOADING; }
 static const char* ShopLogs(HfMod*) { return "."; }
 static const char* ModFolder(HfMod*) { return g_folder; }
-static int On(HfMod* mod, HfEvent event, HfEventCallback callback, void* user) { if (event == HF_EVENT_ENTITIES_READY) g_ready = callback; return 0; }
+static bool g_entitiesReady;
+static int On(HfMod* mod, HfEvent event, HfEventCallback callback, void* user)
+{
+    if (event == HF_EVENT_ENTITIES_READY)
+    {
+        g_ready = callback;
+        if (g_entitiesReady) callback(mod, event, user);
+        else if (g_menuModCount)
+        {
+            if (g_menuReadyCount >= sizeof g_menuReady / sizeof g_menuReady[0]) return 1;
+            g_menuReady[g_menuReadyCount++] = {mod, callback, user};
+        }
+    }
+    return 0;
+}
 /* the originals the editor got, by target (the test's "overlay" calls past the editor with them) */
 static struct { uintptr_t target; void** original; } g_hooks[64];
 static int g_hookCount;
@@ -274,6 +299,12 @@ static int GetLive(HfMod*, HfRef, const HfField* field, HfLiveValue* out)
 /* SDK 10, mods: two HellForge mods and a Lua mod */
 static int Mods(HfMod*, uint32_t index, HfModInfo* out)
 {
+    if (g_menuModCount)
+    {
+        if (index >= g_menuModCount) return 0;
+        *out = {sizeof(HfModInfo), HF_MOD_CODE, g_menuMods[index].id, "", "", 1};
+        return 1;
+    }
     static const HfModInfo list[] = {
         {sizeof(HfModInfo), HF_MOD_CODE, "skyeshade.vanilla-plus", "", "", 1},
         {sizeof(HfModInfo), HF_MOD_STATS, "skyeshade.hell-forge", "", "", 1},
@@ -389,19 +420,31 @@ static void* Record(HfMod*, HfRef, const char*, uint32_t, uint32_t size) /* a Li
     return size == sizeof weapon ? &weapon : NULL;
 }
 
+static const char* MenuModId(const char* path)
+{
+    const char* name = strrchr(path, '\\');
+    name = name ? name + 1 : path;
+    if (_stricmp(name, "spend_my_resources.dll") == 0) return "jedsdead.spend-my-resources";
+    if (_stricmp(name, "unbalance_pass.dll") == 0) return "jedsdead.unbalance-pass";
+    if (_stricmp(name, "jammer_overhaul.dll") == 0) return "jedsdead.jammer-overhaul";
+    return NULL;
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) { puts("usage: overlay_test.exe <hellforge_editor.dll> [<screenshot.bmp> [<editor folder>]]"); return 2; }
     SetProcessDPIAware(); /* the screenshot in real pixels, not a scaled copy */
     MH_Initialize();
     const bool shop = getenv("HELLFORGE_OVERLAY_TEST_SHOP") != NULL;
+    const bool shared = getenv("HELLFORGE_OVERLAY_TEST_SHARED") != NULL;
+    const bool f10 = getenv("HELLFORGE_OVERLAY_TEST_F10") != NULL;
     g_api.version = HF_MOD_SDK_VERSION; g_api.size = sizeof g_api;
     g_api.log = Log; g_api.build_id = Build; g_api.on = On; g_api.hook = Hook; g_api.set_live = SetLive; g_api.record = Record; g_api.mod_folder = ModFolder;
     g_api.get_live = GetLive;
     g_api.last_log = LastLog; g_api.logs_folder = LogsFolder; g_api.get_stat = GetStat; g_api.session = Session; g_api.stats_source = StatsSource;
     g_api.content = Content;
     g_api.component_record = ComponentRecord;
-    if (shop)
+    if (shop || shared)
     {
         g_api.subscribe = Subscribe;
         g_api.game_state = ShopState;
@@ -413,6 +456,15 @@ int main(int argc, char** argv)
         g_api.on_game_thread = OnGameThread;
         g_api.add_weapon = AddShopToken;
         g_api.logs_folder = ShopLogs;
+        if (shared)
+        {
+            g_api.add_entity = AddJammerEntity;
+            g_api.set_field = SetField;
+            g_api.set_passives = SetPassives;
+            g_api.get_passives = GetPassives;
+            g_api.set_stat = SetStat;
+            g_api.load_package = LoadPackage;
+        }
     }
     g_extraWeapons = getenv("HELLFORGE_EDITOR_TEST_WEAPONS") ? (uint32_t)atoi(getenv("HELLFORGE_EDITOR_TEST_WEAPONS")) : 0;
     if (g_extraWeapons > 512) g_extraWeapons = 512;
@@ -504,7 +556,7 @@ int main(int argc, char** argv)
     }
     g_mod.api = &g_api;
 
-    WNDCLASSEXW type = {sizeof type, 0, shop ? TestWindowProc : DefWindowProcW, 0, 0, GetModuleHandleW(NULL), NULL, LoadCursor(NULL, IDC_ARROW), NULL, NULL, L"OverlayTest", NULL};
+    WNDCLASSEXW type = {sizeof type, 0, (shop || shared) ? TestWindowProc : DefWindowProcW, 0, 0, GetModuleHandleW(NULL), NULL, LoadCursor(NULL, IDC_ARROW), NULL, NULL, L"OverlayTest", NULL};
     RegisterClassExW(&type);
     HWND window = CreateWindowExW(WS_EX_TOPMOST, type.lpszClassName, L"HellForge overlay test", WS_POPUP | WS_VISIBLE, 0, 0, 1280, 720, NULL, NULL, type.hInstance, NULL);
     ID3D12Device* device = NULL; ID3D12CommandQueue* queue = NULL; IDXGIFactory2* factory; IDXGISwapChain1* chain1; IDXGISwapChain3* chain;
@@ -532,12 +584,43 @@ int main(int argc, char** argv)
     void* present1Code = (*(void***)chain)[22];
     uint8_t presentBefore[8]; /* Present's first bytes as they are before the editor */
     memcpy(presentBefore, presentCode, 8);
-    HMODULE editor = LoadLibraryA(argv[1]);
-    if (!editor) { printf("FAIL cannot load %s (Windows error %lu)\n", argv[1], GetLastError()); return 1; }
     typedef int (*Init)(const HfApi*, HfMod*);
-    Init init = (Init)(void*)GetProcAddress(editor, "hellforge_mod_init");
-    if (!init || init(&g_api, &g_mod) != 0 || !g_ready) { puts("FAIL the editor did not initialize"); return 1; }
-    g_ready(&g_mod, HF_EVENT_ENTITIES_READY, NULL);
+    const char* extra1 = getenv("HELLFORGE_OVERLAY_TEST_EXTRA1");
+    const char* extra2 = getenv("HELLFORGE_OVERLAY_TEST_EXTRA2");
+    if (extra1 || extra2)
+    {
+        if (!shared || !extra1) { puts("FAIL extra mod DLLs require shared mode and EXTRA1"); return 1; }
+        const char* paths[] = {argv[1], extra1, extra2};
+        for (const char* path : paths)
+        {
+            if (!path) continue;
+            const char* id = MenuModId(path);
+            HMODULE module = LoadLibraryA(path);
+            if (!id || !module) { printf("FAIL cannot load a menu provider from %s (Windows error %lu)\n", path, GetLastError()); return 1; }
+            g_menuMods[g_menuModCount++] = {{&g_api}, id, module};
+        }
+        for (unsigned i = 0; i < g_menuModCount; ++i)
+        {
+            Init init = (Init)(void*)GetProcAddress(g_menuMods[i].module, "hellforge_mod_init");
+            if (!init || init(&g_api, &g_menuMods[i].mod) != 0)
+            { printf("FAIL %s did not initialize\n", g_menuMods[i].id); return 1; }
+        }
+        if (!g_menuReadyCount) { puts("FAIL no menu startup callbacks"); return 1; }
+        g_entitiesReady = true;
+        for (unsigned i = 0; i < g_menuReadyCount; ++i)
+            g_menuReady[i].callback(g_menuReady[i].mod, HF_EVENT_ENTITIES_READY, g_menuReady[i].user);
+        if (g_menuHosts != 1 || g_menuSections != g_menuModCount)
+        { printf("FAIL shared menu elected %u hosts for %u of %u sections\n", g_menuHosts, g_menuSections, g_menuModCount); return 1; }
+    }
+    else
+    {
+        HMODULE editor = LoadLibraryA(argv[1]);
+        if (!editor) { printf("FAIL cannot load %s (Windows error %lu)\n", argv[1], GetLastError()); return 1; }
+        Init init = (Init)(void*)GetProcAddress(editor, "hellforge_mod_init");
+        if (!init || init(&g_api, &g_mod) != 0 || !g_ready) { puts("FAIL the editor did not initialize"); return 1; }
+        g_entitiesReady = true;
+        g_ready(&g_mod, HF_EVENT_ENTITIES_READY, NULL);
+    }
     if (catalogued)
     {
         printf("  mod stratagem: page %s, its saved cooldown sent to its own row %d time(s)\n", g_modPage ? "made" : "NOT made", g_modApplied);
@@ -621,6 +704,46 @@ int main(int argc, char** argv)
                 UINT bytes = sizeof packets;
                 if (!g_testRawInput || g_testRawInput(packets, &bytes, sizeof(RAWINPUTHEADER)) != 0)
                 { puts("FAIL raw input from a click that began in the shop reached the game"); failures++; }
+            }
+        }
+        else if (shared)
+        {
+            if (frame == 10 || frame == 40)
+            {
+                if (f10)
+                {
+                    SendMessageW(window, WM_SYSKEYDOWN, VK_F10, 0);
+                    SendMessageW(window, WM_SYSKEYUP, VK_F10, 0xC0000000);
+                }
+                else Key(window, VK_F2);
+            }
+            if (g_menuModCount)
+            {
+                bool hasShop = false, hasBalance = false, hasJammer = false;
+                for (unsigned i = 0; i < g_menuModCount; ++i)
+                {
+                    if (strcmp(g_menuMods[i].id, "jedsdead.spend-my-resources") == 0) hasShop = true;
+                    if (strcmp(g_menuMods[i].id, "jedsdead.unbalance-pass") == 0) hasBalance = true;
+                    if (strcmp(g_menuMods[i].id, "jedsdead.jammer-overhaul") == 0) hasJammer = true;
+                }
+                const LPARAM settings = MAKELPARAM(640, hasShop ? 442 : 306);
+                if (frame == 19) SendMessageW(window, WM_MOUSEMOVE, 0, settings);
+                if (frame == 20) SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, settings);
+                if (frame == 21) SendMessageW(window, WM_LBUTTONUP, 0, settings);
+                if (hasShop && hasBalance)
+                {
+                    const LPARAM balance = MAKELPARAM(180, 625);
+                    if (frame == 24) SendMessageW(window, WM_MOUSEMOVE, 0, balance);
+                    if (frame == 25) SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, balance);
+                    if (frame == 26) SendMessageW(window, WM_LBUTTONUP, 0, balance);
+                }
+                if (hasJammer)
+                {
+                    const LPARAM jammer = MAKELPARAM(180, hasShop ? (hasBalance ? 665 : 625) : (hasBalance ? 235 : 195));
+                    if (frame == 31) SendMessageW(window, WM_MOUSEMOVE, 0, jammer);
+                    if (frame == 32) SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, jammer);
+                    if (frame == 33) SendMessageW(window, WM_LBUTTONUP, 0, jammer);
+                }
             }
         }
         else
@@ -777,6 +900,35 @@ int main(int argc, char** argv)
                 if (g_testPurchases != 0)
                 { printf("FAIL shop purchased without a game inventory: %d purchases\n", g_testPurchases); failures++; }
                 printf("%s shop overlay: %s\n", failures ? "FAIL" : "PASS", d3d11 ? "D3D11" : "D3D12");
+                return failures != 0;
+            }
+            continue;
+        }
+        if (shared)
+        {
+            if (g_menuModCount && frame == 30)
+            {
+                const char* settingsShot = getenv("HELLFORGE_OVERLAY_TEST_SETTINGS_SCREENSHOT");
+                if (settingsShot) Screenshot(settingsShot, width, height, NULL);
+            }
+            if (g_menuModCount && frame == 37)
+            {
+                const char* settingsShot = getenv("HELLFORGE_OVERLAY_TEST_SETTINGS_SCREENSHOT2");
+                if (settingsShot) Screenshot(settingsShot, width, height, NULL);
+            }
+            if (frame == 16 || frame == 45)
+            {
+                RECT center = {500, 330, 750, 390};
+                const bool open = frame == 16;
+                int drawn = Screenshot(open && argc > 2 ? argv[2] : NULL, width, height, &center);
+                if (open ? drawn < 1000 : drawn > 100)
+                { printf("FAIL shared menu at frame %d: %d changed pixels\n", frame, drawn); failures++; }
+            }
+            if (frame == 45)
+            {
+                if (g_menuDrawFailures) { puts("FAIL a shared settings provider could not draw"); failures++; }
+                printf("%s shared menu overlay: %s (%s)\n", failures ? "FAIL" : "PASS",
+                    d3d11 ? "D3D11" : "D3D12", f10 ? "F10" : "F2");
                 return failures != 0;
             }
             continue;

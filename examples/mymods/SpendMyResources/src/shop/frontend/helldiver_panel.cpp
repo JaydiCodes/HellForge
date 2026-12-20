@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../text/loadouts.h"
 #include "../../text/upgrades.h"
 
 namespace editorapp
@@ -80,6 +81,7 @@ static SmrHelldiverPerk HelldiverPicker(const SmrHelldiverStatus& status, bool p
 {
     SmrHelldiverPerk preview = helldiverSelection;
     SmrHelldiverPerk hovered = SMR_PERK_NONE;
+    const bool previewOnly = BrowsingUpgrades() && !UpgradeDraftEditable();
     const ImGuiStyle& style = ImGui::GetStyle();
     const float labelWidth = ImGui::CalcTextSize(SMR_TEXT_TIER_SUPER).x + style.ItemSpacing.x * 2;
     if (!ImGui::BeginTable("Helldiver tiers", 2, ImGuiTableFlags_SizingFixedFit)) return preview;
@@ -100,12 +102,13 @@ static SmrHelldiverPerk HelldiverPicker(const SmrHelldiverStatus& status, bool p
             if (SmrPerkTier(choice) != tier) continue;
             if (count++) ImGui::SameLine();
             const bool selected = status.selected[tier] == choice || status.purchased[tier] == choice;
-            const bool enabled = status.available[tier] && !status.purchased[tier] && !pending && SmrGetHelldiverTuning(choice);
+            const bool enabled = (previewOnly || (status.available[tier] && !status.purchased[tier] && !pending)) &&
+                SmrGetHelldiverTuning(choice);
             ImGui::PushID(perk);
             ImGui::BeginDisabled(!enabled);
             if (UpgradeTile("##Perk", side, selected) && enabled &&
-                SmrSelectHelldiver(mod, static_cast<SmrHelldiverTier>(tier),
-                    status.selected[tier] == choice ? SMR_PERK_NONE : choice))
+                (previewOnly || ChooseHelldiver(static_cast<SmrHelldiverTier>(tier),
+                    status.selected[tier] == choice ? SMR_PERK_NONE : choice)))
                 helldiverSelection = preview = choice;
             DrawPerkIcon(choice, side);
             ImGui::EndDisabled();
@@ -124,7 +127,7 @@ static SmrHelldiverPerk HelldiverPicker(const SmrHelldiverStatus& status, bool p
         const bool canRemove = status.selected[tier] && !status.purchased[tier] && !pending;
         ImGui::BeginDisabled(!canRemove);
         if (UpgradeTile(SMR_TEXT_CLEAR_TILE "##Clear helldiver", side, false) && canRemove)
-            SmrSelectHelldiver(mod, static_cast<SmrHelldiverTier>(tier), SMR_PERK_NONE);
+            ChooseHelldiver(static_cast<SmrHelldiverTier>(tier), SMR_PERK_NONE);
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
             ImGui::SetTooltip(SMR_TEXT_HELLDIVER_REMOVE, kHelldiverTiers[tier]);
@@ -139,7 +142,7 @@ void HelldiverPanel(const SmrHelldiverStatus& status, bool pending, float tileSi
 {
     ImGui::TextWrapped(SMR_TEXT_HELLDIVER_TIER_HELP);
     const SmrHelldiverPerk preview = HelldiverPicker(status, pending, tileSide);
-    const SmrHelldiverStatus current = SmrHelldiver(mod);
+    const SmrHelldiverStatus current = UpgradeHelldiver();
     const SmrHelldiverTier tier = SmrPerkTier(preview);
     const SmrHelldiverTuning* tuning = SmrGetHelldiverTuning(preview);
     if (ImGui::BeginChild("Helldiver description", ImVec2(0, 0),
@@ -154,10 +157,13 @@ void HelldiverPanel(const SmrHelldiverStatus& status, bool pending, float tileSi
         else ImGui::TextWrapped(SMR_TEXT_HELLDIVER_DISABLED);
         if (current.purchased[tier])
             ImGui::TextWrapped(SMR_TEXT_PURCHASED_NEXT_MISSION, PerkName(current.purchased[tier]));
-        else if (current.selected[tier]) ImGui::TextWrapped(SMR_TEXT_SELECTED_FOR_PURCHASE, PerkName(current.selected[tier]));
+        else if (current.selected[tier])
+            ImGui::TextWrapped(BrowsingUpgrades() ? SMR_TEXT_LOADOUTS_SELECTED : SMR_TEXT_SELECTED_FOR_PURCHASE,
+                PerkName(current.selected[tier]));
         else ImGui::TextDisabled(SMR_TEXT_NO_TIER_UPGRADE_SELECTED, kHelldiverTiers[tier]);
         ImGui::Separator();
-        if (!current.available[tier] && !current.purchased[tier]) ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
+        if (!current.available[tier] && !current.purchased[tier] && !BrowsingUpgrades())
+            ImGui::TextDisabled(SMR_TEXT_UPGRADE_SELECTION_UNAVAILABLE);
         else if (tuning && !current.purchased[tier])
         {
             ImGui::TextUnformatted(SMR_TEXT_COST);
