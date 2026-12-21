@@ -16,6 +16,10 @@ TODO:
       - 50: 1 Free blue strat (config):
       - 125: 1 Free green strat (config):
       - 250: SEAF reinforcement called from your destroyer to your location every 5 minutes
+- Difficulty modifiers that add reward multipliers
+  - No ressuply: + x 0.25
+  - 1 less reinforcement (can be stacked until none remain): + 0.15
+  - 25% less mission time: + x 0.25
 - Extra mission rewards
   - Samples rewarded for (Dont need to extract)
     - Extract samples
@@ -46,17 +50,3 @@ TODO:
       - These chosen orbitals have a 40 second cooldown
       - Enemies and structures are searched within 100m
       - Only OPS can target structures
-- Orbital Gatling
-	- Super
-  	- Targeting - Chaff
-    	- Can we make this strat target enemies during its duration, prioritizing smaller enemies first
-  	- Targeting - Heavies
-    	- Can we make this strat target enemies during its duration, prioritizing larger enemies first
-- Jump pack
-	- Elite
-  	- 25% faster cooldown, 25% less range
-  	- 25% increased range, 25% longer cooldown
-	- Super
-  	- Assault Pack
-    	- Shorter quick burst dash jump
-    	- 5 second cooldown

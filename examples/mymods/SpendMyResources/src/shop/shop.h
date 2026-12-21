@@ -214,10 +214,45 @@ typedef enum SmrStratagemEffect {
     SMR_STRAT_GATLING_SLOW, SMR_STRAT_GATLING_FAST, SMR_STRAT_GATLING_COOLDOWN, SMR_STRAT_GATLING_STEADY,
     SMR_STRAT_JUMP_RAPID, SMR_STRAT_JUMP_RANGE, SMR_STRAT_JUMP_ASSAULT,
     SMR_STRAT_GATLING_CHAFF,
+    SMR_STRAT_GATLING_HEAVY,
+    SMR_STRAT_HOVER_HEAVY, SMR_STRAT_HOVER_LIGHT, SMR_STRAT_HOVER_ENGINE,
     SMR_STRAT_EFFECT_COUNT
 } SmrStratagemEffect;
-enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 26 };
+static inline int SmrIsGatlingTargeting(SmrStratagemEffect effect)
+{
+    return effect == SMR_STRAT_GATLING_CHAFF || effect == SMR_STRAT_GATLING_HEAVY;
+}
+enum { SMR_MAX_STRATAGEM_UPGRADE_ROWS = 27 };
 typedef struct SmrSampleOverride { unsigned amount; int set; } SmrSampleOverride;
+typedef enum SmrStratagemField {
+    SMR_FIELD_SENTRY_CAPACITY, SMR_FIELD_SENTRY_HEAT, SMR_FIELD_HEALTH, SMR_FIELD_USES, SMR_FIELD_CALL_IN,
+    SMR_FIELD_PATRIOT_PROJECTILE, SMR_FIELD_PATRIOT_FIRE_RATE, SMR_FIELD_PATRIOT_CAPACITY,
+    SMR_FIELD_GATLING_INTERVAL, SMR_FIELD_GATLING_RANDOM_INTERVAL, SMR_FIELD_GATLING_SALVOS,
+    SMR_FIELD_GATLING_AIM_MIN, SMR_FIELD_GATLING_AIM_MAX, SMR_FIELD_GATLING_SALVO_SCATTER,
+    SMR_FIELD_GATLING_SCATTER, SMR_FIELD_COOLDOWN,
+    SMR_FIELD_LASER_DURATION, SMR_FIELD_LASER_TRACKING, SMR_FIELD_LASER_DAMAGE, SMR_FIELD_LASER_DURABLE,
+    SMR_FIELD_JUMP_RECHARGE, SMR_FIELD_JUMP_FORWARD, SMR_FIELD_JUMP_LAUNCH_FORWARD,
+    SMR_FIELD_JUMP_VERTICAL, SMR_FIELD_JUMP_TAKEOFF, SMR_FIELD_JUMP_TAKEOFF_ALTERNATE,
+    SMR_FIELD_JUMP_LAUNCH, SMR_FIELD_JUMP_SUSTAIN, SMR_FIELD_JUMP_SUSTAIN_FORWARD, SMR_FIELD_JUMP_SUSTAIN_THRUST,
+    SMR_FIELD_JUMP_AIR_ACCELERATION, SMR_FIELD_JUMP_AIR_MAX_SPEED, SMR_FIELD_JUMP_SUSTAIN_START,
+    SMR_FIELD_JUMP_DELAY, SMR_FIELD_JUMP_CUTOFF, SMR_FIELD_HOVER_DURATION, SMR_FIELD_HOVER_VERTICAL_RANGE,
+    SMR_STRATAGEM_FIELD_COUNT
+} SmrStratagemField;
+typedef enum SmrStratagemOp {
+    SMR_STRAT_OP_SET = SMR_EQUIPMENT_SET, SMR_STRAT_OP_PERCENT = SMR_EQUIPMENT_PERCENT,
+    SMR_STRAT_OP_CAP = SMR_EQUIPMENT_CAP, SMR_STRAT_OP_ADD
+} SmrStratagemOp;
+enum { SMR_STRATAGEM_EDIT_LIMIT = 15, SMR_MAX_STRATAGEM_FIELD_OVERRIDES = 128 };
+typedef struct SmrStratagemFieldOverride {
+    double value;
+    uint8_t row, effect, field, operation;
+} SmrStratagemFieldOverride;
+typedef struct SmrStratagemFieldEdit {
+    double value;
+    SmrStratagemField field;
+    SmrStratagemOp operation;
+    int overridden, conditional, enabled;
+} SmrStratagemFieldEdit;
 typedef enum SmrStratagemValue {
     SMR_STRAT_VALUE_AMOUNT, SMR_STRAT_VALUE_DURATION, SMR_STRAT_VALUE_TRACKING,
     SMR_STRAT_VALUE_DISTANCE_MIN, SMR_STRAT_VALUE_DISTANCE_MAX,
@@ -256,6 +291,8 @@ typedef struct SmrStratagemTuning {
     unsigned eagle_uses;
     SmrSampleOverride sample_costs[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
     SmrStratagemOverrides effects[SMR_MAX_STRATAGEM_UPGRADE_ROWS][SMR_STRAT_EFFECT_COUNT];
+    SmrStratagemFieldOverride field_overrides[SMR_MAX_STRATAGEM_FIELD_OVERRIDES];
+    unsigned field_override_count;
 } SmrStratagemTuning;
 static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, size_t index,
     SmrStratagemEffect effect, SmrStratagemValue field)
@@ -288,9 +325,13 @@ static inline double SmrStratagemEffectValue(const SmrStratagemTuning* tuning, s
     case SMR_STRAT_GATLING_STEADY:
         return field == SMR_STRAT_VALUE_SALVO_SCATTER ? 2 : field == SMR_STRAT_VALUE_SHELL_SCATTER ? 10 : 0;
     case SMR_STRAT_GATLING_CHAFF:
+    case SMR_STRAT_GATLING_HEAVY:
         return field == SMR_STRAT_VALUE_TRACKING_SPEED || field == SMR_STRAT_VALUE_COOLDOWN ? 20 : 35;
     case SMR_STRAT_JUMP_RAPID: return -25;
     case SMR_STRAT_JUMP_RANGE: return 25;
+    case SMR_STRAT_HOVER_HEAVY:
+    case SMR_STRAT_HOVER_ENGINE: return 50;
+    case SMR_STRAT_HOVER_LIGHT: return -50;
     case SMR_STRAT_JUMP_ASSAULT:
         switch (field)
         {
@@ -337,6 +378,7 @@ typedef struct SmrStratagemStatus {
     unsigned balance[CURRENCY_COUNT];
     int available, configured, railcannon_available, gatling_chaff_available;
 } SmrStratagemStatus;
+void SmrGetStratagems(SmrStratagemStatus* status, int all);
 SmrStratagemStatus SmrStratagems(void);
 SmrStratagemStatus SmrAllStratagems(void);
 int SmrSelectStratagem(HfMod* mod, uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect);

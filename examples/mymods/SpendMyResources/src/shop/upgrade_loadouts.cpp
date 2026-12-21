@@ -23,7 +23,8 @@ static constexpr const char* kEffects[] = {
     "none", "ammo", "health", "eagle_use", "laser_damage", "laser_duration", "laser_tracking",
     "railcannon_repeat", "eagle_repeat", "exosuit_health", "patriot_bolt_gun",
     "gatling_slow", "gatling_fast", "gatling_cooldown", "gatling_steady",
-    "jump_rapid", "jump_range", "jump_assault", "gatling_chaff"
+    "jump_rapid", "jump_range", "jump_assault", "gatling_chaff", "gatling_heavy",
+    "hover_heavy", "hover_light", "hover_engine"
 };
 static_assert(sizeof kDestroyers / sizeof *kDestroyers == SMR_UPGRADE_COUNT);
 static_assert(sizeof kPerks / sizeof *kPerks == SMR_PERK_COUNT);

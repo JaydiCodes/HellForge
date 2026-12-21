@@ -1,4 +1,5 @@
 #include "frontend_internal.h"
+#include "../../gameplay/stratagem_fields.h"
 #include "../../text/loadouts.h"
 #include "../../text/upgrades.h"
 #include <algorithm>
@@ -29,6 +30,10 @@ static constexpr struct {
     {SMR_TEXT_JUMP_RANGE_TILE, SMR_TEXT_JUMP_RANGE_NAME, SMR_TEXT_JUMP_RANGE_DESCRIPTION},
     {SMR_TEXT_JUMP_ASSAULT_TILE, SMR_TEXT_JUMP_ASSAULT_NAME, SMR_TEXT_JUMP_ASSAULT_DESCRIPTION},
     {SMR_TEXT_GATLING_CHAFF_TILE, SMR_TEXT_GATLING_CHAFF_NAME, SMR_TEXT_GATLING_CHAFF_DESCRIPTION},
+    {SMR_TEXT_GATLING_HEAVY_TILE, SMR_TEXT_GATLING_HEAVY_NAME, SMR_TEXT_GATLING_HEAVY_DESCRIPTION},
+    {SMR_TEXT_HOVER_HEAVY_TILE, SMR_TEXT_HOVER_HEAVY_NAME, SMR_TEXT_HOVER_HEAVY_DESCRIPTION},
+    {SMR_TEXT_HOVER_LIGHT_TILE, SMR_TEXT_HOVER_LIGHT_NAME, SMR_TEXT_HOVER_LIGHT_DESCRIPTION},
+    {SMR_TEXT_HOVER_ENGINE_TILE, SMR_TEXT_HOVER_ENGINE_NAME, SMR_TEXT_HOVER_ENGINE_DESCRIPTION},
 };
 
 const char* StratagemEffectName(SmrStratagemEffect effect)
@@ -38,76 +43,48 @@ const char* StratagemEffectName(SmrStratagemEffect effect)
 
 static void StratagemStats(const SmrStratagemRow& row, SmrStratagemEffect effect, const SmrStratagemTuning& tuning)
 {
+    SmrStratagemFieldEdit fields[SMR_STRATAGEM_EDIT_LIMIT];
+    const auto count = SmrStratagemFieldEdits(&tuning, row.config_index, row.type, effect, fields);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const auto& edit = fields[i];
+        const auto* spec = SmrStratagemFieldSpecAt(edit.field);
+        ImGui::Bullet();
+        ImGui::SameLine();
+        ImGui::TextWrapped(SMR_TEXT_STRATAGEM_FIELD_STATS, spec->path, SmrStratagemOpName(edit.operation),
+            edit.value, edit.operation == SMR_STRAT_OP_PERCENT ? "%" : "",
+            edit.overridden ? SMR_TEXT_STRATAGEM_FIELD_OVERRIDE : SMR_TEXT_STRATAGEM_FIELD_INHERIT,
+            edit.conditional ? (edit.enabled ? SMR_TEXT_STRATAGEM_FIELD_CONDITIONAL_ACTIVE :
+                SMR_TEXT_STRATAGEM_FIELD_CONDITIONAL_INACTIVE) : "");
+    }
     const double amount = SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_AMOUNT);
     switch (effect)
     {
-    case SMR_STRAT_AMMO:
-        ImGui::TextWrapped(SMR_TEXT_SENTRY_AMMO_STATS, amount,
-            row.type == HF_STRATAGEM_ALAS98_LASER_SENTRY ? SMR_TEXT_SENTRY_HEAT : SMR_TEXT_SENTRY_AMMO);
-        break;
-    case SMR_STRAT_HEALTH: ImGui::TextWrapped(SMR_TEXT_SENTRY_HEALTH_STATS, amount); break;
-    case SMR_STRAT_EXOSUIT_HEALTH: ImGui::TextWrapped(SMR_TEXT_EXOSUIT_HEALTH_STATS, amount); break;
-    case SMR_STRAT_PATRIOT_BOLT_GUN:
-        ImGui::TextWrapped(SMR_TEXT_BOLT_GUN_STATS, amount,
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_FIRE_RATE),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_CAPACITY));
-        break;
-    case SMR_STRAT_EAGLE_USE:
-        ImGui::TextWrapped(SMR_TEXT_EAGLE_USE_STATS, amount, amount == 1 ? "" : SMR_TEXT_PLURAL_S);
-        break;
     case SMR_STRAT_RAILCANNON_REPEAT:
         ImGui::TextWrapped(SMR_TEXT_FOLLOWUP_DELAY_STATS, amount / 1000);
         break;
     case SMR_STRAT_GATLING_CHAFF:
-        ImGui::TextWrapped(SMR_TEXT_GATLING_CHAFF_STATS, amount,
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_TRACKING_SPEED),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN));
-        break;
-    case SMR_STRAT_GATLING_SLOW:
-    case SMR_STRAT_GATLING_FAST:
-        ImGui::TextWrapped(SMR_TEXT_FIRE_RATE_STATS, amount);
+    case SMR_STRAT_GATLING_HEAVY:
+        ImGui::TextWrapped(SMR_TEXT_GATLING_TARGET_STATS, amount,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_TRACKING_SPEED));
         break;
     case SMR_STRAT_GATLING_COOLDOWN:
-        ImGui::TextWrapped(SMR_TEXT_BARRAGE_STATS,
-            amount, SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN));
         ImGui::TextWrapped(SMR_TEXT_BARRAGE_SALVO_HELP);
-        break;
-    case SMR_STRAT_GATLING_STEADY:
-        ImGui::TextWrapped(SMR_TEXT_STEADY_SPREAD_STATS, amount,
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_AIM_STEP_MAX),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_SALVO_SCATTER),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_SHELL_SCATTER));
         break;
     case SMR_STRAT_JUMP_RAPID:
     case SMR_STRAT_JUMP_RANGE:
-        ImGui::TextWrapped(SMR_TEXT_JUMP_ELITE_STATS, amount,
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN));
-        break;
     case SMR_STRAT_JUMP_ASSAULT:
-        ImGui::TextWrapped(SMR_TEXT_JUMP_ASSAULT_STATS,
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_COOLDOWN),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_FORWARD_SPEED) * (1 + amount / 100),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED) *
-                (1 + SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_VERTICAL) / 100));
-        ImGui::TextWrapped(SMR_TEXT_JUMP_ASSAULT_TIMING,
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_LAUNCH_TIME) *
-                (1 + SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_LAUNCH) / 100),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_JUMP_SUSTAIN_TIME));
+        ImGui::TextWrapped("%s", SMR_TEXT_STRATAGEM_JUMP_COMBINATION);
         break;
     case SMR_STRAT_EAGLE_REPEAT:
-        ImGui::TextWrapped(SMR_TEXT_EAGLE_CALL_IN_STATS, amount);
         ImGui::TextWrapped(SMR_TEXT_FOLLOWUP_DELAY_STATS,
             SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_DURATION) / 1000);
+        ImGui::TextWrapped(SMR_TEXT_EAGLE_FOLLOWUP_BEHAVIOR,
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_DISTANCE_MIN),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_DISTANCE_MAX),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_ANGLE_MIN),
+            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_ANGLE_MAX));
         break;
-    case SMR_STRAT_LASER_DAMAGE:
-    case SMR_STRAT_LASER_DURATION:
-    case SMR_STRAT_LASER_TRACKING:
-    {
-        ImGui::TextWrapped(SMR_TEXT_ORBITAL_LASER_STATS,
-            amount, SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_DURATION),
-            SmrStratagemEffectValue(&tuning, row.config_index, effect, SMR_STRAT_VALUE_TRACKING));
-        break;
-    }
     default: break;
     }
 }
@@ -119,6 +96,8 @@ static const char* StratagemUnavailable(const SmrStratagemStatus& status, const 
         return SMR_TEXT_RAILCANNON_FOLLOWUP_UNAVAILABLE;
     if (effect == SMR_STRAT_GATLING_CHAFF && !status.gatling_chaff_available)
         return SMR_TEXT_GATLING_CHAFF_UNAVAILABLE;
+    if (effect == SMR_STRAT_GATLING_HEAVY && !status.gatling_chaff_available)
+        return SMR_TEXT_GATLING_HEAVY_UNAVAILABLE;
     if (effect == SMR_STRAT_EAGLE_REPEAT && !row.eagle_repeat_available)
         return SMR_TEXT_EAGLE_FOLLOWUP_UNAVAILABLE;
     return nullptr;

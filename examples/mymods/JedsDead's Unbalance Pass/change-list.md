@@ -1658,6 +1658,10 @@ The [Autocannon](#ac-8-autocannon) and [Belt-Fed Grenade Launcher](#gl-28-belt-f
 | Change | From | Set to |
 |---|---|---|
 | Max horizontal speed | **3.5** | **8** |
+| Sustain cutoff speed | **1** | **5** |
+| Sustain thrust | **60** | **30** |
+| Sustain duration | **1** | **0.5** |
+| Sustain forward ratio | **0.1** | **0.5** |
 
 ### SH-32 Shield Generator Pack
 

@@ -44,6 +44,8 @@ static void CheckLoadoutStore(const std::string& logs, const std::string& sandbo
     loadout.stratagems.push_back({HF_STRATAGEM_LIFT850_JUMP_PACK, SMR_TIER_ELITE, SMR_STRAT_JUMP_RAPID});
     loadout.stratagems.push_back({HF_STRATAGEM_LIFT850_JUMP_PACK, SMR_TIER_SUPER, SMR_STRAT_JUMP_ASSAULT});
     loadout.stratagems.push_back({HF_STRATAGEM_ORBITAL_GATLING_BARRAGE, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF});
+    loadout.stratagems.push_back({HF_STRATAGEM_LIFT860_HOVER_PACK, SMR_TIER_PLUS, SMR_STRAT_HOVER_HEAVY});
+    loadout.stratagems.push_back({HF_STRATAGEM_LIFT860_HOVER_PACK, SMR_TIER_SUPER, SMR_STRAT_HOVER_ENGINE});
     store.loadouts.push_back(loadout);
     store.defaultName = loadout.name;
     CHECK(SaveUpgradeLoadouts(store, error));
@@ -56,14 +58,29 @@ static void CheckLoadoutStore(const std::string& logs, const std::string& sandbo
     CHECK(saved.destroyer == SMR_UPGRADE_EXTRA_SLOT && saved.extra == 150 && saved.extraStable == 0x1234 &&
         saved.helldiver[SMR_TIER_PLUS] == SMR_PERK_GRENADE_KIT && saved.equipment.size() == 1 &&
         saved.equipment[0].item == 123 && saved.equipment[0].tier == SMR_TIER_SUPER &&
-        saved.equipment[0].choice == "fixture-choice" && saved.stratagems.size() == 4 &&
+        saved.equipment[0].choice == "fixture-choice" && saved.stratagems.size() == 6 &&
         saved.stratagems[0].type == 5 && saved.stratagems[0].effect == SMR_STRAT_EAGLE_USE &&
         saved.stratagems[1].effect == SMR_STRAT_JUMP_RAPID && saved.stratagems[2].effect == SMR_STRAT_JUMP_ASSAULT &&
         saved.stratagems[3].type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE &&
-        saved.stratagems[3].effect == SMR_STRAT_GATLING_CHAFF);
+        saved.stratagems[3].effect == SMR_STRAT_GATLING_CHAFF &&
+        saved.stratagems[4].type == HF_STRATAGEM_LIFT860_HOVER_PACK &&
+        saved.stratagems[4].effect == SMR_STRAT_HOVER_HEAVY && saved.stratagems[5].effect == SMR_STRAT_HOVER_ENGINE);
     reloaded.loadouts[0].stratagems[1].effect = SMR_STRAT_JUMP_RANGE;
     CHECK(SaveUpgradeLoadouts(reloaded, error) && LoadUpgradeLoadouts(logs.c_str(), reloaded, error) &&
         reloaded.loadouts[0].stratagems[1].effect == SMR_STRAT_JUMP_RANGE);
+    reloaded.loadouts[0].stratagems[3].effect = SMR_STRAT_GATLING_HEAVY;
+    CHECK(SaveUpgradeLoadouts(reloaded, error) && LoadUpgradeLoadouts(logs.c_str(), reloaded, error) &&
+        reloaded.loadouts[0].stratagems[3].effect == SMR_STRAT_GATLING_HEAVY);
+    std::string heavyText, heavyWhy;
+    Value heavyDocument;
+    CHECK(ReadFile(first, &heavyText) && Parse(heavyText, &heavyDocument, &heavyWhy) &&
+        heavyDocument.At("loadouts").items[0].At("stratagems").items[3].GetString("effect") == "gatling_heavy");
+    reloaded.loadouts[0].stratagems[3].effect = SMR_STRAT_GATLING_CHAFF;
+    reloaded.loadouts[0].stratagems[4].effect = SMR_STRAT_HOVER_LIGHT;
+    CHECK(SaveUpgradeLoadouts(reloaded, error) && LoadUpgradeLoadouts(logs.c_str(), reloaded, error) &&
+        reloaded.loadouts[0].stratagems[4].effect == SMR_STRAT_HOVER_LIGHT &&
+        reloaded.loadouts[0].stratagems[5].effect == SMR_STRAT_HOVER_ENGINE);
+    CHECK(SaveUpgradeLoadouts(reloaded, error));
     reloaded.defaultName.clear();
     CHECK(SaveUpgradeLoadouts(reloaded, error) && LoadUpgradeLoadouts(logs.c_str(), reloaded, error) &&
         reloaded.defaultName.empty());

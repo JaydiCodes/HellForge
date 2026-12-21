@@ -62,6 +62,41 @@ std::string CompactConfig(const std::string& text)
     return compact;
 }
 
+static void RemoveInheritedStratagemValues(hfjson::Value& object, bool sampleCosts)
+{
+    for (auto it = object.members.begin(); it != object.members.end();)
+    {
+        auto& value = it->second;
+        if (value.kind == hfjson::Value::Object) RemoveInheritedStratagemValues(value, sampleCosts);
+        if (value.IsNull() || (sampleCosts && value.kind == hfjson::Value::Number && value.text == "-1") ||
+            (value.kind == hfjson::Value::Object && value.members.empty()))
+            it = object.members.erase(it);
+        else ++it;
+    }
+}
+
+bool CompactStratagemConfig(const std::string& text, std::string& compact)
+{
+    hfjson::Value document;
+    std::string why;
+    if (!hfjson::Parse(text, &document, &why) || document.kind != hfjson::Value::Object) return false;
+    for (const char* tier : {"plus", "elite", "super"})
+    {
+        auto* section = document.Find(tier);
+        if (!section || section->kind != hfjson::Value::Object) return false;
+        for (const char* key : {"effects", "sample_costs", "field_overrides"})
+        {
+            auto* values = section->Find(key);
+            if (!values) continue;
+            if (values->kind != hfjson::Value::Object) return false;
+            RemoveInheritedStratagemValues(*values, !strcmp(key, "sample_costs"));
+            if (values->members.empty()) section->Erase(key);
+        }
+    }
+    compact = CompactConfig(hfjson::Write(document));
+    return true;
+}
+
 static bool ReadConfigObject(const std::string& text, hfjson::Value& document, std::string& error)
 {
     if (!hfjson::Parse(text, &document, &error)) return false;
@@ -156,7 +191,10 @@ static bool MergeConfig(hfjson::Value& defaults, const hfjson::Value& existing, 
     {
         if (auto* target = defaults.Find(member.first))
         {
-            if (!MergeConfig(*target, member.second, name, removed)) return false;
+            if (!strcmp(name, "stratagem-upgrades.json") && member.first == "field_overrides" &&
+                target->kind == hfjson::Value::Object && member.second.kind == hfjson::Value::Object)
+                *target = member.second;
+            else if (!MergeConfig(*target, member.second, name, removed)) return false;
         }
         else if (Extensible(name, member.first))
             defaults.members.push_back(member);

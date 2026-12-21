@@ -1,50 +1,16 @@
 #include "stratagem_catalog.h"
 
 enum {
-    STRATAGEM_EDIT_LIMIT = 15,
+    STRATAGEM_EDIT_LIMIT = SMR_STRATAGEM_EDIT_LIMIT,
     STRATAGEM_USES_FOR = 0x879550, STRATAGEM_USES_LOAD = 0x66F102, STRATAGEM_CUSTOMIZATION = 0x33264F8
 };
 _Static_assert(STRATAGEM_UPGRADE_COUNT <= SMR_MAX_STRATAGEM_UPGRADE_ROWS, "Stratagem checkout capacity");
-
-static const HfField kSentryCapacity = HF_FIELD(WeaponMagazine, capacity);
-static const HfField kSentryHeat = HF_FIELD(WeaponHeat, capacity);
-static const HfField kPayloadHealth = HF_FIELD(Health, health);
-static const HfRef kPatriotRightGun = UINT64_C(0x08F6089289C83D22);
-static const HfField kPatriotProjectile = HF_FIELD(ProjectileWeapon, projectile);
-static const HfField kPatriotFireRate = HF_FIELD_AT(ProjectileWeapon, fire_rate, 1);
-static const HfField kPatriotCapacity = HF_FIELD(WeaponMagazine, capacity);
-static const HfField kGatlingInterval = HF_FIELD(Bombardment, shell_interval);
-static const HfField kGatlingRandomInterval = HF_FIELD(Bombardment, shell_interval_random);
-static const HfField kGatlingSalvos = HF_FIELD(Bombardment, salvos);
-static const HfField kGatlingAimMin = HF_FIELD(Bombardment, aim_step_min);
-static const HfField kGatlingAimMax = HF_FIELD(Bombardment, aim_step_max);
-static const HfField kGatlingSalvoScatter = HF_FIELD(Bombardment, salvo_scatter);
-static const HfField kGatlingScatter = HF_FIELD(Bombardment, scatter);
-static const HfField kLaserDuration = HF_FIELD(OrbitalAbility, duration);
-static const HfField kLaserTracking = HF_FIELD(OrbitalAbility, movement_speed);
-static const HfField kLaserDamage = HF_FIELD(DamageInfo, standard_damage);
-static const HfField kLaserDurable = HF_FIELD(DamageInfo, durable_damage);
-static const HfField kJumpRecharge = HF_FIELD(Recharge, time);
-static const HfField kJumpForward = HF_FIELD(Jumppack, takeoff_forward_speed);
-static const HfField kJumpLaunchForward = HF_FIELD(Jumppack, launch_forward_ratio);
-static const HfField kJumpVertical = HF_FIELD(Jumppack, vertical_launch_velocity);
-static const HfField kJumpTakeoff = HF_FIELD(Jumppack, takeoff_speed);
-static const HfField kJumpTakeoffAlternate = HF_FIELD(Jumppack, takeoff_speed_alternate_stance);
-static const HfField kJumpLaunch = HF_FIELD(Jumppack, launch_duration);
-static const HfField kJumpSustain = HF_FIELD(Jumppack, sustain_duration);
-static const HfField kJumpSustainForward = HF_FIELD(Jumppack, sustain_forward_ratio);
-static const HfField kJumpSustainThrust = HF_FIELD(Jumppack, sustain_thrust);
-static const HfField kJumpAirAcceleration = HF_FIELD(Jumppack, air_control_acceleration);
-static const HfField kJumpAirMaxSpeed = HF_FIELD(Jumppack, air_control_max_speed);
-static const HfField kJumpSustainStart = HF_FIELD(Jumppack, sustain_start_speed);
-static const HfField kJumpDelay = HF_FIELD(Jumppack, sustain_start_delay);
-static const HfField kJumpCutoff = HF_FIELD(Jumppack, sustain_cutoff_speed);
-enum { ORBITAL_LASER_DAMAGE = 513 };
 
 typedef struct StratagemEdit {
     HfRef target;
     const HfField* field;
     HfValue value;
+    double before;
 } StratagemEdit;
 typedef struct StratagemUpgradeState {
     StratagemEdit edits[STRATAGEM_EDIT_LIMIT];
@@ -106,57 +72,49 @@ static int StratagemSelectionOpen(void)
     return stratagem_config_loaded && checkout_valid && upgrade_funds_ready && !shop_failed && TierSelectionOpen();
 }
 
-SmrStratagemStatus SmrAllStratagems(void)
+void SmrGetStratagems(SmrStratagemStatus* status, int all)
 {
-    SmrStratagemStatus status = {0};
+    memset(status, 0, sizeof *status);
     AcquireSRWLockShared(&shop_lock);
-    status.configured = stratagem_config_loaded;
-    status.available = stratagem_config_loaded;
-    status.railcannon_available = 1;
-    status.gatling_chaff_available = 1;
-    status.tuning = stratagem_tuning;
-    memcpy(status.balance, currency_amount, sizeof status.balance);
+    status->configured = stratagem_config_loaded;
+    status->available = all ? stratagem_config_loaded : StratagemSelectionOpen();
+    status->tuning = stratagem_tuning;
+    memcpy(status->balance, currency_amount, sizeof status->balance);
+    const SmrItemSet equipped = WithExtraStratagem(checkout_stratagems);
+    status->railcannon_available = all || (railcannon_checkout_available &&
+        SmrItemSetHas(&equipped, HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE));
+    status->gatling_chaff_available = all || (gatling_chaff_checkout_available &&
+        SmrItemSetHas(&equipped, HF_STRATAGEM_ORBITAL_GATLING_BARRAGE));
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
     {
         const StratagemUpgrade* upgrade = &kStratagemUpgrades[i];
-        SmrStratagemRow* row = &status.rows[status.count++];
+        if (!all && !SmrItemSetHas(&equipped, upgrade->type)) continue;
+        SmrStratagemRow* row = &status->rows[status->count++];
         row->type = upgrade->type;
         row->config_index = i;
-        row->eagle_repeat_available = 1;
+        row->eagle_repeat_available = all || SmrItemSetHas(&eagle_checkout_available, upgrade->type);
         memcpy(row->first, upgrade->first, sizeof row->first);
         memcpy(row->last, upgrade->last, sizeof row->last);
+        if (!all)
+        {
+            memcpy(row->selected, stratagem_selected.rows[i], sizeof row->selected);
+            memcpy(row->purchased, stratagem_purchased.rows[i], sizeof row->purchased);
+        }
     }
     ReleaseSRWLockShared(&shop_lock);
+}
+
+SmrStratagemStatus SmrAllStratagems(void)
+{
+    SmrStratagemStatus status;
+    SmrGetStratagems(&status, 1);
     return status;
 }
 
 SmrStratagemStatus SmrStratagems(void)
 {
-    SmrStratagemStatus status = {0};
-    AcquireSRWLockShared(&shop_lock);
-    status.configured = stratagem_config_loaded;
-    status.available = StratagemSelectionOpen();
-    status.tuning = stratagem_tuning;
-    memcpy(status.balance, currency_amount, sizeof status.balance);
-    const SmrItemSet equipped = WithExtraStratagem(checkout_stratagems);
-    status.railcannon_available = railcannon_checkout_available &&
-        SmrItemSetHas(&equipped, HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE);
-    status.gatling_chaff_available = gatling_chaff_checkout_available &&
-        SmrItemSetHas(&equipped, HF_STRATAGEM_ORBITAL_GATLING_BARRAGE);
-    for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
-    {
-        const StratagemUpgrade* upgrade = &kStratagemUpgrades[i];
-        if (!SmrItemSetHas(&equipped, upgrade->type)) continue;
-        SmrStratagemRow* row = &status.rows[status.count++];
-        row->type = upgrade->type;
-        row->config_index = i;
-        row->eagle_repeat_available = SmrItemSetHas(&eagle_checkout_available, upgrade->type);
-        memcpy(row->first, upgrade->first, sizeof row->first);
-        memcpy(row->last, upgrade->last, sizeof row->last);
-        memcpy(row->selected, stratagem_selected.rows[i], sizeof row->selected);
-        memcpy(row->purchased, stratagem_purchased.rows[i], sizeof row->purchased);
-    }
-    ReleaseSRWLockShared(&shop_lock);
+    SmrStratagemStatus status;
+    SmrGetStratagems(&status, 0);
     return status;
 }
 
@@ -174,7 +132,7 @@ int SmrSelectStratagem(HfMod* mod, uint32_t type, SmrHelldiverTier tier, SmrStra
         const StratagemUpgrade* upgrade = &kStratagemUpgrades[i];
         if (type != upgrade->type || !SmrItemSetHas(&equipped, type) || !upgrade->first[tier] ||
             stratagem_purchased.rows[i][tier] || (effect == SMR_STRAT_RAILCANNON_REPEAT && !railcannon_checkout_available) ||
-            (effect == SMR_STRAT_GATLING_CHAFF && !gatling_chaff_checkout_available) ||
+            (SmrIsGatlingTargeting(effect) && !gatling_chaff_checkout_available) ||
             (effect == SMR_STRAT_EAGLE_REPEAT && !SmrItemSetHas(&eagle_checkout_available, type)) ||
             (effect && (effect < upgrade->first[tier] || effect > upgrade->last[tier]))) continue;
         stratagem_selected.rows[i][tier] = effect;
@@ -211,25 +169,61 @@ static SmrItemSet StratagemPurchaseTypes(const StratagemPicks* picks)
     return types;
 }
 
-static int AddStratagemEdit(HfMod* mod, HfRef target, const HfField* field, double factor, double add,
-    StratagemEdit* edits, size_t* count)
+static double ApplyStratagemOperation(double value, const SmrStratagemFieldEdit* edit)
 {
-    HfLiveValue current;
-    if (*count >= STRATAGEM_EDIT_LIMIT || !HF_API(mod)->get_live(mod, target, field, &current)) return 0;
-    double max = field->type == HF_TYPE_U32 ? (double)UINT32_MAX :
-        field->type == HF_TYPE_I32 ? (double)INT32_MAX : FLT_MAX;
-    if (field == &kJumpLaunchForward || field == &kJumpSustainForward) max = 1;
-    else if (field == &kJumpForward || field == &kJumpTakeoff || field == &kJumpTakeoffAlternate) max = 50;
-    double value = current.now.number * factor + add;
-    if (!(current.now.number >= 0 && value >= 0 && value <= max)) return 0;
-    if (field->type != HF_TYPE_F32) value = round(value);
-    if (field == &kGatlingSalvos)
+    switch (edit->operation)
     {
-        if (current.now.number < 1) return 0;
-        if (value < 1) value = 1;
+    case SMR_STRAT_OP_SET: return edit->value;
+    case SMR_STRAT_OP_PERCENT: return value * (1 + edit->value / 100);
+    case SMR_STRAT_OP_CAP: return fmin(value, edit->value);
+    case SMR_STRAT_OP_ADD: return value + edit->value;
+    default: return NAN;
     }
-    if (field == &kUses && value >= UINT32_MAX) return 0;
-    edits[(*count)++] = (StratagemEdit){target, field, {field->type, value}};
+}
+
+static int AddResolvedStratagemEdit(HfMod* mod, size_t index, const SmrStratagemFieldEdit* first,
+    const SmrStratagemFieldEdit* second, StratagemEdit* edits, size_t* count)
+{
+    const SmrStratagemFieldSpec* spec = SmrStratagemFieldSpecAt(first->field);
+    const StratagemUpgrade* upgrade = &kStratagemUpgrades[index];
+    const HfRef target = SmrStratagemTargetRef(spec->target, upgrade->type, upgrade->payload);
+    HfLiveValue current;
+    if (*count >= STRATAGEM_EDIT_LIMIT || !target ||
+        !HF_API(mod)->get_live(mod, target, spec->field, &current) || !isfinite(current.now.number) ||
+        current.now.number < 0)
+    {
+        HF_API(mod)->log(mod, "Could not read stratagem field %s.", spec->path);
+        return 0;
+    }
+    if (second && first->operation == SMR_STRAT_OP_SET && second->operation == SMR_STRAT_OP_SET &&
+        first->value != second->value)
+    {
+        HF_API(mod)->log(mod, "Stratagem tiers set conflicting values for %s.", spec->path);
+        return 0;
+    }
+    double value = current.now.number;
+    if (second && second->operation == SMR_STRAT_OP_SET && first->operation != SMR_STRAT_OP_SET)
+    {
+        value = ApplyStratagemOperation(value, second);
+        value = ApplyStratagemOperation(value, first);
+    }
+    else
+    {
+        value = ApplyStratagemOperation(value, first);
+        if (second) value = ApplyStratagemOperation(value, second);
+    }
+    if (spec->field->type != HF_TYPE_F32) value = round(value);
+    if (first->field == SMR_FIELD_GATLING_SALVOS)
+    {
+        if (current.now.number < 1 || value < 0) value = NAN;
+        else if (value < 1) value = 1;
+    }
+    if (!(value >= spec->min && value <= spec->max))
+    {
+        HF_API(mod)->log(mod, "Stratagem field %s would be out of range.", spec->path);
+        return 0;
+    }
+    edits[(*count)++] = (StratagemEdit){target, spec->field, {spec->field->type, value}, current.now.number};
     return 1;
 }
 
@@ -239,43 +233,26 @@ static int PlanJumpPack(HfMod* mod, size_t index, SmrStratagemEffect elite, SmrS
     *count = 0;
     if ((!elite && !super) || (elite && elite != SMR_STRAT_JUMP_RAPID && elite != SMR_STRAT_JUMP_RANGE) ||
         (super && super != SMR_STRAT_JUMP_ASSAULT)) return 0;
-    const HfRef payload = kStratagemUpgrades[index].payload;
-    const double range = elite ? SmrStratagemEffectValue(&stratagem_tuning, index, elite, SMR_STRAT_VALUE_AMOUNT) : 0;
-    const double cooldown = elite ? SmrStratagemEffectValue(&stratagem_tuning, index, elite, SMR_STRAT_VALUE_COOLDOWN) : 0;
-    const double boost = super ? SmrStratagemEffectValue(&stratagem_tuning, index, super, SMR_STRAT_VALUE_AMOUNT) : 0;
-    const double recharge = super ? SmrStratagemEffectValue(&stratagem_tuning, index, super, SMR_STRAT_VALUE_COOLDOWN) : 0;
-    const double forward = super ? SmrStratagemEffectValue(&stratagem_tuning, index, super, SMR_STRAT_VALUE_JUMP_FORWARD_SPEED) : 0;
-    const double ratio = super ? SmrStratagemEffectValue(&stratagem_tuning, index, super, SMR_STRAT_VALUE_JUMP_LAUNCH_RATIO) : 0;
-    const double range_factor = 1 + range / 100;
-    if (!AddStratagemEdit(mod, payload, &kJumpRecharge, super ? 0 : 1 + cooldown / 100,
-            super ? recharge * (1 + cooldown / 100) : 0, edits, count) ||
-        !AddStratagemEdit(mod, payload, &kJumpForward, super ? 0 : range_factor,
-            super ? forward * range_factor * (1 + boost / 100) : 0, edits, count) ||
-        !AddStratagemEdit(mod, payload, &kJumpLaunchForward, super ? 0 : range_factor,
-            super ? ratio * range_factor : 0, edits, count))
-        return 0;
-    if (!super) return 1;
-    const double vertical = SmrStratagemEffectValue(&stratagem_tuning, index, super, SMR_STRAT_VALUE_JUMP_VERTICAL);
-    const double launch = SmrStratagemEffectValue(&stratagem_tuning, index, super, SMR_STRAT_VALUE_JUMP_LAUNCH);
-    const double delay = SmrStratagemEffectValue(&stratagem_tuning, index, super, SMR_STRAT_VALUE_JUMP_DELAY);
-    const struct { const HfField* field; SmrStratagemValue value; double factor; } fields[] = {
-        {&kJumpVertical, SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED, 1 + vertical / 100},
-        {&kJumpTakeoff, SMR_STRAT_VALUE_JUMP_TAKEOFF_SPEED, 1 + vertical / 100},
-        {&kJumpLaunch, SMR_STRAT_VALUE_JUMP_LAUNCH_TIME, 1 + launch / 100},
-        {&kJumpSustain, SMR_STRAT_VALUE_JUMP_SUSTAIN_TIME, 1},
-        {&kJumpSustainForward, SMR_STRAT_VALUE_JUMP_SUSTAIN_RATIO, 1},
-        {&kJumpSustainThrust, SMR_STRAT_VALUE_JUMP_SUSTAIN_THRUST, 1},
-        {&kJumpAirAcceleration, SMR_STRAT_VALUE_JUMP_AIR_ACCELERATION, 1},
-        {&kJumpAirMaxSpeed, SMR_STRAT_VALUE_JUMP_AIR_MAX_SPEED, 1},
-        {&kJumpSustainStart, SMR_STRAT_VALUE_JUMP_SUSTAIN_START, 1},
-        {&kJumpDelay, SMR_STRAT_VALUE_JUMP_SUSTAIN_DELAY, 1 + delay / 100},
-        {&kJumpCutoff, SMR_STRAT_VALUE_JUMP_SUSTAIN_CUTOFF, 1}
-    };
-    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i)
-        if (!AddStratagemEdit(mod, payload, fields[i].field, 0,
-                SmrStratagemEffectValue(&stratagem_tuning, index, super, fields[i].value) * fields[i].factor, edits, count))
-            return 0;
-    return !vertical || AddStratagemEdit(mod, payload, &kJumpTakeoffAlternate, 1 + vertical / 100, 0, edits, count);
+    SmrStratagemFieldEdit elite_fields[STRATAGEM_EDIT_LIMIT], super_fields[STRATAGEM_EDIT_LIMIT];
+    const uint32_t type = kStratagemUpgrades[index].type;
+    const size_t elite_count = SmrStratagemFieldEdits(&stratagem_tuning, index, type, elite, elite_fields);
+    const size_t super_count = SmrStratagemFieldEdits(&stratagem_tuning, index, type, super, super_fields);
+    if (!super)
+    {
+        for (size_t i = 0; i < elite_count; ++i)
+            if (elite_fields[i].enabled && !AddResolvedStratagemEdit(mod, index, &elite_fields[i], NULL, edits, count))
+                return 0;
+        return 1;
+    }
+    for (size_t i = 0; i < super_count; ++i)
+    {
+        if (!super_fields[i].enabled) continue;
+        const SmrStratagemFieldEdit* other = NULL;
+        for (size_t j = 0; j < elite_count; ++j)
+            if (elite_fields[j].enabled && elite_fields[j].field == super_fields[i].field) other = &elite_fields[j];
+        if (!AddResolvedStratagemEdit(mod, index, &super_fields[i], other, edits, count)) return 0;
+    }
+    return 1;
 }
 
 static int PlanStratagem(HfMod* mod, size_t index, SmrStratagemEffect effect,
@@ -283,71 +260,61 @@ static int PlanStratagem(HfMod* mod, size_t index, SmrStratagemEffect effect,
 {
     *count = 0;
     const StratagemUpgrade* upgrade = &kStratagemUpgrades[index];
-    const HfRef payload = upgrade->payload;
-    const double amount = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_AMOUNT);
-    switch (effect)
-    {
-    case SMR_STRAT_AMMO:
-        return AddStratagemEdit(mod, payload, upgrade->type == HF_STRATAGEM_ALAS98_LASER_SENTRY ?
-            &kSentryHeat : &kSentryCapacity, 1 + amount / 100, 0, edits, count);
-    case SMR_STRAT_HEALTH:
-    case SMR_STRAT_EXOSUIT_HEALTH:
-        return AddStratagemEdit(mod, payload, &kPayloadHealth, 1 + amount / 100, 0, edits, count);
-    case SMR_STRAT_PATRIOT_BOLT_GUN:
-    {
-        const double fire_rate = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_FIRE_RATE);
-        const double capacity = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_CAPACITY);
-        return AddStratagemEdit(mod, kPatriotRightGun, &kPatriotProjectile, 0, amount, edits, count) &&
-            AddStratagemEdit(mod, kPatriotRightGun, &kPatriotFireRate, 0, fire_rate, edits, count) &&
-            AddStratagemEdit(mod, kPatriotRightGun, &kPatriotCapacity, 0, capacity, edits, count);
-    }
-    case SMR_STRAT_EAGLE_USE:
-        return stratagem_uses_for && AddStratagemEdit(mod, upgrade->type, &kUses, 1, amount, edits, count);
-    case SMR_STRAT_EAGLE_REPEAT:
-        return EagleFollowupAvailable(mod, upgrade->type) &&
-            AddStratagemEdit(mod, upgrade->type, &kCallIn, 1, amount, edits, count);
-    case SMR_STRAT_RAILCANNON_REPEAT:
-        return RailcannonAvailable(mod);
-    case SMR_STRAT_GATLING_CHAFF:
-        return GatlingAvailable(mod) && AddStratagemEdit(mod, upgrade->type, &kCooldown,
-            1 + SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_COOLDOWN) / 100, 0, edits, count);
-    case SMR_STRAT_JUMP_RAPID:
-    case SMR_STRAT_JUMP_RANGE:
+    if (effect == SMR_STRAT_RAILCANNON_REPEAT) return RailcannonAvailable(mod);
+    if ((effect == SMR_STRAT_EAGLE_USE && !stratagem_uses_for) ||
+        (effect == SMR_STRAT_EAGLE_REPEAT && !EagleFollowupAvailable(mod, upgrade->type)) ||
+        (SmrIsGatlingTargeting(effect) && !GatlingAvailable(mod))) return 0;
+    if (effect == SMR_STRAT_JUMP_RAPID || effect == SMR_STRAT_JUMP_RANGE)
         return PlanJumpPack(mod, index, effect, SMR_STRAT_NONE, edits, count);
-    case SMR_STRAT_JUMP_ASSAULT:
+    if (effect == SMR_STRAT_JUMP_ASSAULT)
         return PlanJumpPack(mod, index, SMR_STRAT_NONE, effect, edits, count);
-    case SMR_STRAT_GATLING_SLOW:
-    case SMR_STRAT_GATLING_FAST:
-        return AddStratagemEdit(mod, payload, &kGatlingInterval, 1 + amount / 100, 0, edits, count) &&
-            AddStratagemEdit(mod, payload, &kGatlingRandomInterval, 1 + amount / 100, 0, edits, count);
-    case SMR_STRAT_GATLING_COOLDOWN:
+    SmrStratagemFieldEdit fields[STRATAGEM_EDIT_LIMIT];
+    const size_t fields_count = SmrStratagemFieldEdits(&stratagem_tuning, index, upgrade->type, effect, fields);
+    if (!fields_count) return 0;
+    for (size_t i = 0; i < fields_count; ++i)
+        if (fields[i].enabled && !AddResolvedStratagemEdit(mod, index, &fields[i], NULL, edits, count)) return 0;
+    if (effect == SMR_STRAT_GATLING_STEADY && edits[0].value.number > edits[1].value.number)
     {
-        const double cooldown = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_COOLDOWN);
-        return AddStratagemEdit(mod, payload, &kGatlingSalvos, 1 + amount / 100, 0, edits, count) &&
-            AddStratagemEdit(mod, upgrade->type, &kCooldown, 1 + cooldown / 100, 0, edits, count);
-    }
-    case SMR_STRAT_GATLING_STEADY:
-        return AddStratagemEdit(mod, payload, &kGatlingAimMin, 0, amount, edits, count) &&
-            AddStratagemEdit(mod, payload, &kGatlingAimMax, 0,
-                SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_AIM_STEP_MAX), edits, count) &&
-            AddStratagemEdit(mod, payload, &kGatlingSalvoScatter, 0,
-                SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_SALVO_SCATTER), edits, count) &&
-            AddStratagemEdit(mod, payload, &kGatlingScatter, 0,
-                SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_SHELL_SCATTER), edits, count);
-    case SMR_STRAT_LASER_DAMAGE:
-    case SMR_STRAT_LASER_DURATION:
-    case SMR_STRAT_LASER_TRACKING:
-    {
-        const double duration = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_DURATION);
-        const double tracking = SmrStratagemEffectValue(&stratagem_tuning, index, effect, SMR_STRAT_VALUE_TRACKING);
-        return AddStratagemEdit(mod, payload, &kLaserDuration, 1 + duration / 100, 0, edits, count) &&
-            AddStratagemEdit(mod, payload, &kLaserTracking, 1 + tracking / 100, 0, edits, count) &&
-            AddStratagemEdit(mod, ORBITAL_LASER_DAMAGE, &kLaserDamage, 1 + amount / 100, 0, edits, count) &&
-            AddStratagemEdit(mod, ORBITAL_LASER_DAMAGE, &kLaserDurable, 1 + amount / 100, 0, edits, count);
-    }
-    default:
+        HF_API(mod)->log(mod, "Gatling aim_step_min would exceed aim_step_max.");
         return 0;
     }
+    return 1;
+}
+
+static int CompatibleStratagemTiers(HfMod* mod, size_t index, const SmrStratagemEffect picks[SMR_TIER_COUNT],
+    int validate_values)
+{
+    const StratagemUpgrade* upgrade = &kStratagemUpgrades[index];
+    if (upgrade->type == HF_STRATAGEM_LIFT850_JUMP_PACK) return 1;
+    for (size_t first = 0; first < SMR_TIER_COUNT; ++first)
+    {
+        SmrStratagemFieldEdit left[STRATAGEM_EDIT_LIMIT];
+        const size_t left_count = SmrStratagemFieldEdits(&stratagem_tuning, index, upgrade->type, picks[first], left);
+        for (size_t second = first + 1; second < SMR_TIER_COUNT; ++second)
+        {
+            SmrStratagemFieldEdit right[STRATAGEM_EDIT_LIMIT];
+            const size_t right_count = SmrStratagemFieldEdits(&stratagem_tuning, index, upgrade->type, picks[second], right);
+            for (size_t a = 0; a < left_count; ++a)
+                for (size_t b = 0; b < right_count; ++b)
+                {
+                    if (!left[a].enabled || !right[b].enabled || left[a].field != right[b].field) continue;
+                    if (left[a].operation != right[b].operation ||
+                        (left[a].operation == SMR_STRAT_OP_SET && left[a].value != right[b].value))
+                    {
+                        HF_API(mod)->log(mod, "Stratagem tiers conflict for %s.",
+                            SmrStratagemFieldSpecAt(left[a].field)->path);
+                        return 0;
+                    }
+                    if (validate_values)
+                    {
+                        StratagemEdit edits[STRATAGEM_EDIT_LIMIT];
+                        size_t count = 0;
+                        if (!AddResolvedStratagemEdit(mod, index, &left[a], &right[b], edits, &count)) return 0;
+                    }
+                }
+        }
+    }
+    return 1;
 }
 
 static int CanApplyStratagems(HfMod* mod, const SmrItemSet* equipped, const StratagemPicks* picks)
@@ -357,6 +324,15 @@ static int CanApplyStratagems(HfMod* mod, const SmrItemSet* equipped, const Stra
     purchased = stratagem_purchased;
     ReleaseSRWLockShared(&shop_lock);
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
+    {
+        SmrStratagemEffect combined[SMR_TIER_COUNT];
+        int pending = 0;
+        for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+        {
+            combined[tier] = picks->rows[i][tier] ? picks->rows[i][tier] : purchased.rows[i][tier];
+            pending |= picks->rows[i][tier] != SMR_STRAT_NONE;
+        }
+        if (!CompatibleStratagemTiers(mod, i, combined, pending)) return 0;
         for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
         {
             const SmrStratagemEffect effect = picks->rows[i][tier];
@@ -382,6 +358,7 @@ static int CanApplyStratagems(HfMod* mod, const SmrItemSet* equipped, const Stra
                 return 0;
             }
         }
+    }
     return 1;
 }
 
@@ -422,7 +399,8 @@ static void ApplyJumpPack(HfMod* mod, size_t index, const SmrStratagemEffect pic
     if (!preparing) ShopMessage(mod, SMR_TEXT_STRATAGEM_APPLY_FAILED);
 }
 
-static int ApplyEagleStartingUses(HfMod* mod, uintptr_t loadout, const uint32_t* types, uint32_t slots, uint32_t type)
+static int ApplyEagleStartingUses(HfMod* mod, uintptr_t loadout, const uint32_t* types, uint32_t slots, uint32_t type,
+    int decrease)
 {
     const HfApi* api = HF_API(mod);
     const uint64_t peer = LocalPeer(mod);
@@ -439,7 +417,7 @@ static int ApplyEagleStartingUses(HfMod* mod, uintptr_t loadout, const uint32_t*
         ExtraGrantEntry entry;
         if (api->read(slot, &entry, sizeof entry) || entry.type != type) return 0;
         if (entry.mission_grant) continue;
-        if (entry.uses >= expected) return 1;
+        if (entry.uses == expected || (!decrease && entry.uses > expected)) return 1;
         if (!entry.uses || api->write_u32_if(mod, slot + offsetof(ExtraGrantEntry, uses), entry.uses, expected))
             return 0;
         api->log(mod, "Eagle %u starting uses: %u -> %u.", type, entry.uses, expected);
@@ -448,15 +426,18 @@ static int ApplyEagleStartingUses(HfMod* mod, uintptr_t loadout, const uint32_t*
     return 0;
 }
 
-static int AddGrantedEagleUses(HfMod* mod, uintptr_t slot, uint32_t type, uint32_t extra)
+static int AddGrantedEagleUses(HfMod* mod, uintptr_t slot, uint32_t type, int64_t change)
 {
     const HfApi* api = HF_API(mod);
     ExtraGrantEntry entry;
-    if (api->read(slot, &entry, sizeof entry) || entry.type != type || !entry.mission_grant ||
-        !entry.uses || entry.uses >= UINT32_MAX - extra ||
-        api->write_u32_if(mod, slot + offsetof(ExtraGrantEntry, uses), entry.uses, entry.uses + extra))
+    if (api->read(slot, &entry, sizeof entry) || entry.type != type || !entry.mission_grant || !entry.uses)
         return 0;
-    api->log(mod, "Extra slot Eagle %u starting uses: %u -> %u.", type, entry.uses, entry.uses + extra);
+    const int64_t updated = (int64_t)entry.uses + change;
+    if (updated < 1 || updated >= UINT32_MAX) return 0;
+    if (!change) return 1;
+    if (api->write_u32_if(mod, slot + offsetof(ExtraGrantEntry, uses), entry.uses, (uint32_t)updated))
+        return 0;
+    api->log(mod, "Extra slot Eagle %u starting uses: %u -> %u.", type, entry.uses, (unsigned)updated);
     return 1;
 }
 
@@ -484,7 +465,8 @@ static void ApplyStratagems(HfMod* mod, uintptr_t loadout, const uint32_t* types
             {
                 if (active->needs_starting_uses)
                 {
-                    if (equipped && ApplyEagleStartingUses(mod, loadout, types, slots, upgrade->type))
+                    if (equipped && ApplyEagleStartingUses(mod, loadout, types, slots, upgrade->type,
+                            active->edits[0].value.number < active->edits[0].before))
                         active->needs_starting_uses = 0;
                     else
                     {
@@ -498,7 +480,7 @@ static void ApplyStratagems(HfMod* mod, uintptr_t loadout, const uint32_t* types
                 continue;
             }
             if (!equipped || !effect || active->applied ||
-                (preparing && (effect == SMR_STRAT_RAILCANNON_REPEAT || effect == SMR_STRAT_GATLING_CHAFF)))
+                (preparing && (effect == SMR_STRAT_RAILCANNON_REPEAT || SmrIsGatlingTargeting(effect))))
                 continue;
             StratagemEdit* edits = active->edits;
             size_t count, applied = 0;
@@ -509,10 +491,10 @@ static void ApplyStratagems(HfMod* mod, uintptr_t loadout, const uint32_t* types
                         break;
                 if (applied == count)
                 {
-                    // The grant has already cached its stock charges; preserve them and add only the purchased uses.
+                    // The extra slot has cached its stock charges before this settings edit.
                     if (effect == SMR_STRAT_EAGLE_USE && granted_slot &&
-                        !AddGrantedEagleUses(mod, granted_slot, upgrade->type, (uint32_t)SmrStratagemEffectValue(
-                            &stratagem_tuning, i, effect, SMR_STRAT_VALUE_AMOUNT)))
+                        !AddGrantedEagleUses(mod, granted_slot, upgrade->type,
+                            (int64_t)edits[0].value.number - (int64_t)edits[0].before))
                     {
                         UndoStratagemEdits(mod, edits, applied);
                         ShopMessage(mod, SMR_TEXT_EAGLE_USES_FAILED);
@@ -527,9 +509,10 @@ static void ApplyStratagems(HfMod* mod, uintptr_t loadout, const uint32_t* types
                     if (effect == SMR_STRAT_EAGLE_REPEAT)
                         eagle_delay[upgrade->type] = (unsigned)SmrStratagemEffectValue(&stratagem_tuning, i, effect,
                             SMR_STRAT_VALUE_DURATION);
-                    if (effect == SMR_STRAT_GATLING_CHAFF)
+                    if (SmrIsGatlingTargeting(effect))
                         StartGatling((float)SmrStratagemEffectValue(&stratagem_tuning, i, effect, SMR_STRAT_VALUE_AMOUNT),
-                            (float)SmrStratagemEffectValue(&stratagem_tuning, i, effect, SMR_STRAT_VALUE_TRACKING_SPEED));
+                            (float)SmrStratagemEffectValue(&stratagem_tuning, i, effect, SMR_STRAT_VALUE_TRACKING_SPEED),
+                            effect == SMR_STRAT_GATLING_HEAVY);
                     HF_API(mod)->log(mod, "%s upgrade active (tier %u).", SmrExtraName(upgrade->type), (unsigned)tier + 1);
                     continue;
                 }

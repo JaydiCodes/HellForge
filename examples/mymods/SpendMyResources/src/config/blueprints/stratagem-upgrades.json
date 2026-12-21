@@ -2,6 +2,7 @@
   "plus": {
     "common_samples": 15,
     "sentry_ammo_percent": 20,
+    "field_overrides": {},
     "effects": {
       "A/AC-8 Autocannon Sentry": {"extra_ammo": {"ammo_percent": null}},
       "A/FLAM-40 Flame Sentry": {"extra_ammo": {"ammo_percent": null}},
@@ -12,6 +13,10 @@
       "A/M-23 EMS Mortar Sentry": {"extra_ammo": {"ammo_percent": null}},
       "A/MG-43 Machine Gun Sentry": {"extra_ammo": {"ammo_percent": null}},
       "A/MLS-4X Rocket Sentry": {"extra_ammo": {"ammo_percent": null}},
+      "LIFT-860 Hover Pack": {
+        "heavy_pack": {"hover_duration_percent": null, "recharge_percent": null},
+        "light_pack": {"hover_duration_percent": null, "recharge_percent": null}
+      },
       "Orbital Gatling Barrage": {"steady_spread": {
         "orbital.aim_step_max": 0, "orbital.aim_step_min": 0,
         "orbital.salvo_scatter": 2, "orbital.scatter": 10
@@ -27,6 +32,7 @@
       "A/M-23 EMS Mortar Sentry": {"extra_ammo": -1},
       "A/MG-43 Machine Gun Sentry": {"extra_ammo": -1},
       "A/MLS-4X Rocket Sentry": {"extra_ammo": -1},
+      "LIFT-860 Hover Pack": {"heavy_pack": -1, "light_pack": -1},
       "Orbital Gatling Barrage": {"steady_spread": -1}
     }
   },
@@ -34,6 +40,7 @@
     "rare_samples": 10,
     "sentry_health_percent": 25,
     "eagle_extra_uses": 1,
+    "field_overrides": {},
     "effects": {
       "A/AC-8 Autocannon Sentry": {"reinforced": {"health_percent": null}},
       "A/ARC-3 Tesla Tower": {"reinforced": {"health_percent": null}},
@@ -105,6 +112,7 @@
     "eagle_follow_up_angle_min_degrees": 6,
     "eagle_follow_up_angle_max_degrees": 12,
     "railcannon_follow_up_delay_ms": 2000,
+    "field_overrides": {},
     "effects": {
       "Eagle 110mm Rocket Pods": {"follow_up_run": {
         "call_in_extra_seconds": null, "delay_ms": 2000, "distance_min": null, "distance_max": null,
@@ -154,9 +162,11 @@
         "jump.air_control_acceleration": null, "jump.air_control_max_speed": null, "jump.sustain_start_speed": null,
         "jump.sustain_start_delay": null, "jump.sustain_cutoff_speed": null
       }},
-      "Orbital Gatling Barrage": {"chaff_targeting": {
-        "search_radius": 35, "tracking_speed": 20, "cooldown_percent": 20
-      }},
+      "LIFT-860 Hover Pack": {"improved_main_engine": {"vertical_speed_range_end_percent": null}},
+      "Orbital Gatling Barrage": {
+        "chaff_targeting": {"search_radius": 35, "tracking_speed": 20, "cooldown_percent": 20},
+        "heavy_targeting": {"search_radius": 35, "tracking_speed": 20, "cooldown_percent": 20}
+      },
       "Orbital Laser": {
         "damage": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
         "duration": {"damage_percent": null, "duration_percent": null, "tracking_percent": null},
@@ -175,7 +185,8 @@
       "Eagle Strafing Run": {"follow_up_run": -1},
       "EXO-45 Patriot Exosuit": {"bolt_gun": -1},
       "LIFT-850 Jump Pack": {"assault_pack": -1},
-      "Orbital Gatling Barrage": {"chaff_targeting": -1},
+      "LIFT-860 Hover Pack": {"improved_main_engine": -1},
+      "Orbital Gatling Barrage": {"chaff_targeting": -1, "heavy_targeting": -1},
       "Orbital Laser": {"damage": -1, "duration": -1, "tracking": -1},
       "Orbital Railcannon Strike": {"follow_up_strike": -1}
     }

@@ -228,7 +228,8 @@ static void PurchasePanel(unsigned& gearCost, unsigned price[CURRENCY_COUNT], in
     SmrDestroyerStatus upgrade = SmrDestroyer(mod);
     SmrHelldiverStatus helldiver = SmrHelldiver(mod);
     SmrEquipmentStatus equipment = SmrEquipment();
-    SmrStratagemStatus stratagems = SmrStratagems();
+    SmrStratagemStatus stratagems;
+    SmrGetStratagems(&stratagems, 0);
     bool upgrades = HasSelectedUpgrades(upgrade, helldiver, equipment, stratagems);
     ImGui::TextUnformatted(SMR_TEXT_INVOICE);
     if (PurchaseInvoice(upgrade, helldiver, equipment, stratagems, upgrades, pending != 0))
@@ -236,7 +237,7 @@ static void PurchasePanel(unsigned& gearCost, unsigned price[CURRENCY_COUNT], in
         upgrade = SmrDestroyer(mod);
         helldiver = SmrHelldiver(mod);
         equipment = SmrEquipment();
-        stratagems = SmrStratagems();
+        SmrGetStratagems(&stratagems, 0);
         upgrades = HasSelectedUpgrades(upgrade, helldiver, equipment, stratagems);
         action = SmrCheckout(&gearCost, price, &pending);
     }
@@ -378,7 +379,8 @@ void CheckoutFrame(float width, float height)
         bool hasCharges = requisition != 0 || HasOtherCurrencyCharge(price);
         const SmrDestroyerStatus upgrade = destroyer ? SmrDestroyer(mod) : SmrDestroyerStatus{};
         const SmrHelldiverStatus helldiver = helldiverTab ? SmrHelldiver(mod) : SmrHelldiverStatus{};
-        SmrStratagemStatus stratagems = stratagemTab ? SmrStratagems() : SmrStratagemStatus{};
+        SmrStratagemStatus stratagems;
+        if (stratagemTab) SmrGetStratagems(&stratagems, 0);
         const std::string totalText = purchase ? PurchaseTotal(requisition, price) : std::string{};
         const float spacing = ImGui::GetStyle().ItemSpacing.y;
         float footer = loadoutsTab ? 0 : ImGui::GetFrameHeightWithSpacing() + spacing;

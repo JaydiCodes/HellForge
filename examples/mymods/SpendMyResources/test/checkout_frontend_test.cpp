@@ -241,6 +241,7 @@ extern "C" const char* SmrExtraName(uint32_t type)
     if (type == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE) return "Orbital Gatling Barrage";
     if (type == HF_STRATAGEM_ORBITAL_RAILCANNON_STRIKE) return "Orbital Railcannon Strike";
     if (type == HF_STRATAGEM_LIFT850_JUMP_PACK) return "LIFT-850 Jump Pack";
+    if (type == HF_STRATAGEM_LIFT860_HOVER_PACK) return "LIFT-860 Hover Pack";
     for (const auto& choice : extraChoices)
         if (choice.type == type) return choice.name;
     return nullptr;
@@ -265,6 +266,10 @@ extern "C" int SmrClearUpgradeSelection(HfMod*)
 }
 extern "C" SmrStratagemStatus SmrStratagems(void) { return stratagems; }
 extern "C" SmrStratagemStatus SmrAllStratagems(void) { return browseStratagems; }
+extern "C" void SmrGetStratagems(SmrStratagemStatus* status, int all)
+{
+    *status = all ? browseStratagems : stratagems;
+}
 extern "C" int SmrSelectStratagem(HfMod*, uint32_t type, SmrHelldiverTier tier, SmrStratagemEffect effect)
 {
     for (size_t i = 0; i < stratagems.count; ++i)
@@ -923,23 +928,17 @@ static std::string DrawSettingsText();
 
 static void CheckSettingsSectionNames()
 {
-    const struct { const char* file; const char* title; } expected[] = {
-        {"display", "Display and layout"},
-        {"ui-layout.json", "Shortcuts"},
-        {"hosting", "Host sharing"},
-        {"destroyer-upgrades.json", "Destroyer Upgrades"},
-        {"equipment-upgrades.json", "Equipment Upgrades"},
-        {"exchange-rates.json", "Exchange Rates"},
-        {"helldiver-upgrades.json", "Helldiver Upgrades"},
-        {"kill-rewards.json", "Kill Rewards"},
-        {"mission-rewards.json", "Mission Rewards"},
-        {"modded-content.json", "Modded Content"},
-        {"prices.json", "Prices"},
-        {"stratagem-upgrades.json", "Stratagem Upgrades"},
-    };
     const auto text = DrawSettingsText();
-    for (const auto& entry : expected)
-        CHECK(text.find(entry.title) != std::string::npos);
+    const auto general = text.find("GENERAL");
+    const auto gameplay = text.find("GAMEPLAY");
+    const auto upgrades = text.find("UPGRADES");
+    CHECK(general != std::string::npos && general < gameplay && gameplay < upgrades);
+    for (const char* title : {"Display and layout", "Shortcuts", "Host sharing"})
+        CHECK(text.find(title, general) < gameplay);
+    for (const char* title : {"Exchange Rates", "Kill Rewards", "Mission Rewards", "Modded Content", "Prices"})
+        CHECK(text.find(title, gameplay) < upgrades);
+    for (const char* title : {"Destroyer Upgrades", "Equipment Upgrades", "Helldiver Upgrades", "Stratagem Upgrades"})
+        CHECK(text.find(title, upgrades) != std::string::npos);
 }
 
 static ImGuiWindow* SettingsChild(ImGuiWindow* window, ImGuiID tab, const char* name)
@@ -1717,6 +1716,38 @@ static int EquipmentSettingsLive(HfMod*, HfRef id, const HfField* field, HfLiveV
     return 1;
 }
 
+static int StratagemSettingsLive(HfMod*, HfRef id, const HfField* field, HfLiveValue* value)
+{
+    if (id == HF_ENTITY_EXO45_PATRIOT_EXOSUIT && !strcmp(field->component, "HealthComponentData") &&
+        field->offset == offsetof(HfHealth, health))
+        value->now = HF_I32(1750);
+    else if (id == HF_ENTITY_AAC8_AUTOCANNON_SENTRY && !strcmp(field->component, "WeaponMagazineComponentData") &&
+        field->offset == offsetof(HfWeaponMagazine, capacity))
+        value->now = HF_U32(143);
+    else if (id == UINT64_C(0x08F6089289C83D22) && !strcmp(field->component, "ProjectileWeaponComponentData"))
+    {
+        if (field->offset == offsetof(HfProjectileWeapon, projectile)) value->now = HF_U32(456);
+        else if (field->offset == offsetof(HfProjectileWeapon, fire_rate) + sizeof(float)) value->now = HF_F32(42.125);
+        else return 0;
+    }
+    else if (id == UINT64_C(0xEC3575E7A93793BB) && !strcmp(field->component, "OrbitalAbilityComponentData") &&
+        field->offset == offsetof(HfOrbitalAbility, duration))
+        value->now = HF_F32(4.25);
+    else if (id == 513 && !strcmp(field->component, "DamageInfo") &&
+        field->offset == offsetof(HfDamageInfo, standard_damage))
+        value->now = HF_I32(130);
+    else if (id == HF_STRATAGEM_ORBITAL_GATLING_BARRAGE && !strcmp(field->component, "StratagemDefinition") &&
+        field->offset == offsetof(HfStratagemSettings, cooldown))
+        value->now = HF_F32(87.5);
+    else if (id == UINT64_C(0x2F257B91037AC421) && !strcmp(field->component, "BombardmentComponentData") &&
+        field->offset == offsetof(HfBombardment, scatter))
+        value->now = HF_F32(NAN);
+    else return 0;
+    value->base = value->now;
+    value->base.number = 9999;
+    return 1;
+}
+
 struct EquipmentImportFixture
 {
     std::wstring mods, editor, stats, sandbox;
@@ -2160,9 +2191,11 @@ static void CheckEquipmentConfigEditing(const EquipmentImportFixture& importFixt
 static void CheckInheritedEffectEditing()
 {
     constexpr const char* name = "stratagem-upgrades.json";
-    hfjson::Value config, original, defaults;
+    const auto previousLive = fixtureApi.get_live;
+    fixtureApi.get_live = nullptr;
+    hfjson::Value config, original;
     std::string error;
-    CHECK(ReadEditableConfig(name, original, error) && ReadDefaultConfig(name, defaults, error));
+    CHECK(ReadEditableConfig(name, original, error));
     config = original;
     config.At("plus").At("sentry_ammo_percent") = hfjson::Value::MakeNumber(23, true);
     const auto followUp = [&]() -> hfjson::Value& {
@@ -2170,6 +2203,16 @@ static void CheckInheritedEffectEditing()
     };
     config.At("super").At("effects").Erase("Eagle 110mm Rocket Pods");
     config.At("super").At("sample_costs").Erase("Eagle 110mm Rocket Pods");
+    config.At("plus").At("effects").At("Orbital Gatling Barrage").At("steady_spread")
+        .At("orbital.aim_step_min") = hfjson::Value::MakeNumber(4, true);
+    auto& aimOverride = config.At("plus").At("field_overrides").At("Orbital Gatling Barrage").At("steady_spread")
+        .At("payload.Bombardment.aim_step_min");
+    aimOverride.At("operation") = hfjson::Value::MakeString("set");
+    aimOverride.At("value") = hfjson::Value::MakeNumber(0, true);
+    auto& jumpOverride = config.At("elite").At("field_overrides").At("LIFT-850 Jump Pack").At("rapid_recharge")
+        .At("payload.Jumppack.takeoff_forward_speed");
+    jumpOverride.At("operation") = hfjson::Value::MakeString("set");
+    jumpOverride.At("value") = hfjson::Value::MakeNumber(9, true);
     CHECK(SaveEditableConfig(name, config, error));
     ToggleSettingsFixture();
     DrawLayout();
@@ -2184,7 +2227,9 @@ static void CheckInheritedEffectEditing()
     DrawLayout();
     const auto initialText = DrawSettingsText();
     CHECK(initialText.find("Shared effects") == std::string::npos &&
-        initialText.find("Add option") == std::string::npos && initialText.find("Add field") == std::string::npos);
+        initialText.find("Add option") == std::string::npos && initialText.find("Add field") == std::string::npos &&
+        initialText.find("Current: unavailable") != std::string::npos);
+    fixtureApi.get_live = StratagemSettingsLive;
     SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Eagle 110mm Rocket Pods");
     SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "plus");
     CHECK(DrawSettingsText().find("No upgrades are configured for this stratagem and tier.") != std::string::npos &&
@@ -2217,63 +2262,124 @@ static void CheckInheritedEffectEditing()
     CHECK(ReadEditableConfig(name, config, error) && followUp().GetNumber("delay_ms") == 2000 &&
         config.At("super").At("sample_costs").At("Eagle 110mm Rocket Pods").GetNumber("follow_up_run") == 10);
 
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Orbital Railcannon Strike");
+    const auto behaviorText = DrawSettingsText();
+    CHECK(behaviorText.find("Behavior settings") != std::string::npos &&
+        behaviorText.find("Current:") == std::string::npos);
     SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "EXO-45 Patriot Exosuit");
     section = upgrades;
-    for (const char* key : {"elite", "EXO-45 Patriot Exosuit", "up_armored"})
+    for (const char* key : {"elite", "EXO-45 Patriot Exosuit", "up_armored", "native-fields"})
         section = ImHashStr(key, 0, section);
-    const ImGuiID health = ImHashStr("health_percent", 0, ImHashStr("effects", 0, section));
+    const ImGuiID health = ImHashStr("payload.Health.health", 0, section);
+    const auto healthText = DrawSettingsText();
+    CHECK(healthText.find("Inherited: percent 25.") != std::string::npos &&
+        healthText.find("Current: 1750") != std::string::npos);
     ActivateScrolledInput(fields, ImHashStr("##value", 0, health));
     auto& io = ImGui::GetIO();
-    io.AddKeyEvent(ImGuiMod_Ctrl, true);
-    io.AddKeyEvent(ImGuiKey_A, true);
-    DrawLayout();
-    io.AddKeyEvent(ImGuiKey_A, false);
-    io.AddKeyEvent(ImGuiMod_Ctrl, false);
-    DrawLayout();
-    io.AddKeyEvent(ImGuiKey_Backspace, true);
-    DrawLayout();
-    io.AddKeyEvent(ImGuiKey_Backspace, false);
+    io.AddInputCharactersUTF8("31");
     DrawLayout();
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) &&
-        config.At("elite").At("effects").At("EXO-45 Patriot Exosuit").At("up_armored").At("health_percent").IsNull());
+        config.At("elite").At("field_overrides").At("EXO-45 Patriot Exosuit").At("up_armored")
+            .At("payload.Health.health").GetNumber("value") == 31 &&
+        config.At("elite").At("effects").At("EXO-45 Patriot Exosuit").At("up_armored").GetNumber("health_percent") == 25);
+    auto* operation = OpenScrolledCombo(fields, ImHashStr("##field-operation", 0, section));
+    ActivateSettingsId(operation, operation->GetID("cap"));
+    CHECK(GImGui->OpenPopupStack.empty());
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        config.At("elite").At("field_overrides").At("EXO-45 Patriot Exosuit").At("up_armored")
+            .At("payload.Health.health").GetString("operation") == "cap");
     ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, health));
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) &&
-        config.At("elite").At("effects").At("EXO-45 Patriot Exosuit").At("up_armored").GetNumber("health_percent") ==
-        defaults.At("elite").At("effects").At("EXO-45 Patriot Exosuit").At("up_armored").GetNumber("health_percent"));
+        !config.At("elite").At("field_overrides").Find("EXO-45 Patriot Exosuit"));
+
+    SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "super");
+    section = upgrades;
+    for (const char* key : {"super", "EXO-45 Patriot Exosuit", "bolt_gun", "native-fields"})
+        section = ImHashStr(key, 0, section);
+    CHECK(DrawSettingsText().find("Current: 456") != std::string::npos);
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section),
+        "patriot.ProjectileWeapon.fire_rate[1]", true);
+    CHECK(DrawSettingsText().find("Current: 42.125") != std::string::npos);
 
     SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "A/AC-8 Autocannon Sentry");
-    CHECK(DrawSettingsText().find("Leave blank to inherit 23. Edits affect only this option.") != std::string::npos);
+    const auto sentryText = DrawSettingsText();
+    CHECK(sentryText.find("Inherited: percent 23.") != std::string::npos &&
+        sentryText.find("Current: 143") != std::string::npos);
     section = upgrades;
-    for (const char* key : {"plus", "A/AC-8 Autocannon Sentry", "extra_ammo", "effects", "ammo_percent"})
+    for (const char* key : {"plus", "A/AC-8 Autocannon Sentry", "extra_ammo", "native-fields",
+            "payload.WeaponMagazine.capacity"})
         section = ImHashStr(key, 0, section);
     ActivateScrolledInput(fields, ImHashStr("##value", 0, section));
     io.AddInputCharactersUTF8("31");
     DrawLayout();
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) && config.At("plus").GetNumber("sentry_ammo_percent") == 23 &&
-        config.At("plus").At("effects").At("A/AC-8 Autocannon Sentry").At("extra_ammo").GetNumber("ammo_percent") == 31 &&
+        config.At("plus").At("field_overrides").At("A/AC-8 Autocannon Sentry").At("extra_ammo")
+            .At("payload.WeaponMagazine.capacity").GetNumber("value") == 31 &&
         config.At("plus").At("effects").At("A/FLAM-40 Flame Sentry").At("extra_ammo").At("ammo_percent").IsNull());
 
     SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Orbital Laser");
-    CHECK(DrawSettingsText().find("Leave blank to inherit 33. Edits affect only this option.") != std::string::npos);
     SelectNamedCombo(fields, ImHashStr("##upgrade-option", 0, upgrades), "duration");
-    CHECK(DrawSettingsText().find("Leave blank to inherit -15. Edits affect only this option.") != std::string::npos);
     section = upgrades;
-    for (const char* key : {"super", "Orbital Laser", "duration", "effects"})
+    for (const char* key : {"super", "Orbital Laser", "duration", "native-fields"})
         section = ImHashStr(key, 0, section);
-    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "duration_percent", true);
-    CHECK(DrawSettingsText().find("Leave blank to inherit 33. Edits affect only this option.") != std::string::npos &&
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section), "payload.OrbitalAbility.duration", true);
+    const auto durationText = DrawSettingsText();
+    CHECK(durationText.find("Inherited: percent 33.") != std::string::npos &&
+        durationText.find("Current: 4.25") != std::string::npos &&
         !editorapp::ConfigHasUnsavedChanges());
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section), "damage.DamageInfo.standard_damage", true);
+    CHECK(DrawSettingsText().find("Current: 130") != std::string::npos);
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section), "payload.OrbitalAbility.duration", true);
+    const ImGuiID duration = ImHashStr("payload.OrbitalAbility.duration", 0, section);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, duration));
+    io.AddInputCharactersUTF8("44");
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section), "payload.OrbitalAbility.movement_speed", true);
+    CHECK(DrawSettingsText().find("Inherited: percent -15.") != std::string::npos);
+    const ImGuiID speed = ImHashStr("payload.OrbitalAbility.movement_speed", 0, section);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, speed));
+    io.AddInputCharactersUTF8("-25");
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        config.At("super").At("field_overrides").At("Orbital Laser").At("duration")
+            .At("payload.OrbitalAbility.duration").GetNumber("value") == 44 &&
+        config.At("super").At("field_overrides").At("Orbital Laser").At("duration")
+            .At("payload.OrbitalAbility.movement_speed").GetNumber("value") == -25);
 
     SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Orbital Gatling Barrage");
     CHECK(DrawSettingsText().find("Steady Spread") != std::string::npos);
     section = upgrades;
-    for (const char* key : {"plus", "Orbital Gatling Barrage", "steady_spread", "effects"})
+    for (const char* key : {"plus", "Orbital Gatling Barrage", "steady_spread", "native-fields"})
         section = ImHashStr(key, 0, section);
-    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "orbital.scatter", true);
-    CHECK(DrawSettingsText().find("Leave blank to inherit 10. Edits affect only this option.") != std::string::npos);
+    const auto aimText = DrawSettingsText();
+    CHECK(aimText.find("Inherited: set 4.") != std::string::npos &&
+        aimText.find("Current: unavailable") != std::string::npos);
+    const ImGuiID aim = ImHashStr("payload.Bombardment.aim_step_min", 0, section);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, aim));
+    io.AddInputCharactersUTF8("5");
+    DrawLayout();
+    CHECK(DrawSettingsText().find("Inherited: set 4.") != std::string::npos);
+    ActivateScrolledInput(fields, ImHashStr("##value", 0, aim));
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_A, true);
+    DrawLayout();
+    io.AddKeyEvent(ImGuiKey_A, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    DrawLayout();
+    io.AddInputCharactersUTF8("0");
+    DrawLayout();
+    ActivateSettingsId(toolbar, save);
+    CHECK(!editorapp::ConfigHasUnsavedChanges());
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section), "payload.Bombardment.scatter", true);
+    const auto scatterText = DrawSettingsText();
+    CHECK(scatterText.find("Inherited: set 10.") != std::string::npos &&
+        scatterText.find("Current: unavailable") != std::string::npos);
     SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "super");
     section = upgrades;
     for (const char* key : {"super", "Orbital Gatling Barrage", "chaff_targeting", "effects"})
@@ -2287,15 +2393,37 @@ static void CheckInheritedEffectEditing()
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) &&
         config.At("super").At("effects").At("Orbital Gatling Barrage").At("chaff_targeting").GetNumber("tracking_speed") == 12.5);
-    SelectNamedCombo(fields, ImHashStr("##upgrade-field", 0, section), "cooldown_percent", true);
-    CHECK(DrawSettingsText().find("Leave blank to inherit 20. Edits affect only this option.") != std::string::npos);
-    const ImGuiID chaffCooldown = ImHashStr("cooldown_percent", 0, section);
+    section = upgrades;
+    for (const char* key : {"super", "Orbital Gatling Barrage", "chaff_targeting", "native-fields"})
+        section = ImHashStr(key, 0, section);
+    const auto cooldownText = DrawSettingsText();
+    CHECK(cooldownText.find("Inherited: percent 20.") != std::string::npos &&
+        cooldownText.find("Current: 87.5") != std::string::npos);
+    const ImGuiID chaffCooldown = ImHashStr("settings.StratagemSettings.cooldown", 0, section);
     ActivateScrolledInput(fields, ImHashStr("##value", 0, chaffCooldown));
     io.AddInputCharactersUTF8("27.5");
     DrawLayout();
     ActivateSettingsId(toolbar, save);
     CHECK(ReadEditableConfig(name, config, error) &&
-        config.At("super").At("effects").At("Orbital Gatling Barrage").At("chaff_targeting").GetNumber("cooldown_percent") == 27.5);
+        config.At("super").At("field_overrides").At("Orbital Gatling Barrage").At("chaff_targeting")
+            .At("settings.StratagemSettings.cooldown").GetNumber("value") == 27.5 &&
+        config.At("super").At("effects").At("Orbital Gatling Barrage").At("chaff_targeting").GetNumber("cooldown_percent") == 20);
+
+    SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "LIFT-850 Jump Pack");
+    SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "elite");
+    section = upgrades;
+    for (const char* key : {"elite", "LIFT-850 Jump Pack", "rapid_recharge", "native-fields"})
+        section = ImHashStr(key, 0, section);
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section), "payload.Jumppack.launch_duration", true);
+    CHECK(DrawSettingsText().find("Inherited: percent -25.") != std::string::npos);
+    SelectNamedCombo(fields, ImHashStr("##stratagem-native-field", 0, section),
+        "payload.Jumppack.takeoff_forward_speed", true);
+    CHECK(DrawSettingsText().find("Inherited: percent 0.") != std::string::npos);
+    const ImGuiID jumpForward = ImHashStr("payload.Jumppack.takeoff_forward_speed", 0, section);
+    ActivateSettingsId(fields, ImHashStr("###reset-setting", 0, jumpForward));
+    ActivateSettingsId(toolbar, save);
+    CHECK(ReadEditableConfig(name, config, error) &&
+        !config.At("elite").At("field_overrides").Find("LIFT-850 Jump Pack"));
 
     SelectNamedCombo(fields, ImHashStr("##upgrade-item", 0, upgrades), "Eagle Airstrike");
     SelectNamedCombo(fields, ImHashStr("##upgrade-tier", 0, upgrades), "super");
@@ -2326,6 +2454,7 @@ static void CheckInheritedEffectEditing()
     PressSettingsEscape();
     CHECK(!modalShown);
     CHECK(SaveEditableConfig(name, original, error));
+    fixtureApi.get_live = previousLive;
 }
 
 static void CheckCustomConfigReset()
@@ -3972,7 +4101,9 @@ static void CheckStratagemCataloguePreview(ImGuiWindow* catalogue, ImGuiID bar)
     CHECK(GImGui->LastActiveId == chaff);
     io.AddKeyEvent(ImGuiKey_Enter, false);
     DrawLayout();
-    CHECK(!UpgradeStratagems().rows[0].selected[SMR_TIER_SUPER] &&
+    SmrStratagemStatus preview;
+    UpgradeStratagems(preview);
+    CHECK(!preview.rows[0].selected[SMR_TIER_SUPER] &&
         !LoadoutHasUnsavedChanges() && !purchaseCalls);
     ActivateLayoutItem(details, "###UpgradeStats");
     text = DrawSettingsText();
@@ -4589,7 +4720,8 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     row.first[SMR_TIER_ELITE] = row.last[SMR_TIER_ELITE] = SMR_STRAT_EAGLE_USE;
     row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_EAGLE_REPEAT;
     row.eagle_repeat_available = 1;
-    CheckModalText("Elite: Extra Eagle Use", "The Eagle carries additional charges", "Show Stats", "+2 uses");
+    CheckModalText("Elite: Extra Eagle Use", "The Eagle carries additional charges", "Show Stats",
+        "settings.StratagemSettings.uses:");
     ImGuiWindow* panel = PanelWindow();
     CHECK(panel->DC.ChildWindows.Size == 2);
     ImGuiWindow* list = panel->DC.ChildWindows[0];
@@ -4612,7 +4744,7 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     io.AddMousePosEvent(details->Pos.x + details->Size.x / 2, details->Pos.y + 6);
     Draw();
     PressModalButton(details, "###UpgradeStats");
-    CheckModalText("Elite: Extra Eagle Use", "+2 uses at deployment and after each rearm", "Hide Stats",
+    CheckModalText("Elite: Extra Eagle Use", "settings.StratagemSettings.uses: add 2 (inherited)", "Hide Stats",
         "The Eagle carries additional charges");
     PressModalButton(details, "###UpgradeStats");
 
@@ -4657,7 +4789,8 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     stratagems.tuning.effects[0][SMR_STRAT_RAILCANNON_REPEAT] = {{3250}, 1u << SMR_STRAT_VALUE_AMOUNT};
     CheckModalText("Super: Follow-up Strike", "Railcannon follow-up is unavailable.", "when your beacon activates.");
     PressModalButton(details, "###UpgradeStats");
-    CheckModalText("Follow-up delay: 3.250 s after activation.", "Railcannon follow-up is unavailable.");
+    CheckModalText("Follow-up delay: 3.250 s after activation.", "Railcannon follow-up is unavailable.", nullptr,
+        "settings.StratagemSettings.");
     PressModalButton(list, "2X", SMR_TIER_SUPER, row.type);
     CHECK(!row.selected[SMR_TIER_SUPER]);
     stratagems.railcannon_available = 1;
@@ -4673,7 +4806,8 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     row.first[SMR_TIER_PLUS] = row.last[SMR_TIER_PLUS] = SMR_STRAT_GATLING_STEADY;
     row.first[SMR_TIER_ELITE] = SMR_STRAT_GATLING_SLOW;
     row.last[SMR_TIER_ELITE] = SMR_STRAT_GATLING_COOLDOWN;
-    CheckModalText("Plus: Steady Spread", "Aim step: 0-0, salvo scatter: 2, shell scatter: 10.");
+    CheckModalText("Plus: Steady Spread", "payload.Bombardment.aim_step_min: set 0 (inherited)",
+        "payload.Bombardment.scatter: set 10 (inherited)");
     PressModalButton(details, "###UpgradeStats");
     CheckModalText("Plus: Steady Spread",
         "Gatling barrage is stabilized on a point and zeroed nearer, causing a slightly larger shell spread");
@@ -4681,11 +4815,12 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     PressModalButton(list, "SS", SMR_TIER_PLUS, row.type);
     CHECK(row.selected[SMR_TIER_PLUS] == SMR_STRAT_GATLING_STEADY);
     PressModalButton(list, "FR-", SMR_TIER_ELITE, row.type);
-    CheckModalText("Elite: Reduce Fire Rate", "+50% time between shells");
+    CheckModalText("Elite: Reduce Fire Rate", "payload.Bombardment.shell_interval: percent 50% (inherited)");
     PressModalButton(list, "FR+", SMR_TIER_ELITE, row.type);
-    CheckModalText("Elite: Increase Fire Rate", "-50% time between shells");
+    CheckModalText("Elite: Increase Fire Rate", "payload.Bombardment.shell_interval: percent -50% (inherited)");
     PressModalButton(list, "CD", SMR_TIER_ELITE, row.type);
-    CheckModalText("Elite: Reduce Cooldown", "-50% salvos, -50% cooldown");
+    CheckModalText("Elite: Reduce Cooldown", "payload.Bombardment.salvos: percent -50% (inherited)",
+        "settings.StratagemSettings.cooldown: percent -50% (inherited)");
     PressModalButton("Review purchase");
     CheckModalText("Orbital Gatling Barrage - Plus: Steady Spread", "Orbital Gatling Barrage - Elite: Reduce Cooldown");
 
@@ -4699,7 +4834,12 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF};
     CheckModalText("Super: Chaff Targeting", "Searches 47 m around the beacon; tracks at 12.5 m/s. Shots keep their normal scatter.",
         "Gatling chaff targeting is unavailable.");
-    CheckModalText("+27.5% cooldown.");
+    CheckModalText("settings.StratagemSettings.cooldown: percent 27.5% (inherited)");
+    stratagems.tuning.field_overrides[0] = {42, 0, SMR_STRAT_GATLING_CHAFF, SMR_FIELD_COOLDOWN, SMR_STRAT_OP_CAP};
+    stratagems.tuning.field_override_count = 1;
+    CheckModalText("settings.StratagemSettings.cooldown: cap 42 (override)",
+        "Searches 47 m around the beacon; tracks at 12.5 m/s.");
+    stratagems.tuning.field_override_count = 0;
     PressModalButton(list, "CT", SMR_TIER_SUPER, row.type);
     CHECK(!row.selected[SMR_TIER_SUPER]);
     stratagems.gatling_chaff_available = 1;
@@ -4709,22 +4849,76 @@ static void CheckStratagemTab(const char* screenshot, bool expectGameIcons, floa
     CheckModalText("Orbital Gatling Barrage - Super: Chaff Targeting");
 
     PressModalButton("Stratagems");
+    row.first[SMR_TIER_SUPER] = SMR_STRAT_GATLING_CHAFF;
+    row.last[SMR_TIER_SUPER] = SMR_STRAT_GATLING_HEAVY;
+    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_SUPER, SMR_STRAT_GATLING_HEAVY};
+    stratagems.gatling_chaff_available = 0;
+    CheckModalText("Super: Heavy Targeting",
+        "Searches 35 m around the beacon; tracks at 20 m/s. Shots keep their normal scatter.",
+        "Gatling heavy targeting is unavailable.");
+    stratagems.gatling_chaff_available = 1;
+    PressModalButton(list, "HT", SMR_TIER_SUPER, row.type);
+    CHECK(row.selected[SMR_TIER_SUPER] == SMR_STRAT_GATLING_HEAVY);
+    PressModalButton("Review purchase");
+    CheckModalText("Orbital Gatling Barrage - Super: Heavy Targeting");
+
+    PressModalButton("Stratagems");
     row = {};
     row.type = HF_STRATAGEM_LIFT850_JUMP_PACK;
+    row.first[SMR_TIER_ELITE] = SMR_STRAT_JUMP_RAPID;
+    row.last[SMR_TIER_ELITE] = SMR_STRAT_JUMP_RANGE;
     row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_JUMP_ASSAULT;
-    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_SUPER, SMR_STRAT_JUMP_ASSAULT};
+    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_ELITE, SMR_STRAT_JUMP_RAPID};
     editorapp::upgradeDetailViews.stratagemStats = true;
-    CheckModalText("Super: Assault Pack", "Pack recharge: 3.5 s", "Forward speed: 5.");
-    CheckModalText("Vertical launch: 28.", "Launch: 0.35 s.", "Sustain: 0.25 s.");
+    CheckModalText("Elite: Rapid Recharge", "payload.Recharge.time: percent -25% (inherited)",
+        "payload.Jumppack.launch_duration: percent -25% (inherited)", "payload.Jumppack.takeoff_forward_speed");
+    CheckModalText("payload.Jumppack.launch_duration: percent -25% (inherited)", nullptr, nullptr,
+        "payload.Jumppack.launch_forward_ratio");
+    stratagems.tuning.field_overrides[0] = {8, 0, SMR_STRAT_JUMP_RAPID, SMR_FIELD_JUMP_FORWARD, SMR_STRAT_OP_SET};
+    stratagems.tuning.field_override_count = 1;
+    CheckModalText("payload.Jumppack.launch_duration: percent -25% (inherited)",
+        "payload.Jumppack.takeoff_forward_speed: set 8 (override)");
+    stratagems.tuning.field_override_count = 0;
+    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_ELITE, SMR_STRAT_JUMP_RANGE};
+    CheckModalText("Elite: Extended Range", "payload.Recharge.time: percent 25% (inherited)",
+        "payload.Jumppack.launch_duration: percent 25% (inherited)");
+    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_SUPER, SMR_STRAT_JUMP_ASSAULT};
+    CheckModalText("Super: Assault Pack", "payload.Recharge.time: set 3.5 (inherited)",
+        "payload.Jumppack.takeoff_forward_speed: set 5 (inherited)");
+    CheckModalText("payload.Jumppack.vertical_launch_velocity: set 28 (inherited)",
+        "payload.Jumppack.takeoff_speed_alternate_stance: percent 0% (inherited) (conditional, inactive)");
     auto& assault = stratagems.tuning.effects[0][SMR_STRAT_JUMP_ASSAULT];
     assault.values[SMR_STRAT_VALUE_COOLDOWN] = 4;
     assault.values[SMR_STRAT_VALUE_JUMP_FORWARD_SPEED] = 8;
     assault.set = (1u << SMR_STRAT_VALUE_COOLDOWN) | (1u << SMR_STRAT_VALUE_JUMP_FORWARD_SPEED);
-    CheckModalText("Pack recharge: 4 s", "Forward speed: 8.");
+    CheckModalText("payload.Recharge.time: set 4 (inherited)",
+        "payload.Jumppack.takeoff_forward_speed: set 8 (inherited)");
     PressModalButton(list, "AP", SMR_TIER_SUPER, row.type);
     CHECK(row.selected[SMR_TIER_SUPER] == SMR_STRAT_JUMP_ASSAULT);
     PressModalButton("Review purchase");
     CheckModalText("LIFT-850 Jump Pack - Super: Assault Pack");
+
+    PressModalButton("Stratagems");
+    row = {};
+    row.type = HF_STRATAGEM_LIFT860_HOVER_PACK;
+    row.first[SMR_TIER_PLUS] = SMR_STRAT_HOVER_HEAVY;
+    row.last[SMR_TIER_PLUS] = SMR_STRAT_HOVER_LIGHT;
+    row.first[SMR_TIER_SUPER] = row.last[SMR_TIER_SUPER] = SMR_STRAT_HOVER_ENGINE;
+    editorapp::upgradeDetailViews.stratagem = {row.type, SMR_TIER_PLUS, SMR_STRAT_HOVER_HEAVY};
+    CheckModalText("Plus: Heavy Pack", "payload.Jumppack.duration: percent 50% (inherited)",
+        "payload.Recharge.time: percent 50% (inherited)");
+    PressModalButton(list, "HV", SMR_TIER_PLUS, row.type);
+    CHECK(row.selected[SMR_TIER_PLUS] == SMR_STRAT_HOVER_HEAVY);
+    PressModalButton(list, "LT", SMR_TIER_PLUS, row.type);
+    CHECK(row.selected[SMR_TIER_PLUS] == SMR_STRAT_HOVER_LIGHT);
+    CheckModalText("Plus: Light Pack", "payload.Jumppack.duration: percent -50% (inherited)",
+        "payload.Recharge.time: percent -50% (inherited)");
+    PressModalButton(list, "ME", SMR_TIER_SUPER, row.type);
+    CHECK(row.selected[SMR_TIER_SUPER] == SMR_STRAT_HOVER_ENGINE);
+    CheckModalText("Super: Improved Main Engine",
+        "payload.Jumppack.vertical_speed_range_end: percent 50% (inherited)");
+    PressModalButton("Review purchase");
+    CheckModalText("LIFT-860 Hover Pack - Plus: Light Pack", "LIFT-860 Hover Pack - Super: Improved Main Engine");
     stratagems = {};
     PressModalButton("Destroyer");
     Draw(0.20f);

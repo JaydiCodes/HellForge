@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "jedsdead.jump-pack-rework",
+  "name": "JedsDead's Jump Pack Rework",
+  "version": "0.1.0",
+  "description": "At takeoff, uses zero forward launch ratio when stationary and the mission-spawn ratio when moving.",
+  "author": "JedsDead",
+  "gameplay": true,
+  "code": {
+    "dll": "jump_pack_rework.dll",
+    "sdk": 16,
+    "game": "25480438"
+  }
+}

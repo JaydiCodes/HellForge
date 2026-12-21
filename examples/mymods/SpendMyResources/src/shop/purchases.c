@@ -200,7 +200,7 @@ int SmrApplyUpgradeLoadout(HfMod* mod, const SmrSavedUpgrades* saved, unsigned* 
             if (stratagem_purchased.rows[row][pick->tier] != pick->effect) ++*skipped;
         }
         else if ((pick->effect == SMR_STRAT_RAILCANNON_REPEAT && !railcannon_checkout_available) ||
-            (pick->effect == SMR_STRAT_GATLING_CHAFF && !gatling_chaff_checkout_available) ||
+            (SmrIsGatlingTargeting(pick->effect) && !gatling_chaff_checkout_available) ||
             (pick->effect == SMR_STRAT_EAGLE_REPEAT && !SmrItemSetHas(&eagle_checkout_available, pick->type)))
             ++*skipped;
         else stratagem_selected.rows[row][pick->tier] = pick->effect;

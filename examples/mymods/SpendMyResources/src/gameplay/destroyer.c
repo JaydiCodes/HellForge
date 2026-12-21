@@ -1,10 +1,8 @@
 #include <float.h>
+#include "stratagem_fields.h"
 
-static const HfField kCooldown = HF_FIELD(StratagemSettings, cooldown);
 static const HfField kDelivery = HF_FIELD(StratagemSettings, delivery);
 static const HfField kHudType = HF_FIELD(StratagemSettings, hud_type);
-static const HfField kUses = HF_FIELD(StratagemSettings, uses);
-static const HfField kCallIn = HF_FIELD(StratagemSettings, call_in_time);
 enum { MAX_UPGRADE_EDITS = MAX_STRATAGEMS * 2 + 1 };
 typedef struct UpgradeEdit {
     uint32_t type;

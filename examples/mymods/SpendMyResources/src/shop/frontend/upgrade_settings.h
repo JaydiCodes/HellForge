@@ -5,7 +5,7 @@ namespace editorapp
 {
 struct UpgradeSettingsState
 {
-    std::string tier, item, option, field;
+    std::string tier, item, option, field, nativeField;
 };
 
 std::string SettingName(const std::string& key);

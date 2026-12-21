@@ -2,6 +2,7 @@
 #include "frontend_internal.h"
 #include "../../config/equipment_config.h"
 #include "../../gameplay/stratagem_catalog.h"
+#include "../../gameplay/stratagem_fields.h"
 #include "../../text/settings.h"
 #include <algorithm>
 #include <cfloat>
@@ -14,12 +15,6 @@ using hfjson::Value;
 
 enum class ChoiceNames { Plain, Tier, Destroyer, Perk, Effect };
 struct Choice { std::string key, label; };
-static constexpr const char* kEffectKeys[] = {"", "extra_ammo", "reinforced", "extra_eagle_use", "damage",
-    "duration", "tracking", "follow_up_strike", "follow_up_run", "up_armored", "bolt_gun",
-    "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown", "steady_spread",
-    "rapid_recharge", "extended_range", "assault_pack", "chaff_targeting"};
-static_assert(std::size(kEffectKeys) == SMR_STRAT_EFFECT_COUNT);
-
 static std::string ChoiceName(const std::string& key, ChoiceNames names)
 {
     static constexpr const char* destroyer[] = {"", "orbital", "eagle", "defensive", "support", "extra_slot"};
@@ -37,8 +32,8 @@ static std::string ChoiceName(const std::string& key, ChoiceNames names)
         for (size_t i = 1; i < std::size(perks); ++i)
             if (key == perks[i]) return PerkName(static_cast<SmrHelldiverPerk>(i));
     if (names == ChoiceNames::Effect)
-        for (size_t i = 1; i < std::size(kEffectKeys); ++i)
-            if (key == kEffectKeys[i]) return StratagemEffectName(static_cast<SmrStratagemEffect>(i));
+        for (size_t i = 1; i < std::size(kStratagemEffectKeys); ++i)
+            if (key == kStratagemEffectKeys[i]) return StratagemEffectName(static_cast<SmrStratagemEffect>(i));
     return SettingName(key);
 }
 
@@ -200,6 +195,7 @@ static Value* SelectTier(Value& root, UpgradeSettingsState& state)
     {
         state.option.clear();
         state.field.clear();
+        state.nativeField.clear();
     }
     return ObjectChild(&root, state.tier);
 }
@@ -285,9 +281,9 @@ static bool StratagemInheritedValue(const Value& root, const UpgradeSettingsStat
 {
     size_t index = 0, effect = 1;
     while (index < STRATAGEM_UPGRADE_COUNT && state.item != kStratagemUpgrades[index].name) ++index;
-    while (effect < std::size(kEffectKeys) && state.option != kEffectKeys[effect]) ++effect;
+    while (effect < std::size(kStratagemEffectKeys) && state.option != kStratagemEffectKeys[effect]) ++effect;
     SmrStratagemValue field;
-    if (index == STRATAGEM_UPGRADE_COUNT || effect == std::size(kEffectKeys) ||
+    if (index == STRATAGEM_UPGRADE_COUNT || effect == std::size(kStratagemEffectKeys) ||
         !StratagemValueField(static_cast<SmrStratagemEffect>(effect), state.field, field))
     {
         error = SMR_TEXT_STRATAGEM_UNKNOWN_FIELD;
@@ -308,6 +304,15 @@ static bool StratagemInheritedValue(const Value& root, const UpgradeSettingsStat
     return true;
 }
 
+static bool StratagemBehaviorField(SmrStratagemEffect effect, const std::string& field)
+{
+    if (effect == SMR_STRAT_RAILCANNON_REPEAT) return field == "delay_ms";
+    if (effect == SMR_STRAT_EAGLE_REPEAT)
+        return field == "delay_ms" || field == "distance_min" || field == "distance_max" ||
+            field == "angle_min_degrees" || field == "angle_max_degrees";
+    return SmrIsGatlingTargeting(effect) && (field == "search_radius" || field == "tracking_speed");
+}
+
 static bool DrawStratagemEffects(Value& root, Value& tier, const Value* defaults,
     UpgradeSettingsState& state, bool editable)
 {
@@ -322,16 +327,21 @@ static bool DrawStratagemEffects(Value& root, Value& tier, const Value* defaults
         for (auto& field : inherited.members) field.second = {};
         values = &inherited;
     }
-    ImGui::Separator();
-    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_EDITS);
+    size_t effect = 1;
+    while (effect < std::size(kStratagemEffectKeys) && state.option != kStratagemEffectKeys[effect]) ++effect;
+    if (effect == std::size(kStratagemEffectKeys)) return false;
     std::vector<Choice> fields;
-    AddChoices(fields, original, ChoiceNames::Plain, false);
-    AddChoices(fields, values, ChoiceNames::Plain, false);
-    if (fields.empty())
+    for (const auto* source : {original, static_cast<const Value*>(values)})
     {
-        ImGui::TextWrapped("%s", SMR_TEXT_STRATAGEM_NO_EFFECTS);
-        return false;
+        if (!source || source->kind != Value::Object) continue;
+        for (const auto& member : source->members)
+            if (StratagemBehaviorField(static_cast<SmrStratagemEffect>(effect), member.first) &&
+                std::none_of(fields.begin(), fields.end(), [&](const auto& field) { return field.key == member.first; }))
+                fields.push_back({member.first, SettingName(member.first)});
     }
+    if (fields.empty()) return false;
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", SMR_TEXT_STRATAGEM_BEHAVIOR_SETTINGS);
     ImGui::PushID("effects");
     SelectChoice("##upgrade-field", SMR_TEXT_EQUIPMENT_EDIT, fields, state.field);
     auto* current = values ? values->Find(state.field) : nullptr;
@@ -368,6 +378,124 @@ static bool DrawStratagemEffects(Value& root, Value& tier, const Value* defaults
     return true;
 }
 
+static bool DrawStratagemNativeFields(Value& root, Value& tier, UpgradeSettingsState& state, bool editable)
+{
+    size_t row = 0, effect = 1;
+    while (row < STRATAGEM_UPGRADE_COUNT && state.item != kStratagemUpgrades[row].name) ++row;
+    while (effect < std::size(kStratagemEffectKeys) && state.option != kStratagemEffectKeys[effect]) ++effect;
+    if (row == STRATAGEM_UPGRADE_COUNT || effect == std::size(kStratagemEffectKeys)) return false;
+
+    Value inherited = root;
+    for (const auto& tierName : kEquipmentTiers)
+        if (auto* section = ObjectChild(&inherited, tierName.id)) section->Erase("field_overrides");
+    SmrStratagemTuning tuning;
+    char detail[256];
+    if (!ReadStratagemInheritedConfig(hfjson::Write(inherited), &tuning, detail, sizeof detail))
+    {
+        ImGui::TextWrapped(SMR_TEXT_STRATAGEM_VALUE_UNAVAILABLE, detail);
+        return false;
+    }
+    SmrStratagemFieldEdit edits[SMR_STRATAGEM_EDIT_LIMIT];
+    const auto selectedEffect = static_cast<SmrStratagemEffect>(effect);
+    auto count = SmrStratagemFieldEdits(&tuning, row, kStratagemUpgrades[row].type, selectedEffect, edits);
+    if (!count) return false;
+    auto* overrides = ObjectChild(&tier, "field_overrides");
+    auto* entries = ObjectChild(ObjectChild(overrides, state.item), state.option);
+    if (entries)
+        for (const auto& entry : entries->members)
+            for (int candidate = 0; candidate < SMR_STRATAGEM_FIELD_COUNT; ++candidate)
+            {
+                const auto field = static_cast<SmrStratagemField>(candidate);
+                if (SmrOptionalJumpField(selectedEffect, field) && entry.first == SmrStratagemFieldSpecAt(field)->path)
+                    SmrAppendStratagemField(&tuning, row, selectedEffect, field, SMR_STRAT_OP_PERCENT, 0, 0, 0, edits, &count);
+            }
+    std::vector<Choice> choices;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const auto* spec = SmrStratagemFieldSpecAt(edits[i].field);
+        choices.push_back({spec->path, spec->path});
+    }
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_EDITS);
+    ImGui::PushID("native-fields");
+    SelectChoice("##stratagem-native-field", SMR_TEXT_EQUIPMENT_EDIT, choices, state.nativeField);
+    size_t selected = 0;
+    while (selected < count && state.nativeField != SmrStratagemFieldSpecAt(edits[selected].field)->path) ++selected;
+    if (selected == count)
+    {
+        ImGui::PopID();
+        return false;
+    }
+    const auto& inheritedEdit = edits[selected];
+    const auto* spec = SmrStratagemFieldSpecAt(inheritedEdit.field);
+    const auto* stored = entries ? entries->Find(state.nativeField) : nullptr;
+    const auto* current = stored && stored->kind == Value::Object ? stored : nullptr;
+    auto operation = current ? current->GetString("operation") : SmrStratagemOpName(inheritedEdit.operation);
+    const auto* savedValue = current ? current->Find("value") : nullptr;
+    Value value = savedValue ? *savedValue : Value{};
+    const auto inheritedNumber = Value::MakeNumber(inheritedEdit.value, false);
+    const Value inherit;
+    ImGui::BeginDisabled(!editable);
+    ImGui::TextWrapped("%s", SMR_TEXT_EQUIPMENT_OPERATION);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    bool changed = false;
+    if (ImGui::BeginCombo("##field-operation", operation.c_str()))
+    {
+        for (unsigned i = 0; i <= SMR_STRAT_OP_ADD; ++i)
+        {
+            if (spec->reference && i != SMR_STRAT_OP_SET) continue;
+            const char* name = SmrStratagemOpName(static_cast<SmrStratagemOp>(i));
+            if (ImGui::Selectable(name, operation == name) && operation != name)
+            {
+                operation = name;
+                if (value.IsNull()) value = inheritedNumber;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PushID(state.nativeField.c_str());
+    bool remove = false;
+    changed |= DrawConfigField("value", SMR_TEXT_EQUIPMENT_VALUE, value, current ? nullptr : &inherit,
+        editable, true, true, remove, inheritedNumber.text.c_str());
+    ImGui::PopID();
+    ImGui::EndDisabled();
+    const auto& upgrade = kStratagemUpgrades[row];
+    const HfRef target = SmrStratagemTargetRef(spec->target, upgrade.type, upgrade.payload);
+    HfLiveValue live{};
+    const bool hasCurrent = target && api->get_live && api->get_live(mod, target, spec->field, &live);
+    DrawCurrentValue(hasCurrent ? &live : nullptr);
+    ImGui::TextDisabled(SMR_TEXT_STRATAGEM_FIELD_INHERITED,
+        SmrStratagemOpName(inheritedEdit.operation), inheritedNumber.text.c_str());
+    if (inheritedEdit.conditional) ImGui::TextWrapped("%s", SMR_TEXT_STRATAGEM_FIELD_CONDITIONAL);
+    if (effect == SMR_STRAT_JUMP_RAPID || effect == SMR_STRAT_JUMP_RANGE || effect == SMR_STRAT_JUMP_ASSAULT)
+        ImGui::TextWrapped("%s", SMR_TEXT_STRATAGEM_JUMP_COMBINATION);
+    ImGui::PopID();
+    if (!changed) return false;
+    if (remove || value.IsNull())
+    {
+        if (entries)
+        {
+            entries->Erase(state.nativeField);
+            if (entries->members.empty())
+            {
+                auto* item = ObjectChild(overrides, state.item);
+                item->Erase(state.option);
+                if (item->members.empty()) overrides->Erase(state.item);
+            }
+        }
+    }
+    else
+    {
+        Value field;
+        field.kind = Value::Object;
+        field.At("operation") = Value::MakeString(operation);
+        field.At("value") = std::move(value);
+        tier.At("field_overrides").At(state.item).At(state.option).At(state.nativeField) = std::move(field);
+    }
+    return true;
+}
+
 static bool DrawStratagemOptions(Value& root, const Value& defaults, UpgradeSettingsState& state, bool editable)
 {
     std::vector<Choice> items;
@@ -378,6 +506,7 @@ static bool DrawStratagemOptions(Value& root, const Value& defaults, UpgradeSett
         state.tier = FirstStratagemTier(root, defaults, state.item);
         state.option.clear();
         state.field.clear();
+        state.nativeField.clear();
     }
     auto* tier = SelectTier(root, state);
     if (!tier) return false;
@@ -395,11 +524,15 @@ static bool DrawStratagemOptions(Value& root, const Value& defaults, UpgradeSett
         return false;
     }
     if (SelectChoice("##upgrade-option", SMR_TEXT_EQUIPMENT_OPTION, options, state.option))
+    {
         state.field.clear();
+        state.nativeField.clear();
+    }
     ImGui::PushID(state.tier.c_str());
     ImGui::PushID(state.item.c_str());
     ImGui::PushID(state.option.c_str());
     bool changed = DrawStratagemCost(*tier, originalTier, state.item, state.option, editable);
+    changed |= DrawStratagemNativeFields(root, *tier, state, editable);
     changed |= DrawStratagemEffects(root, *tier, originalTier, state, editable);
     ImGui::PopID();
     ImGui::PopID();

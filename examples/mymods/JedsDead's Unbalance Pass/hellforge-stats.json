@@ -939,7 +939,11 @@
       "jump.takeoff_speed": 2.813
     },
     "LIFT-860 Hover Pack": {
-      "hover.max_horizontal_speed": 8
+      "hover.max_horizontal_speed": 8,
+      "jump.sustain_cutoff_speed": 5,
+      "jump.sustain_thrust": 30,
+      "jump.sustain_duration": 0.5,
+      "jump.sustain_forward_ratio": 0.5
     },
     "SH-32 Shield Generator Pack": {
       "shield.broken_recharge_delay": 5,

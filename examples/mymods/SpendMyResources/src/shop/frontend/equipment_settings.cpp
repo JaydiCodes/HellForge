@@ -287,11 +287,7 @@ static bool DrawOptionEdit(Value& edit, const Value& bindings, const HfContent& 
     }
     HfLiveValue current{};
     ImGui::PushTextWrapPos(0);
-    if (CurrentEquipmentValue(edit, bindings, custom, current) && std::isfinite(current.now.number))
-        ImGui::TextDisabled(SMR_TEXT_EQUIPMENT_CURRENT_VALUE, current.now.type == HF_TYPE_F32 ? 9 : 10,
-            current.now.number);
-    else
-        ImGui::TextDisabled("%s", SMR_TEXT_EQUIPMENT_CURRENT_UNAVAILABLE);
+    DrawCurrentValue(CurrentEquipmentValue(edit, bindings, custom, current) ? &current : nullptr);
     ImGui::TextDisabled("%s", SMR_TEXT_EQUIPMENT_FIELD_HELP);
     ImGui::PopTextWrapPos();
     return changed;

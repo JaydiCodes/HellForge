@@ -58,6 +58,7 @@ static _Thread_local int gatling_aiming;
 static SRWLOCK gatling_lock = SRWLOCK_INIT;
 static GatlingStrike gatling_strikes[GATLING_STRIKE_LIMIT];
 static float gatling_radius, gatling_speed;
+static int gatling_heavy;
 static volatile LONG gatling_warnings, gatling_aim_busy;
 
 static int GatlingEnabled(void)
@@ -71,7 +72,7 @@ static int GatlingEnabled(void)
 static void GatlingWarning(LONG flag, const char* message)
 {
     if (!(InterlockedOr(&gatling_warnings, flag) & flag))
-        HF_API(gatling_mod)->log(gatling_mod, "Gatling chaff targeting: %s", message);
+        HF_API(gatling_mod)->log(gatling_mod, "Gatling targeting: %s", message);
 }
 
 static int GatlingFinite(const float position[3])
@@ -117,12 +118,13 @@ static int GatlingAvailable(HfMod* mod)
         !api->read(game_base + GATLING_FACTIONS, &factions, sizeof factions) && factions;
 }
 
-static void StartGatling(float radius, float speed)
+static void StartGatling(float radius, float speed, int heavy)
 {
     AcquireSRWLockExclusive(&gatling_lock);
     memset(gatling_strikes, 0, sizeof gatling_strikes);
     gatling_radius = radius;
     gatling_speed = speed;
+    gatling_heavy = heavy;
     InterlockedExchange(&gatling_warnings, 0);
     ReleaseSRWLockExclusive(&gatling_lock);
 }
@@ -132,6 +134,7 @@ static void FinishGatling(void)
     AcquireSRWLockExclusive(&gatling_lock);
     gatling_radius = 0;
     gatling_speed = 0;
+    gatling_heavy = 0;
     memset(gatling_strikes, 0, sizeof gatling_strikes);
     ReleaseSRWLockExclusive(&gatling_lock);
 }
@@ -215,7 +218,7 @@ static uint64_t GatlingObserveActivation(void* manager, int32_t element, uint32_
     if (!reason && !ReviewedGatlingRow(api)) reason = "the delivery no longer matches the reviewed Gatling";
     if (reason)
     {
-        api->log(mod, "Gatling chaff targeting skipped: %s.", reason);
+        api->log(mod, "Gatling targeting skipped: %s.", reason);
         return gatling_activate(manager, element, thrower, position, record, type, s7, s8, s9, s10);
     }
 
@@ -224,11 +227,11 @@ static uint64_t GatlingObserveActivation(void* manager, int32_t element, uint32_
     const uint64_t result = gatling_activate(manager, element, thrower, position, record, type, s7, s8, s9, s10);
     gatling_observation = NULL;
     if (!observed.captured)
-        api->log(mod, "Gatling chaff targeting: no local barrage spawned for this beacon; native aim is retained.");
+        api->log(mod, "Gatling targeting: no local barrage spawned for this beacon; native aim is retained.");
     return result;
 }
 
-static int GatlingTracked(uint32_t entity, uint32_t network, float beacon[3], float* radius)
+static int GatlingTracked(uint32_t entity, uint32_t network, float beacon[3], float* radius, int* heavy)
 {
     int found = 0;
     AcquireSRWLockShared(&gatling_lock);
@@ -237,6 +240,7 @@ static int GatlingTracked(uint32_t entity, uint32_t network, float beacon[3], fl
         {
             memcpy(beacon, gatling_strikes[i].beacon, sizeof gatling_strikes[i].beacon);
             *radius = gatling_radius;
+            *heavy = gatling_heavy;
             found = 1;
             break;
         }
@@ -244,7 +248,7 @@ static int GatlingTracked(uint32_t entity, uint32_t network, float beacon[3], fl
     return found;
 }
 
-static int GatlingChoose(const float beacon[3], float radius, GatlingTarget* best)
+static int GatlingChoose(const float beacon[3], float radius, int heavy, GatlingTarget* best)
 {
     const HfApi* api = HF_API(gatling_mod);
     uintptr_t factions;
@@ -284,7 +288,7 @@ static int GatlingChoose(const float beacon[3], float radius, GatlingTarget* bes
         const void* settings = gatling_health_settings((void*)address);
         uint32_t size;
         if (!settings || api->read((uintptr_t)settings + 0x28, &size, sizeof size) || size > 3) continue;
-        if (found && size > best->size) continue;
+        if (found && (heavy ? size < best->size : size > best->size)) continue;
         const float* position = gatling_position(descriptor.unit, 0);
         float at[3];
         if (!position || api->read((uintptr_t)position, at, sizeof at) || !GatlingFinite(at)) continue;
@@ -363,6 +367,7 @@ static float* GatlingAim(void* manager, float* out, uint32_t index, float scatte
     uint32_t count;
     GatlingDescriptor descriptor;
     float beacon[3], radius;
+    int heavy;
     if (gatling_aiming || !manager || api->read((uintptr_t)manager + 0x20, &count, sizeof count) ||
         count > GATLING_BARRAGE_LIMIT || index >= count ||
         api->read((uintptr_t)manager + 0x48, &descriptors, sizeof descriptors) || !descriptors ||
@@ -370,11 +375,11 @@ static float* GatlingAim(void* manager, float* out, uint32_t index, float scatte
         api->read(descriptors + (uintptr_t)index * sizeof descriptor_address, &descriptor_address,
             sizeof descriptor_address) || !descriptor_address ||
         api->read(descriptor_address, &descriptor, sizeof descriptor) || descriptor.resource != kGatlingPayload ||
-        !(descriptor.flags & 1) || !GatlingTracked(descriptor.entity, descriptor.network, beacon, &radius))
+        !(descriptor.flags & 1) || !GatlingTracked(descriptor.entity, descriptor.network, beacon, &radius, &heavy))
         return gatling_aim(manager, out, index, scatter);
 
     GatlingTarget target;
-    const int found = GatlingChoose(beacon, radius, &target);
+    const int found = GatlingChoose(beacon, radius, heavy, &target);
     if (!found)
     {
         GatlingFollow(descriptor.entity, descriptor.network, NULL, 0, 0, NULL);
@@ -466,7 +471,7 @@ static void InitGatling(HfMod* mod)
         !api->code_matches(exe + GATLING_UNIT_POSITION, "40 53 48 83 EC 20 48 63 DA E8 22 07 EA FF 48 8B C8") ||
         !api->code_matches(exe + GATLING_UNIT_ALIVE, "48 83 EC 28 E8 07 EA E9 FF 48 85 C0 0F 95 C0"))
     {
-        api->log(mod, "Gatling chaff targeting unavailable: the native targeting layout did not match.");
+        api->log(mod, "Gatling targeting unavailable: the native targeting layout did not match.");
         return;
     }
     gatling_mod = mod;
@@ -479,5 +484,5 @@ static void InitGatling(HfMod* mod)
     gatling_listening = !api->hook(mod, game + GATLING_AIM, (void*)GatlingAim, (void**)&gatling_aim) &&
         !api->hook(mod, game + GATLING_SPAWN, (void*)GatlingObserveSpawn, (void**)&gatling_spawn) &&
         !api->hook(mod, game + GATLING_ACTIVATE, (void*)GatlingObserveActivation, (void**)&gatling_activate);
-    if (!gatling_listening) api->log(mod, "Gatling chaff targeting unavailable: native hooks could not be installed.");
+    if (!gatling_listening) api->log(mod, "Gatling targeting unavailable: native hooks could not be installed.");
 }

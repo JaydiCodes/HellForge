@@ -11,6 +11,7 @@
 #include "../shop/shop.h"
 #include "equipment_config.h"
 #include "../gameplay/stratagem_catalog.h"
+#include "../gameplay/stratagem_fields.h"
 
 static int ReadUpgradeConfig(const std::string& text, SmrUpgradeTuning tuning[SMR_UPGRADE_COUNT],
     char* result, size_t size)
@@ -471,13 +472,21 @@ static constexpr StratagemEffectField kStratagemEffectFields[] = {
         {"orbital.aim_step_max", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX, 0, 100},
         {"orbital.salvo_scatter", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SALVO_SCATTER, 0, 100},
         {"orbital.scatter", 1u << SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_SHELL_SCATTER, 0, 100},
-        {"search_radius", 1u << SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_AMOUNT, 1, 100, true},
-        {"tracking_speed", 1u << SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_TRACKING_SPEED, 0.01, 1000},
-        {"cooldown_percent", 1u << SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_COOLDOWN, 0, 1000},
+        {"search_radius", (1u << SMR_STRAT_GATLING_CHAFF) | (1u << SMR_STRAT_GATLING_HEAVY),
+            SMR_STRAT_VALUE_AMOUNT, 1, 100, true},
+        {"tracking_speed", (1u << SMR_STRAT_GATLING_CHAFF) | (1u << SMR_STRAT_GATLING_HEAVY),
+            SMR_STRAT_VALUE_TRACKING_SPEED, 0.01, 1000},
+        {"cooldown_percent", (1u << SMR_STRAT_GATLING_CHAFF) | (1u << SMR_STRAT_GATLING_HEAVY),
+            SMR_STRAT_VALUE_COOLDOWN, 0, 1000},
         {"range_percent", 1u << SMR_STRAT_JUMP_RAPID, SMR_STRAT_VALUE_AMOUNT, -99, 0},
         {"cooldown_percent", 1u << SMR_STRAT_JUMP_RAPID, SMR_STRAT_VALUE_COOLDOWN, -99, 0},
         {"range_percent", 1u << SMR_STRAT_JUMP_RANGE, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
         {"cooldown_percent", 1u << SMR_STRAT_JUMP_RANGE, SMR_STRAT_VALUE_COOLDOWN, 0, 1000},
+        {"hover_duration_percent", 1u << SMR_STRAT_HOVER_HEAVY, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
+        {"recharge_percent", 1u << SMR_STRAT_HOVER_HEAVY, SMR_STRAT_VALUE_COOLDOWN, 0, 1000},
+        {"hover_duration_percent", 1u << SMR_STRAT_HOVER_LIGHT, SMR_STRAT_VALUE_AMOUNT, -99, 0},
+        {"recharge_percent", 1u << SMR_STRAT_HOVER_LIGHT, SMR_STRAT_VALUE_COOLDOWN, -99, 0},
+        {"vertical_speed_range_end_percent", 1u << SMR_STRAT_HOVER_ENGINE, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
         {"forward_speed_percent", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_AMOUNT, 0, 1000},
         {"cooldown_seconds", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_COOLDOWN, 0.1, 86400},
         {"vertical_launch_percent", 1u << SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_VERTICAL, -99, 0},
@@ -549,11 +558,6 @@ static bool ReadStratagemEffectValues(const hfjson::Value& object, SmrStratagemE
 static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const std::string& path,
     bool effectValues, SmrStratagemTuning& tuning, std::string& why)
 {
-    constexpr const char* effects[SMR_STRAT_EFFECT_COUNT] = {
-        "", "extra_ammo", "reinforced", "extra_eagle_use", "damage", "duration", "tracking", "follow_up_strike",
-        "follow_up_run", "up_armored", "bolt_gun", "reduce_fire_rate", "increase_fire_rate", "reduce_cooldown",
-        "steady_spread", "rapid_recharge", "extended_range", "assault_pack", "chaff_targeting"
-    };
     if (!StratagemObject(object, path, why)) return false;
     for (const auto& stratagem : object.members)
     {
@@ -570,7 +574,7 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
         for (const auto& option : stratagem.second.members)
         {
             size_t effect = upgrade.first[tier];
-            while (effect <= upgrade.last[tier] && option.first != effects[effect]) ++effect;
+            while (effect <= upgrade.last[tier] && option.first != kStratagemEffectKeys[effect]) ++effect;
             if (effect > upgrade.last[tier])
             {
                 why = SMR_TEXT_UNKNOWN_OPTION_PREFIX + name + "." + option.first + ".";
@@ -591,7 +595,91 @@ static bool ReadStratagemOptions(const hfjson::Value& object, size_t tier, const
     return true;
 }
 
-static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuning, char* result, size_t size)
+static bool ReadStratagemFieldOverrides(const hfjson::Value& object, size_t tier, const std::string& path,
+    SmrStratagemTuning& tuning, std::string& why)
+{
+    if (object.kind == hfjson::Value::Object && object.members.empty()) return true;
+    if (!StratagemObject(object, path, why)) return false;
+    for (const auto& stratagem : object.members)
+    {
+        size_t row = 0;
+        while (row < STRATAGEM_UPGRADE_COUNT && stratagem.first != kStratagemUpgrades[row].name) ++row;
+        const auto name = path + "." + stratagem.first;
+        if (row == STRATAGEM_UPGRADE_COUNT || !kStratagemUpgrades[row].first[tier])
+        {
+            why = SMR_TEXT_TIER_NO_UPGRADE + name + ".";
+            return false;
+        }
+        if (!StratagemObject(stratagem.second, name, why)) return false;
+        const auto& upgrade = kStratagemUpgrades[row];
+        for (const auto& option : stratagem.second.members)
+        {
+            size_t effect = upgrade.first[tier];
+            while (effect <= upgrade.last[tier] && option.first != kStratagemEffectKeys[effect]) ++effect;
+            const auto optionPath = name + "." + option.first;
+            if (effect > upgrade.last[tier])
+            {
+                why = SMR_TEXT_UNKNOWN_OPTION_PREFIX + optionPath + ".";
+                return false;
+            }
+            if (!StratagemObject(option.second, optionPath, why)) return false;
+            SmrStratagemFieldEdit edits[SMR_STRATAGEM_EDIT_LIMIT];
+            const auto selected = static_cast<SmrStratagemEffect>(effect);
+            const auto count = SmrStratagemFieldEdits(&tuning, row, upgrade.type, selected, edits);
+            for (const auto& entry : option.second.members)
+            {
+                size_t field = 0;
+                while (field < count && entry.first != SmrStratagemFieldSpecAt(edits[field].field)->path) ++field;
+                auto fieldId = field < count ? edits[field].field : SMR_STRATAGEM_FIELD_COUNT;
+                for (int candidate = 0; fieldId == SMR_STRATAGEM_FIELD_COUNT && candidate < SMR_STRATAGEM_FIELD_COUNT;
+                    ++candidate)
+                {
+                    const auto id = static_cast<SmrStratagemField>(candidate);
+                    if (SmrOptionalJumpField(selected, id) && entry.first == SmrStratagemFieldSpecAt(id)->path)
+                        fieldId = id;
+                }
+                const auto fieldPath = optionPath + "." + entry.first;
+                if (fieldId == SMR_STRATAGEM_FIELD_COUNT)
+                {
+                    why = SMR_TEXT_STRATAGEM_UNKNOWN_NATIVE_FIELD + fieldPath + ".";
+                    return false;
+                }
+                if (entry.second.IsNull()) continue;
+                if (!StratagemObject(entry.second, fieldPath, why)) return false;
+                const auto* operation = entry.second.Find("operation", hfjson::Value::String);
+                const auto* value = entry.second.Find("value");
+                unsigned op = 0;
+                while (operation && op <= SMR_STRAT_OP_ADD &&
+                    operation->text != SmrStratagemOpName(static_cast<SmrStratagemOp>(op))) ++op;
+                const auto* spec = SmrStratagemFieldSpecAt(fieldId);
+                double number;
+                const double min = op == SMR_STRAT_OP_PERCENT ? -100 :
+                    op == SMR_STRAT_OP_ADD ? -spec->max : spec->min;
+                const double max = op == SMR_STRAT_OP_PERCENT ? 1000 : spec->max;
+                if (entry.second.members.size() != 2 || !operation || op > SMR_STRAT_OP_ADD || !value ||
+                    (spec->reference && op != SMR_STRAT_OP_SET) ||
+                    !ReadConfigNumber(*value, min, max, false, &number) ||
+                    (op != SMR_STRAT_OP_PERCENT && spec->field->type != HF_TYPE_F32 && number != std::floor(number)))
+                {
+                    why = SMR_TEXT_STRATAGEM_INVALID_NATIVE_EDIT + fieldPath + ".";
+                    return false;
+                }
+                if (tuning.field_override_count == SMR_MAX_STRATAGEM_FIELD_OVERRIDES)
+                {
+                    why = SMR_TEXT_STRATAGEM_TOO_MANY_FIELD_EDITS;
+                    return false;
+                }
+                auto& override = tuning.field_overrides[tuning.field_override_count++];
+                override = {number, static_cast<uint8_t>(row), static_cast<uint8_t>(effect),
+                    static_cast<uint8_t>(fieldId), static_cast<uint8_t>(op)};
+            }
+        }
+    }
+    return true;
+}
+
+static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuning, char* result, size_t size,
+    bool validateRelations = true)
 {
     using namespace hfjson;
     Value document;
@@ -680,11 +768,27 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
                 }
                 ++read;
             }
+        if (const auto* overrides = section->Find("field_overrides"))
+        {
+            if (!ReadStratagemFieldOverrides(*overrides, tier, std::string(tiers[tier]) + ".field_overrides",
+                    loaded, why))
+            {
+                snprintf(result, size, "%s", why.c_str());
+                return 0;
+            }
+            ++read;
+        }
         if (!priced || read != section->members.size())
         {
             snprintf(result, size, SMR_TEXT_INVALID_STRATAGEM_TIER_PRICE, tiers[tier]);
             return 0;
         }
+    }
+    if (!validateRelations)
+    {
+        *tuning = loaded;
+        if (size) result[0] = '\0';
+        return 1;
     }
     if (loaded.eagle_follow_up_distance_min > loaded.eagle_follow_up_distance_max)
     {
@@ -698,12 +802,16 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
     }
     for (size_t i = 0; i < STRATAGEM_UPGRADE_COUNT; ++i)
     {
-        if (kStratagemUpgrades[i].first[SMR_TIER_PLUS] == SMR_STRAT_GATLING_STEADY &&
-            SmrStratagemEffectValue(&loaded, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MIN) >
-            SmrStratagemEffectValue(&loaded, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX))
+        if (kStratagemUpgrades[i].first[SMR_TIER_PLUS] == SMR_STRAT_GATLING_STEADY)
         {
-            snprintf(result, size, SMR_TEXT_STEADY_SPREAD_AIM_BOUNDS, kStratagemUpgrades[i].name);
-            return 0;
+            SmrStratagemFieldEdit edits[SMR_STRATAGEM_EDIT_LIMIT];
+            SmrStratagemFieldEdits(&loaded, i, kStratagemUpgrades[i].type, SMR_STRAT_GATLING_STEADY, edits);
+            if (edits[0].operation == SMR_STRAT_OP_SET && edits[1].operation == SMR_STRAT_OP_SET &&
+                edits[0].value > edits[1].value)
+            {
+                snprintf(result, size, SMR_TEXT_STEADY_SPREAD_AIM_BOUNDS, kStratagemUpgrades[i].name);
+                return 0;
+            }
         }
         if (kStratagemUpgrades[i].first[SMR_TIER_SUPER] != SMR_STRAT_EAGLE_REPEAT) continue;
         if (SmrStratagemEffectValue(&loaded, i, SMR_STRAT_EAGLE_REPEAT, SMR_STRAT_VALUE_DISTANCE_MIN) >
@@ -722,6 +830,12 @@ static int ReadStratagemConfig(const std::string& text, SmrStratagemTuning* tuni
     *tuning = loaded;
     if (size) result[0] = '\0';
     return 1;
+}
+
+bool ReadStratagemInheritedConfig(const std::string& text, SmrStratagemTuning* tuning, char* result, size_t size)
+{
+    // Overrides can make inherited pairs valid; the editor still needs the individual inherited values.
+    return ReadStratagemConfig(text, tuning, result, size, false) != 0;
 }
 
 extern "C" int SmrLoadStratagemConfig(SmrStratagemTuning* tuning, char* result, size_t size, const SmrConfigInput* input)

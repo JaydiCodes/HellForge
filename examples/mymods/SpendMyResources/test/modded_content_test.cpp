@@ -9,6 +9,7 @@
 #include "../src/shop/shop.h"
 #include "../src/config/config_path.h"
 #include "../src/gameplay/stratagem_catalog.h"
+#include "../src/gameplay/stratagem_fields.h"
 #include "json.h"
 
 struct HfMod { const HfApi* api; };
@@ -131,6 +132,8 @@ static void CheckSeeding(HfMod* mod, const std::wstring& legacy, const std::wstr
     auto& migratedChaff = merged.At("super").At("effects").At("Orbital Gatling Barrage").At("chaff_targeting");
     CHECK(migratedChaff.GetNumber("search_radius") == 42 && migratedChaff.GetNumber("cooldown_percent") == 20 &&
         !SmrConfigAttention()[0]);
+    CHECK(merged.At("super").At("effects").At("Orbital Gatling Barrage").At("heavy_targeting")
+        .GetNumber("search_radius") == 35);
     migratedChaff.At("search_radius") = hfjson::Value::MakeNumber(35, true);
     CHECK(hfjson::WriteAtomically(stratagems, hfjson::Write(merged)));
 
@@ -421,6 +424,13 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     auto& chaffCost = super.At("sample_costs").At(gatling).At("chaff_targeting");
     CHECK(chaff.GetNumber("search_radius") == 35 && chaff.GetNumber("tracking_speed") == 20 &&
         chaff.GetNumber("cooldown_percent") == 20 && chaffCost.AsNumber(-2) == -1);
+    auto& heavy = super.At("effects").At(gatling).At("heavy_targeting");
+    auto& heavyRadius = heavy.At("search_radius");
+    auto& heavySpeed = heavy.At("tracking_speed");
+    auto& heavyCooldown = heavy.At("cooldown_percent");
+    auto& heavyCost = super.At("sample_costs").At(gatling).At("heavy_targeting");
+    CHECK(heavy.GetNumber("search_radius") == 35 && heavy.GetNumber("tracking_speed") == 20 &&
+        heavy.GetNumber("cooldown_percent") == 20 && heavyCost.AsNumber(-2) == -1);
     for (double invalid : {0.0, 100.5, 101.0})
     {
         chaffRadius = hfjson::Value::MakeNumber(invalid, invalid != 100.5);
@@ -446,6 +456,10 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     chaffSpeed = hfjson::Value::MakeNumber(12.5, false);
     chaffCooldown = hfjson::Value::MakeNumber(37.5, false);
     chaffCost = hfjson::Value::MakeNumber(7, true);
+    heavyRadius = hfjson::Value::MakeNumber(45, true);
+    heavySpeed = hfjson::Value::MakeNumber(16.5, false);
+    heavyCooldown = hfjson::Value::MakeNumber(30, true);
+    heavyCost = hfjson::Value::MakeNumber(8, true);
     steady.At("orbital.scatter") = hfjson::Value::MakeNumber(-1, true);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("steady_spread.orbital.scatter") != std::string::npos);
     steady.At("orbital.scatter") = hfjson::Value::MakeNumber(11.5, false);
@@ -465,6 +479,10 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
         SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_AMOUNT) == 42 &&
         SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_TRACKING_SPEED) == 12.5 &&
         SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_COOLDOWN) == 37.5);
+    CHECK(SmrStratagemPrice(&tuning, gatlingIndex, SMR_TIER_SUPER, SMR_STRAT_GATLING_HEAVY, SUPER_SAMPLES) == 8 &&
+        SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_HEAVY, SMR_STRAT_VALUE_AMOUNT) == 45 &&
+        SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_HEAVY, SMR_STRAT_VALUE_TRACKING_SPEED) == 16.5 &&
+        SmrStratagemEffectValue(&tuning, gatlingIndex, SMR_STRAT_GATLING_HEAVY, SMR_STRAT_VALUE_COOLDOWN) == 30);
     chaffSpeed = hfjson::Value{};
     chaffCooldown = hfjson::Value{};
     CHECK(SaveEditableConfig(name, draft, error) && SmrLoadStratagemConfig(&tuning, detail, sizeof detail) &&
@@ -479,6 +497,10 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
     chaffSpeed = hfjson::Value::MakeNumber(20, true);
     chaffCooldown = hfjson::Value::MakeNumber(20, true);
     chaffCost = hfjson::Value::MakeNumber(-1, true);
+    heavyRadius = hfjson::Value::MakeNumber(35, true);
+    heavySpeed = hfjson::Value::MakeNumber(20, true);
+    heavyCooldown = hfjson::Value::MakeNumber(20, true);
+    heavyCost = hfjson::Value::MakeNumber(-1, true);
     super.At("eagle_follow_up_distance_min") = hfjson::Value::MakeNumber(-1, true);
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("super.eagle_follow_up_distance_min") != std::string::npos);
     super.At("eagle_follow_up_distance_min") = hfjson::Value::MakeNumber(10.25, false);
@@ -599,6 +621,11 @@ static void CheckStratagemSettings(HfMod* mod, const std::wstring& userData)
         {
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_GATLING_CHAFF, SUPER_SAMPLES) == 5 &&
                 SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_CHAFF, SMR_STRAT_VALUE_AMOUNT) == 35);
+            CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_SUPER, SMR_STRAT_GATLING_HEAVY, SUPER_SAMPLES) == 5 &&
+                SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_HEAVY, SMR_STRAT_VALUE_AMOUNT) == 35 &&
+                SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_HEAVY,
+                    SMR_STRAT_VALUE_TRACKING_SPEED) == 20 &&
+                SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_HEAVY, SMR_STRAT_VALUE_COOLDOWN) == 20);
             CHECK(SmrStratagemPrice(&tuning, i, SMR_TIER_PLUS, SMR_STRAT_GATLING_STEADY, COMMON_SAMPLES) == 15);
             CHECK(SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MIN) == 0 &&
                 SmrStratagemEffectValue(&tuning, i, SMR_STRAT_GATLING_STEADY, SMR_STRAT_VALUE_AIM_STEP_MAX) == 0 &&
@@ -658,6 +685,13 @@ static void CheckJumpPackSettings(HfMod* mod, const std::wstring& userData)
         SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_RAPID, SMR_STRAT_VALUE_COOLDOWN) == -25 &&
         SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_RANGE, SMR_STRAT_VALUE_AMOUNT) == 25 &&
         SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_RANGE, SMR_STRAT_VALUE_COOLDOWN) == 25);
+    SmrStratagemFieldEdit edits[SMR_STRATAGEM_EDIT_LIMIT];
+    CHECK(SmrStratagemFieldEdits(&tuning, index, kStratagemUpgrades[index].type, SMR_STRAT_JUMP_RAPID, edits) == 2 &&
+        edits[0].field == SMR_FIELD_JUMP_RECHARGE && edits[1].field == SMR_FIELD_JUMP_LAUNCH &&
+        edits[1].operation == SMR_STRAT_OP_PERCENT && edits[1].value == -25);
+    CHECK(SmrStratagemFieldEdits(&tuning, index, kStratagemUpgrades[index].type, SMR_STRAT_JUMP_RANGE, edits) == 2 &&
+        edits[0].field == SMR_FIELD_JUMP_RECHARGE && edits[1].field == SMR_FIELD_JUMP_LAUNCH &&
+        edits[1].operation == SMR_STRAT_OP_PERCENT && edits[1].value == 25);
     CHECK(SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_AMOUNT) == 0 &&
         SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_COOLDOWN) == 3.5 &&
         SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_VERTICAL_SPEED) == 28 &&
@@ -693,6 +727,16 @@ static void CheckJumpPackSettings(HfMod* mod, const std::wstring& userData)
     CHECK(!SaveEditableConfig(name, draft, error) && error.find("assault_pack.jump.sustain_cutoff_speed") != std::string::npos);
     assault.At("jump.sustain_cutoff_speed") = hfjson::Value::MakeNumber(7.5, false);
     draft.At("super").At("sample_costs").At(pack).At("assault_pack") = hfjson::Value::MakeNumber(8, true);
+    auto& fields = draft.At("elite").At("field_overrides").At(pack).At("rapid_recharge");
+    auto& launch = fields.At("payload.Jumppack.launch_duration");
+    launch.At("operation") = hfjson::Value::MakeString("percent");
+    launch.At("value") = hfjson::Value::MakeNumber(-40, true);
+    auto& forward = fields.At("payload.Jumppack.takeoff_forward_speed");
+    forward.At("operation") = hfjson::Value::MakeString("set");
+    forward.At("value") = hfjson::Value::MakeNumber(9, true);
+    auto& ratio = fields.At("payload.Jumppack.launch_forward_ratio");
+    ratio.At("operation") = hfjson::Value::MakeString("cap");
+    ratio.At("value") = hfjson::Value::MakeNumber(0.5, false);
     CHECK(SaveEditableConfig(name, draft, error));
     SmrEnsureConfigFiles(mod);
     CHECK(!SmrConfigAttention()[0] && SmrLoadStratagemConfig(&tuning, detail, sizeof detail) &&
@@ -704,6 +748,227 @@ static void CheckJumpPackSettings(HfMod* mod, const std::wstring& userData)
         SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_DELAY) == 0.4 &&
         SmrStratagemEffectValue(&tuning, index, SMR_STRAT_JUMP_ASSAULT, SMR_STRAT_VALUE_JUMP_SUSTAIN_CUTOFF) == 7.5 &&
         SmrStratagemPrice(&tuning, index, SMR_TIER_SUPER, SMR_STRAT_JUMP_ASSAULT, SUPER_SAMPLES) == 8);
+    const auto editCount = SmrStratagemFieldEdits(&tuning, index, kStratagemUpgrades[index].type, SMR_STRAT_JUMP_RAPID, edits);
+    CHECK(editCount == 4 &&
+        edits[1].field == SMR_FIELD_JUMP_LAUNCH && edits[1].overridden && edits[1].value == -40);
+    bool foundForward = false, foundRatio = false;
+    for (size_t i = 0; i < editCount; ++i)
+    {
+        const auto& edit = edits[i];
+        foundForward |= edit.field == SMR_FIELD_JUMP_FORWARD && edit.overridden &&
+            edit.operation == SMR_STRAT_OP_SET && edit.value == 9;
+        foundRatio |= edit.field == SMR_FIELD_JUMP_LAUNCH_FORWARD && edit.overridden &&
+            edit.operation == SMR_STRAT_OP_CAP && edit.value == 0.5;
+    }
+    CHECK(foundForward && foundRatio);
+}
+
+static void CheckHoverPackSettings(HfMod* mod, const std::wstring& userData)
+{
+    constexpr const char* name = "stratagem-upgrades.json";
+    constexpr const char* pack = "LIFT-860 Hover Pack";
+    hfjson::Value draft;
+    std::string error;
+    char detail[256];
+    SmrStratagemTuning tuning;
+    CHECK(ReadEditableConfig(name, draft, error));
+    const auto original = draft;
+    draft.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run").At("call_in_extra_seconds") =
+        hfjson::Value::MakeNumber(6.5, false);
+    for (const char* tier : {"plus", "super"})
+        for (const char* section : {"effects", "sample_costs"}) draft.At(tier).At(section).Erase(pack);
+    CHECK(hfjson::WriteAtomically(userData + L"\\stratagem-upgrades.json", hfjson::Write(draft)));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0] && ReadEditableConfig(name, draft, error) &&
+        SmrLoadStratagemConfig(&tuning, detail, sizeof detail));
+    CHECK(draft.At("super").At("effects").At("Eagle Airstrike").At("follow_up_run")
+        .GetNumber("call_in_extra_seconds") == 6.5);
+    CHECK(draft.At("plus").At("effects").At(pack).Find("heavy_pack") &&
+        draft.At("plus").At("effects").At(pack).Find("light_pack") &&
+        draft.At("super").At("effects").At(pack).At("improved_main_engine")
+            .Find("vertical_speed_range_end_percent"));
+    size_t index = 0;
+    while (index < STRATAGEM_UPGRADE_COUNT && kStratagemUpgrades[index].type != HF_STRATAGEM_LIFT860_HOVER_PACK) ++index;
+    CHECK(index < STRATAGEM_UPGRADE_COUNT);
+    CHECK(SmrStratagemPrice(&tuning, index, SMR_TIER_PLUS, SMR_STRAT_HOVER_HEAVY, COMMON_SAMPLES) == 15 &&
+        SmrStratagemPrice(&tuning, index, SMR_TIER_PLUS, SMR_STRAT_HOVER_LIGHT, COMMON_SAMPLES) == 15 &&
+        SmrStratagemPrice(&tuning, index, SMR_TIER_SUPER, SMR_STRAT_HOVER_ENGINE, SUPER_SAMPLES) == 5);
+    SmrStratagemFieldEdit edits[SMR_STRATAGEM_EDIT_LIMIT];
+    CHECK(SmrStratagemFieldEdits(&tuning, index, HF_STRATAGEM_LIFT860_HOVER_PACK, SMR_STRAT_HOVER_HEAVY, edits) == 2 &&
+        edits[0].field == SMR_FIELD_HOVER_DURATION && edits[0].operation == SMR_STRAT_OP_PERCENT &&
+        edits[0].value == 50 && edits[1].field == SMR_FIELD_JUMP_RECHARGE &&
+        edits[1].operation == SMR_STRAT_OP_PERCENT && edits[1].value == 50);
+    CHECK(SmrStratagemFieldEdits(&tuning, index, HF_STRATAGEM_LIFT860_HOVER_PACK, SMR_STRAT_HOVER_LIGHT, edits) == 2 &&
+        edits[0].field == SMR_FIELD_HOVER_DURATION && edits[0].value == -50 &&
+        edits[1].field == SMR_FIELD_JUMP_RECHARGE && edits[1].value == -50);
+    CHECK(SmrStratagemFieldEdits(&tuning, index, HF_STRATAGEM_LIFT860_HOVER_PACK, SMR_STRAT_HOVER_ENGINE, edits) == 1 &&
+        edits[0].field == SMR_FIELD_HOVER_VERTICAL_RANGE && edits[0].operation == SMR_STRAT_OP_PERCENT &&
+        edits[0].value == 50);
+    auto& heavy = draft.At("plus").At("effects").At(pack).At("heavy_pack");
+    auto& light = draft.At("plus").At("effects").At(pack).At("light_pack");
+    auto& engine = draft.At("super").At("effects").At(pack).At("improved_main_engine");
+    heavy.At("hover_duration_percent") = hfjson::Value::MakeNumber(-1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("heavy_pack.hover_duration_percent") != std::string::npos);
+    heavy.At("hover_duration_percent") = hfjson::Value::MakeNumber(75, true);
+    heavy.At("recharge_percent") = hfjson::Value::MakeNumber(30, true);
+    light.At("recharge_percent") = hfjson::Value::MakeNumber(1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("light_pack.recharge_percent") != std::string::npos);
+    light.At("hover_duration_percent") = hfjson::Value::MakeNumber(-30, true);
+    light.At("recharge_percent") = hfjson::Value::MakeNumber(-70, true);
+    engine.At("vertical_speed_range_end_percent") = hfjson::Value::MakeNumber(-1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) &&
+        error.find("improved_main_engine.vertical_speed_range_end_percent") != std::string::npos);
+    engine.At("vertical_speed_range_end_percent") = hfjson::Value::MakeNumber(65, true);
+    draft.At("plus").At("sample_costs").At(pack).At("heavy_pack") = hfjson::Value::MakeNumber(7, true);
+    auto& duration = draft.At("plus").At("field_overrides").At(pack).At("heavy_pack").At("payload.Jumppack.duration");
+    duration.At("operation") = hfjson::Value::MakeString("percent");
+    duration.At("value") = hfjson::Value::MakeNumber(80, true);
+    CHECK(SaveEditableConfig(name, draft, error));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0] && SmrLoadStratagemConfig(&tuning, detail, sizeof detail) &&
+        SmrStratagemPrice(&tuning, index, SMR_TIER_PLUS, SMR_STRAT_HOVER_HEAVY, COMMON_SAMPLES) == 7 &&
+        SmrStratagemEffectValue(&tuning, index, SMR_STRAT_HOVER_LIGHT, SMR_STRAT_VALUE_AMOUNT) == -30 &&
+        SmrStratagemEffectValue(&tuning, index, SMR_STRAT_HOVER_LIGHT, SMR_STRAT_VALUE_COOLDOWN) == -70 &&
+        SmrStratagemEffectValue(&tuning, index, SMR_STRAT_HOVER_ENGINE, SMR_STRAT_VALUE_AMOUNT) == 65);
+    CHECK(SmrStratagemFieldEdits(&tuning, index, HF_STRATAGEM_LIFT860_HOVER_PACK, SMR_STRAT_HOVER_HEAVY, edits) == 2 &&
+        edits[0].overridden && edits[0].value == 80 && !edits[1].overridden && edits[1].value == 30);
+    CHECK(SaveEditableConfig(name, original, error));
+}
+
+static void CheckStratagemFieldSettings(HfMod* mod, const std::wstring& userData)
+{
+    constexpr const char* name = "stratagem-upgrades.json";
+    constexpr const char* laser = "Orbital Laser";
+    constexpr const char* gatling = "Orbital Gatling Barrage";
+    hfjson::Value original, draft;
+    std::string error;
+    char detail[256];
+    SmrStratagemTuning tuning;
+    CHECK(ReadEditableConfig(name, original, error) && ReadDefaultConfig(name, draft, error));
+    for (const char* tier : {"plus", "elite", "super"}) draft.At(tier).Erase("field_overrides");
+    draft.At("plus").At("sentry_ammo_percent") = hfjson::Value::MakeNumber(23, true);
+    CHECK(hfjson::WriteAtomically(userData + L"\\stratagem-upgrades.json", hfjson::Write(draft)));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0] && ReadEditableConfig(name, draft, error) &&
+        draft.At("plus").GetNumber("sentry_ammo_percent") == 23 && draft.At("super").Find("field_overrides"));
+    CHECK(SmrLoadStratagemConfig(&tuning, detail, sizeof detail));
+    size_t sentry = 0, laserIndex = 0;
+    while (sentry < STRATAGEM_UPGRADE_COUNT &&
+        kStratagemUpgrades[sentry].type != HF_STRATAGEM_AG16_GATLING_SENTRY) ++sentry;
+    while (laserIndex < STRATAGEM_UPGRADE_COUNT &&
+        kStratagemUpgrades[laserIndex].type != HF_STRATAGEM_ORBITAL_LASER) ++laserIndex;
+    CHECK(sentry < STRATAGEM_UPGRADE_COUNT && laserIndex < STRATAGEM_UPGRADE_COUNT);
+    SmrStratagemFieldEdit edits[SMR_STRATAGEM_EDIT_LIMIT];
+    CHECK(SmrStratagemFieldEdits(&tuning, sentry, kStratagemUpgrades[sentry].type, SMR_STRAT_AMMO, edits) == 1 &&
+        edits[0].field == SMR_FIELD_SENTRY_CAPACITY && edits[0].operation == SMR_STRAT_OP_PERCENT &&
+        edits[0].value == 23 && !edits[0].overridden);
+
+    auto& fields = draft.At("super").At("field_overrides").At(laser).At("tracking");
+    auto& duration = fields.At("payload.OrbitalAbility.duration");
+    duration.At("operation") = hfjson::Value::MakeString("cap");
+    duration.At("value") = hfjson::Value::MakeNumber(7, true);
+    auto& damage = fields.At("damage.DamageInfo.standard_damage");
+    damage.At("operation") = hfjson::Value::MakeString("set");
+    damage.At("value") = hfjson::Value::MakeNumber(123, true);
+    fields.At("damage.DamageInfo.durable_damage") = hfjson::Value{};
+    CHECK(SaveEditableConfig(name, draft, error));
+    SmrEnsureConfigFiles(mod);
+    CHECK(!SmrConfigAttention()[0] && ReadEditableConfig(name, draft, error) &&
+        draft.At("super").At("field_overrides").At(laser).At("tracking")
+            .At("damage.DamageInfo.standard_damage").GetNumber("value") == 123 &&
+        SmrLoadStratagemConfig(&tuning, detail, sizeof detail));
+    CHECK(SmrStratagemFieldEdits(&tuning, laserIndex, kStratagemUpgrades[laserIndex].type,
+        SMR_STRAT_LASER_TRACKING, edits) == 4);
+    CHECK(edits[0].operation == SMR_STRAT_OP_CAP && edits[0].value == 7 && edits[0].overridden &&
+        edits[1].operation == SMR_STRAT_OP_PERCENT && !edits[1].overridden &&
+        edits[2].operation == SMR_STRAT_OP_SET && edits[2].value == 123 && edits[2].overridden &&
+        edits[3].operation == SMR_STRAT_OP_PERCENT && !edits[3].overridden);
+
+    auto invalid = draft;
+    invalid.At("super").At("field_overrides").At(laser).At("tracking")
+        .At("payload.OrbitalAbility.duration").At("operation") = hfjson::Value::MakeString("multiply");
+    CHECK(!SaveEditableConfig(name, invalid, error) && error.find("Invalid stratagem field") != std::string::npos);
+    invalid = draft;
+    invalid.At("super").At("field_overrides").At(laser).At("tracking")
+        .At("damage.DamageInfo.standard_damage").At("value") = hfjson::Value::MakeNumber(-1, true);
+    CHECK(!SaveEditableConfig(name, invalid, error) && error.find("Invalid stratagem field") != std::string::npos);
+    invalid = draft;
+    invalid.At("super").At("field_overrides").At(laser).At("tracking").At("payload.Health.health") = hfjson::Value{};
+    CHECK(!SaveEditableConfig(name, invalid, error) && error.find("Unknown stratagem field") != std::string::npos);
+    invalid = draft;
+    auto& duplicates = invalid.At("super").At("field_overrides").At(laser).At("tracking").members;
+    duplicates.push_back(duplicates.front());
+    const auto duplicateText = hfjson::Write(invalid);
+    const SmrConfigInput duplicateInput = {duplicateText.c_str(), nullptr};
+    CHECK(!SmrLoadStratagemConfig(&tuning, detail, sizeof detail, &duplicateInput) && strstr(detail, "Duplicate"));
+
+    invalid = draft;
+    auto& projectile = invalid.At("super").At("field_overrides").At("EXO-45 Patriot Exosuit").At("bolt_gun")
+        .At("patriot.ProjectileWeapon.projectile");
+    projectile.At("operation") = hfjson::Value::MakeString("percent");
+    projectile.At("value") = hfjson::Value::MakeNumber(10, true);
+    CHECK(!SaveEditableConfig(name, invalid, error) && error.find("Invalid stratagem field") != std::string::npos);
+    invalid = draft;
+    auto& uses = invalid.At("elite").At("field_overrides").At("Eagle Airstrike").At("extra_eagle_use")
+        .At("settings.StratagemSettings.uses");
+    uses.At("operation") = hfjson::Value::MakeString("add");
+    uses.At("value") = hfjson::Value::MakeNumber(1.5, false);
+    CHECK(!SaveEditableConfig(name, invalid, error) && error.find("Invalid stratagem field") != std::string::npos);
+
+    auto& steady = draft.At("plus").At("effects").At(gatling).At("steady_spread");
+    steady.At("orbital.aim_step_min") = hfjson::Value::MakeNumber(4, true);
+    auto& minimum = draft.At("plus").At("field_overrides").At(gatling).At("steady_spread")
+        .At("payload.Bombardment.aim_step_min");
+    minimum.At("operation") = hfjson::Value::MakeString("set");
+    minimum.At("value") = hfjson::Value::MakeNumber(0, true);
+    CHECK(SaveEditableConfig(name, draft, error));
+    minimum.At("value") = hfjson::Value::MakeNumber(1, true);
+    CHECK(!SaveEditableConfig(name, draft, error) && error.find("aim_step_min must not exceed") != std::string::npos);
+
+    CHECK(ReadDefaultConfig(name, draft, error));
+    CHECK(SaveEditableConfig(name, draft, error));
+    char captured[SMR_CONFIG_SHARE_BYTES + 1] = {};
+    const SmrConfigInput capture = {nullptr, captured};
+    CHECK(SmrLoadStratagemConfig(&tuning, detail, sizeof detail, &capture) &&
+        captured[0] && strlen(captured) < SMR_CONFIG_SHARE_BYTES);
+    const SmrConfigInput shared = {captured, nullptr};
+    CHECK(SmrLoadStratagemConfig(&tuning, detail, sizeof detail, &shared));
+    unsigned count = 0;
+    constexpr const char* tiers[] = {"plus", "elite", "super"};
+    for (size_t row = 0; row < STRATAGEM_UPGRADE_COUNT; ++row)
+        for (size_t tier = 0; tier < SMR_TIER_COUNT; ++tier)
+            for (int effect = kStratagemUpgrades[row].first[tier]; effect &&
+                effect <= kStratagemUpgrades[row].last[tier]; ++effect)
+            {
+                const auto n = SmrStratagemFieldEdits(&tuning, row, kStratagemUpgrades[row].type,
+                    static_cast<SmrStratagemEffect>(effect), edits);
+                for (size_t i = 0; i < n; ++i)
+                {
+                    const auto* spec = SmrStratagemFieldSpecAt(edits[i].field);
+                    auto& field = draft.At(tiers[tier]).At("field_overrides").At(kStratagemUpgrades[row].name)
+                        .At(kStratagemEffectKeys[effect]).At(spec->path);
+                    field.At("operation") = hfjson::Value::MakeString(spec->reference ? "set" : "percent");
+                    field.At("value") = hfjson::Value::MakeNumber(spec->reference ? 202 : 12.5, spec->reference != 0);
+                    ++count;
+                }
+            }
+    CHECK(count <= SMR_MAX_STRATAGEM_FIELD_OVERRIDES && count > 50);
+    CHECK(SaveEditableConfig(name, draft, error));
+    CHECK(SmrLoadStratagemConfig(&tuning, detail, sizeof detail, &capture) && captured[0] &&
+        strlen(captured) < SMR_CONFIG_SHARE_BYTES && tuning.field_override_count == count);
+    SmrStratagemTuning sharedTuning;
+    CHECK(SmrLoadStratagemConfig(&sharedTuning, detail, sizeof detail, &shared) &&
+        sharedTuning.field_override_count == count);
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const auto& local = tuning.field_overrides[i];
+        const auto& remote = sharedTuning.field_overrides[i];
+        CHECK(local.row == remote.row && local.effect == remote.effect && local.field == remote.field &&
+            local.operation == remote.operation && local.value == remote.value);
+    }
+    printf("PASS stratagem field config: migration, validation, %u overrides, shared snapshot %zu bytes.\n",
+        count, strlen(captured));
+    CHECK(SaveEditableConfig(name, original, error));
 }
 
 int main(int argc, char** argv)
@@ -733,6 +998,8 @@ int main(int argc, char** argv)
     CheckOptionPrices(&mod, userData);
     CheckStratagemSettings(&mod, userData);
     CheckJumpPackSettings(&mod, userData);
+    CheckHoverPackSettings(&mod, userData);
+    CheckStratagemFieldSettings(&mod, userData);
     puts("PASS upgrade config: per-option prices and effects, migration, inheritance, and invalid overrides.");
 
     WriteFile(catalog_path, "{\"author.test-pack\":{\"enemies\":{\"brute\":25},\"weapons\":{\"rifle\":750},"

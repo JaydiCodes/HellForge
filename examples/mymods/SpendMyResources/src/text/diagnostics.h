@@ -78,6 +78,9 @@
 #define SMR_TEXT_INVALID_STRATAGEM_PRICE "Invalid stratagem price: %s.%s."
 #define SMR_TEXT_INVALID_STRATAGEM_SETTING "Missing or invalid stratagem setting: %s.%s."
 #define SMR_TEXT_INVALID_STRATAGEM_TIER_PRICE "Missing positive price or unknown setting in stratagem tier: %s."
+#define SMR_TEXT_STRATAGEM_UNKNOWN_NATIVE_FIELD "Unknown stratagem field: "
+#define SMR_TEXT_STRATAGEM_INVALID_NATIVE_EDIT "Invalid stratagem field operation or value: "
+#define SMR_TEXT_STRATAGEM_TOO_MANY_FIELD_EDITS "Too many stratagem field overrides."
 #define SMR_TEXT_STEADY_SPREAD_AIM_BOUNDS \
     "plus.effects.%s.steady_spread.orbital.aim_step_min must not exceed orbital.aim_step_max."
 #define SMR_TEXT_FOLLOWUP_DISTANCE_BOUNDS \

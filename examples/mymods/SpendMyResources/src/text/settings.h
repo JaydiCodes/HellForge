@@ -42,6 +42,7 @@
 #define SMR_TEXT_SETTINGS_WINDOW "Spend My Resources - Settings"
 #define SMR_TEXT_SETTINGS_GENERAL "GENERAL"
 #define SMR_TEXT_SETTINGS_GAMEPLAY "GAMEPLAY"
+#define SMR_TEXT_SETTINGS_UPGRADES "UPGRADES"
 #define SMR_TEXT_SETTINGS_DISPLAY "Display and layout"
 #define SMR_TEXT_SETTINGS_HOSTING "Host sharing"
 #define SMR_TEXT_SETTINGS_IMMEDIATE "These changes apply immediately."
@@ -155,15 +156,16 @@
 #define SMR_TEXT_EQUIPMENT_TIER_PRICE_OVERRIDE "Weapon tier price"
 #define SMR_TEXT_EQUIPMENT_EDITS "Field edits"
 #define SMR_TEXT_EQUIPMENT_VALUE "Value"
-#define SMR_TEXT_EQUIPMENT_CURRENT_VALUE "Current: %.*g"
-#define SMR_TEXT_EQUIPMENT_CURRENT_UNAVAILABLE "Current: unavailable"
+#define SMR_TEXT_SETTINGS_CURRENT_VALUE "Current: %.*g"
+#define SMR_TEXT_SETTINGS_CURRENT_UNAVAILABLE "Current: unavailable"
 #define SMR_TEXT_EQUIPMENT_PROJECTILE_HELP "Find the reference ID in the F8 editor."
 #define SMR_TEXT_EQUIPMENT_ITEM_ID "Loadout item ID"
 #define SMR_TEXT_EQUIPMENT_TARGETS "Target record IDs"
 #define SMR_TEXT_EQUIPMENT_GUIDE_1 \
     "1. Open the HellForge editor with F8. Select a base-game primary or secondary, change its fields, and choose APPLY."
 #define SMR_TEXT_EQUIPMENT_GUIDE_2 \
-    "2. Wait for the editor to save. Open F2 (or your menu key), then Settings > Equipment Upgrades > Weapon upgrades."
+    "2. Wait for the editor to save. Open F2 (or your menu key), then Settings > UPGRADES > " \
+    "Equipment Upgrades > Weapon upgrades."
 #define SMR_TEXT_EQUIPMENT_GUIDE_3 \
     "3. Add or select the same weapon, tier and option. Choose Import editor changes. Reimporting replaces matching values."
 #define SMR_TEXT_EQUIPMENT_GUIDE_4 \
@@ -190,6 +192,10 @@
 #define SMR_TEXT_STRATAGEM_VALUE_HELP "Leave blank to inherit %s. Edits affect only this option."
 #define SMR_TEXT_STRATAGEM_VALUE_UNAVAILABLE "Inherited value unavailable: %s"
 #define SMR_TEXT_STRATAGEM_UNKNOWN_FIELD "Unknown stratagem option or field."
+#define SMR_TEXT_STRATAGEM_BEHAVIOR_SETTINGS "Behavior settings"
+#define SMR_TEXT_STRATAGEM_FIELD_INHERITED "Inherited: %s %s."
+#define SMR_TEXT_STRATAGEM_FIELD_CONDITIONAL \
+    "Alternate stance is edited only when its legacy adjustment is nonzero or this field has an override."
 #define SMR_TEXT_UPGRADE_SAMPLE_COST_HELP "Use -1 to inherit the tier price."
 #define SMR_TEXT_SETTINGS_TAB_PRICES "Prices"
 #define SMR_TEXT_SETTINGS_TAB_UPGRADES "Upgrades"

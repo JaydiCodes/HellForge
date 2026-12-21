@@ -9,6 +9,7 @@
 #include "imgui_internal.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include <algorithm>
+#include <cmath>
 #include <string_view>
 
 namespace editorapp
@@ -56,6 +57,11 @@ static const char* ConfigSectionTitle(const char* name)
     return name;
 }
 
+static bool IsUpgradeDraft(const ConfigDraft& draft)
+{
+    return !strcmp(draft.name, kEquipmentFile) || IsUpgradeSettings(draft.name);
+}
+
 static bool ResetSettingButton(const hfjson::Value* original, bool modified, bool editable)
 {
     const char* label = original ? SMR_TEXT_SETTING_RESET "###reset-setting" : SMR_TEXT_SETTING_REMOVE "###reset-setting";
@@ -73,6 +79,15 @@ void DiscardDeactivatedInput()
 {
     // ImGui can replay the last text edit after focus moves from the field to a reset button.
     GImGui->InputTextDeactivatedState.ID = 0;
+}
+
+void DrawCurrentValue(const HfLiveValue* current)
+{
+    if (current && std::isfinite(current->now.number))
+        ImGui::TextDisabled(SMR_TEXT_SETTINGS_CURRENT_VALUE,
+            current->now.type == HF_TYPE_F32 ? 9 : 10, current->now.number);
+    else
+        ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_CURRENT_UNAVAILABLE);
 }
 
 static bool MatchesSetting(std::string_view name, std::string_view query)
@@ -576,7 +591,13 @@ void ConfigFrame(float width, float height)
             ImGui::Spacing();
             ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_GAMEPLAY);
             for (size_t i = 0; i < drafts.size(); ++i)
-                NavigationItem(drafts[i].title, drafts[i].name, i + 3, drafts[i].dirty);
+                if (!IsUpgradeDraft(drafts[i]))
+                    NavigationItem(drafts[i].title, drafts[i].name, i + 3, drafts[i].dirty);
+            ImGui::Spacing();
+            ImGui::TextDisabled("%s", SMR_TEXT_SETTINGS_UPGRADES);
+            for (size_t i = 0; i < drafts.size(); ++i)
+                if (IsUpgradeDraft(drafts[i]))
+                    NavigationItem(drafts[i].title, drafts[i].name, i + 3, drafts[i].dirty);
             bool heading = false;
             for (size_t i = 0; i < jdmenu::Count(); ++i)
             {

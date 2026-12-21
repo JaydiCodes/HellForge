@@ -157,16 +157,16 @@ SmrHelldiverStatus UpgradeHelldiver()
     return status;
 }
 
-SmrStratagemStatus UpgradeStratagems()
+void UpgradeStratagems(SmrStratagemStatus& status)
 {
-    if (!BrowsingUpgrades()) return SmrStratagems();
-    SmrStratagemStatus status = SmrAllStratagems();
+    const bool browsing = BrowsingUpgrades();
+    SmrGetStratagems(&status, browsing);
+    if (!browsing) return;
     status.available = status.configured && UpgradeDraftEditable();
     for (const auto& pick : draft.stratagems)
         for (size_t i = 0; i < status.count; ++i)
             if (status.rows[i].type == pick.type && static_cast<unsigned>(pick.tier) < SMR_TIER_COUNT)
                 status.rows[i].selected[pick.tier] = pick.effect;
-    return status;
 }
 
 unsigned UpgradeEquipmentChoice(const SmrEquipmentGroup& group)
@@ -447,7 +447,8 @@ static void UpgradeCatalogue()
     if (ImGui::BeginTabItem(SMR_TEXT_TAB_STRATAGEMS))
     {
         const float side = DestroyerTileSide(ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize);
-        auto status = UpgradeStratagems();
+        SmrStratagemStatus status;
+        UpgradeStratagems(status);
         StratagemPanel(status, pending, side);
         ImGui::EndTabItem();
     }
