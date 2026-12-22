@@ -28,10 +28,6 @@ Do not submit:
   exported as a PNG or a re-encoded sound. Code that needs them reads them from the player's installation when it runs.
 - **Patches or diffs that carry the game's data,** in the repository or anywhere HellForge downloads from. A diff from
   one build to another holds the content of the build it makes.
-- **Code taken from the game.** Decompiled or disassembled source, copied functions and lifted shaders are all out. The
-  facts needed to work with the game are fine: addresses, byte patterns, structure layouts, resource ids and field
-  names, as kept in `native/mod-sdk/` and `mappings/`. Generate them with the export scripts in `scripts/` where one
-  exists, and write your own code around them.
 - **Arrowhead's server data,** such as the item catalogue, packages, prices and warbond lists the game reads from the
   API. HellForge takes them from each player's own Sync Inventory (`HellForge.Core.GameCatalog`).
   - The one exception is `data/catalogue-default`, 0.4's catalogues, which an installation without a sync plays with.
@@ -40,17 +36,6 @@ Do not submit:
     store there, until a sync can provide them as well. So is the list of which of those ids are paid
     (`data/paid-items.json`): ids, their categories and order only, no prices.
   - Test fixtures are synthetic, or read a catalogue from `HELLFORGE_TEST_CATALOGUE`.
-- **Arrowhead's or Sony's logos, key art, icons or other artwork,** in the launcher, the docs or a mod. HELLDIVERS is a
-  trademark of Sony Interactive Entertainment. Use the name only to say what HellForge or a mod works with, never as the
-  name or branding of HellForge or a mod, and never in a way that suggests either company endorses it.
-- **Leaked or confidential material,** such as internal builds, documents or source from Arrowhead, Sony or their
-  partners.
-- **Ways around ownership or onto the live game.** That means removing the Steam ownership check, or giving an account
-  premium content or Super Credits it doesn't own. It also means connecting to Arrowhead's or Sony's servers, playing
-  with people outside HellForge, or getting around an active anti-cheat ([roadmap](docs/roadmap.md), "Not planned").
-
-If you are not sure whether something is allowed, ask in an issue before you open the pull request. A pull request that
-breaks these rules is closed, and anything of this kind that reaches the repository is removed.
 
 ## Branches and pull requests
 

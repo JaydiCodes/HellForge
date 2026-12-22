@@ -1,12 +1,6 @@
 # Instructions for coding agents
 
-For AI agents that change this repository. People get the same rules from [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Before you write
-
-- Read [CONTRIBUTING.md](CONTRIBUTING.md), "Writing docs and comments" in particular.
-- Find the page your change belongs on in [docs/README.md](docs/README.md). Change that page instead of adding text
-  somewhere new.
+For AI agents that change this repository (not the mod content). People get the same rules from [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Docs
 
