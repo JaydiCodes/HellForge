@@ -19,7 +19,9 @@ set "deployed="
 for /d %%D in ("%~dp0*") do (
   if exist "%%~fD\hellforge-mod.json" if not exist "%%~fD\hellforge-mod.json\" (
     if /I "%%~nxD"=="SpendMyResources" (
-      call :deployMod "%artifacts%\SpendMyResources" "%%~nxD"
+      call :deployPrebuilt "%artifacts%\SpendMyResources" "%%~nxD" "SpendMyResources"
+    ) else if /I "%%~nxD"=="JedsDead's Jump Pack Rework" (
+      call :deployJumpPack "%%~fD" "%%~nxD" "JumpPackRework"
     ) else if /I "%%~nxD"=="%unbalanceMod%" (
       call :deployPrebuilt "%artifacts%\UnbalancePass" "%%~nxD" "UnbalancePass"
     ) else if /I "%%~nxD"=="%jammerMod%" (
@@ -56,25 +58,35 @@ exit /b 0
 robocopy "%~1" "%destination%\%~2" /E /XJ /R:2 /W:1
 exit /b %ERRORLEVEL%
 
+:deployJumpPack
+set "target=%destination%\%~2"
+robocopy "%~1" "%target%" hellforge-mod.json jump_pack_rework.dll icon.png CHANGELOG-*.md /R:2 /W:1
+if errorlevel 8 exit /b %ERRORLEVEL%
+robocopy "%~dp0..\.." "%target%" LICENSE /R:2 /W:1
+if errorlevel 8 exit /b %ERRORLEVEL%
+robocopy "%~1\src" "%target%\source\src" *.c *.h /E /XJ /R:2 /W:1 /XD test tests .*
+if errorlevel 8 exit /b %ERRORLEVEL%
+goto :cleanPackage
+
 :deployPrebuilt
-call :deployMod "%~1" "%~2"
+set "target=%destination%\%~2"
+robocopy "%~1" "%target%" /E /XJ /R:2 /W:1 /XD test tests .* /XF *.pdb *.obj *.lib *.exp *.html thumbnail.png
 if errorlevel 8 exit /b %ERRORLEVEL%
 
-rem Leftover src would make the launcher build and load the gameplay-only DLL.
-set "oldSource=%destination%\%~2\src"
-if not exist "%oldSource%\" exit /b 0
-if exist "%~1\src\" exit /b 0
+:cleanPackage
+rem Preserve development files from older full-folder deployments outside mods.
 for %%B in ("%destination%\..\HellForge-mod-deploy-backups\%~3-%RANDOM%-%RANDOM%") do set "backup=%%~fB"
-mkdir "%backup%"
-if errorlevel 1 goto :backupFailed
-move /Y "%oldSource%" "%backup%\src" >nul
-if errorlevel 1 goto :backupFailed
-echo Backed up old %~3 sources to "%backup%\src".
+for %%G in ("%target%\src" "%target%\test" "%target%\tests" "%target%\.tests" "%target%\icon.html" "%target%\thumbnail.html" "%target%\thumbnail.png" "%target%\*.pdb" "%target%\*.obj" "%target%\*.lib" "%target%\*.exp") do (
+  if exist "%%~fG" (
+    if not exist "%backup%\" mkdir "%backup%" || exit /b 8
+    move /Y "%%~fG" "%backup%\" >nul || exit /b 8
+  )
+)
+if exist "%target%\source\shared-menu\test\" (
+  mkdir "%backup%\source\shared-menu" || exit /b 8
+  move /Y "%target%\source\shared-menu\test" "%backup%\source\shared-menu\" >nul || exit /b 8
+)
 exit /b 0
-
-:backupFailed
-echo Could not back up "%oldSource%" to "%backup%\src". The menu-enabled upgrade is incomplete. 1>&2
-exit /b 8
 
 :buildFailed
 set "buildResult=%ERRORLEVEL%"

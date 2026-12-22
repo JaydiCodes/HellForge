@@ -29,16 +29,72 @@ $project=Split-Path -Parent $PSScriptRoot
 $buildTools=& (Join-Path $PSScriptRoot 'Get-BuildTools.ps1')
 $zig=$buildTools.Zig
 $testOut=Join-Path $project 'artifacts/editor/test'
-function Copy-StandaloneModSources([string]$destination,[string[]]$folders) {
+function Test-StandaloneMarkdown([string]$name) {
+    return $name -match '^(README|CHANGELOG)(?:[-._].*)?\.md$'
+}
+function Copy-StandaloneModSources([string]$destination,[string[]]$folders,[switch]$WithoutDevelopment) {
     # A top-level src folder can make HellForge build its own DLL without the overlay.
     $sourceOut=Join-Path $destination 'source'
     if(Test-Path -LiteralPath $sourceOut){Remove-Item -LiteralPath $sourceOut -Recurse -Force}
     New-Item -ItemType Directory $sourceOut|Out-Null
     Copy-Item -LiteralPath $folders -Destination $sourceOut -Recurse
+    if($WithoutDevelopment){
+        $directories=@(Get-ChildItem -LiteralPath $sourceOut -Directory -Recurse -Force |
+            Where-Object {$_.Name -in @('test','tests') -or $_.Name.StartsWith('.')} |
+            Sort-Object {$_.FullName.Length} -Descending)
+        foreach($directory in $directories){Remove-Item -LiteralPath $directory.FullName -Recurse -Force}
+        foreach($file in (Get-ChildItem -LiteralPath $sourceOut -File -Recurse -Force)){
+            if($file.Name.StartsWith('.') -or ($file.Extension -ieq '.md' -and -not (Test-StandaloneMarkdown $file.Name))){
+                Remove-Item -LiteralPath $file.FullName -Force
+            }
+        }
+    }
 }
 function Copy-StandaloneModChangelogs([string]$mod,[string]$destination) {
     foreach($file in (Get-ChildItem -LiteralPath $mod -Filter 'CHANGELOG-*.md' -File)){
         Copy-Item -LiteralPath $file.FullName -Destination $destination
+    }
+}
+function Get-JammerPackageLeaks([string]$folder,[switch]$IgnoreWorkspace) {
+    foreach($file in (Get-ChildItem -LiteralPath $folder -File -Recurse -Force)){
+        $relative=$file.FullName.Substring($folder.Length+1)
+        $parts=$relative -split '[\\/]'
+        if($IgnoreWorkspace -and (($parts|Where-Object {$_.StartsWith('.') -or $_.StartsWith('~$')}) -or
+            $parts[0] -ceq 'build' -or $relative -match '\.(user|tmp)$')){continue}
+        if($relative -match '(^|[\\/])tests?([\\/]|$)' -or
+            ($file.Extension -ieq '.md' -and -not (Test-StandaloneMarkdown $file.Name))){$relative}
+    }
+}
+function Test-JammerPackaging {
+    $fixture=Join-Path $testOut ('jammer-package-'+[guid]::NewGuid().ToString('N'))
+    $fixtureSource=Join-Path $fixture 'input\src'
+    $output=Join-Path $fixture 'output'
+    try {
+        New-Item -ItemType Directory -Force $fixtureSource,(Join-Path $fixtureSource 'tests'),$output|Out-Null
+        foreach($name in @('keep.c','README.en.md','CHANGELOG-1.0.0.md','investigation.MD')){
+            [IO.File]::WriteAllText((Join-Path $fixtureSource $name),'fixture')
+        }
+        [IO.File]::WriteAllText((Join-Path $fixtureSource 'tests\fixture.c'),'fixture')
+        Copy-StandaloneModSources $output @($fixtureSource) -WithoutDevelopment
+        $copied=Join-Path $output 'source\src'
+        foreach($name in @('keep.c','README.en.md','CHANGELOG-1.0.0.md')){
+            if(-not(Test-Path -LiteralPath (Join-Path $copied $name))){throw "Jammer packaging omitted $name."}
+        }
+        foreach($name in @('tests\fixture.c','investigation.MD')){
+            if(Test-Path -LiteralPath (Join-Path $copied $name)){throw "Jammer packaging included $name."}
+        }
+        New-Item -ItemType Directory -Force (Join-Path $output 'tests'),(Join-Path $output '.dev')|Out-Null
+        [IO.File]::WriteAllText((Join-Path $output 'testing.MD'),'fixture')
+        [IO.File]::WriteAllText((Join-Path $output 'tests\fixture.c'),'fixture')
+        [IO.File]::WriteAllText((Join-Path $output '.dev\testing.md'),'fixture')
+        $all=@(Get-JammerPackageLeaks $output)
+        $visible=@(Get-JammerPackageLeaks $output -IgnoreWorkspace)
+        if($all.Count -ne 3 -or $visible.Count -ne 2 -or $visible -notcontains 'testing.MD' -or
+            $visible -notcontains (Join-Path 'tests' 'fixture.c')){
+            throw 'Jammer packaging did not detect stale development files.'
+        }
+    } finally {
+        if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
     }
 }
 function Build-OverlayTest {
@@ -185,7 +241,7 @@ if($UnbalancePass){
         (Join-Path $mod 'README.md'),(Join-Path $mod 'change-list.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
-    Copy-StandaloneModSources $out @($src,$frontend,$shared)
+    Copy-StandaloneModSources $out @($src,$frontend,$shared) -WithoutDevelopment
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null
@@ -225,6 +281,8 @@ if($UnbalancePass){
 }
 if($JammerOverhaul){
     $mod=Join-Path $project 'examples\mymods\Stratagem Jammer Scramble'
+    $sourceLeaks=@(Get-JammerPackageLeaks $mod -IgnoreWorkspace)
+    if($sourceLeaks.Count){throw ('Move jammer development files into dot files or folders: '+($sourceLeaks -join ', '))}
     $src=Join-Path $mod 'src'
     $frontend=Join-Path $mod 'overlay'
     $editor=Join-Path $project 'native\editor'
@@ -243,16 +301,21 @@ if($JammerOverhaul){
     if($LASTEXITCODE){throw 'Jammer Overhaul overlay did not compile.'}
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'icon.png'),(Join-Path $project 'LICENSE') -Destination $out
-    Copy-StandaloneModChangelogs $mod $out
+    foreach($file in (Get-ChildItem -LiteralPath $mod -File|Where-Object {Test-StandaloneMarkdown $_.Name})){
+        Copy-Item -LiteralPath $file.FullName -Destination $out
+    }
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
-    Copy-StandaloneModSources $out @($src,$frontend,$shared)
+    Copy-StandaloneModSources $out @($src,$frontend,$shared) -WithoutDevelopment
+    $packageLeaks=@(Get-JammerPackageLeaks $out)
+    if($packageLeaks.Count){throw ('Move development files out of the jammer build output: '+($packageLeaks -join ', '))}
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null
+        Test-JammerPackaging
         foreach($fixture in @('tower_pairs_test','settings_test')){
             $executable=Join-Path $testOut ('jammer_'+$fixture+'.exe')
             & $zig cc -target x86_64-windows-gnu -O1 -UNDEBUG -Wall -Werror -Wno-unused-parameter -I $sdk `
-                (Join-Path $mod ('tests\'+$fixture+'.c')) -o $executable
+                (Join-Path $mod ('.tests\'+$fixture+'.c')) -o $executable
             if($LASTEXITCODE){throw "The jammer $fixture fixture did not compile."}
             Push-Location $testOut
             try { & $executable; if($LASTEXITCODE){throw "The jammer $fixture fixture failed."} }
@@ -260,14 +323,14 @@ if($JammerOverhaul){
         }
         $headerTest=Join-Path $testOut 'jammer_settings_header_test.exe'
         & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $sdk `
-            (Join-Path $mod 'tests\settings_header_cpp_test.cpp') $gameplay -o $headerTest
+            (Join-Path $mod '.tests\settings_header_cpp_test.cpp') $gameplay -o $headerTest
         if($LASTEXITCODE){throw 'The jammer C++ settings interface did not compile.'}
         & $headerTest
         if($LASTEXITCODE){throw 'The jammer C++ settings interface fixture failed.'}
         $frontendTest=Join-Path $testOut 'jammer_menu_frontend_test.exe'
         $imguiCore=@($built|Where-Object {[IO.Path]::GetFileName($_) -notlike 'imgui_impl_*'})
         & $zig c++ @common -Wall -Werror -Wno-unused-parameter -I $src -I $shared `
-            (Join-Path $mod 'tests\menu_frontend_test.cpp') (Join-Path $shared 'theme.cpp') @imguiCore -o $frontendTest
+            (Join-Path $mod '.tests\menu_frontend_test.cpp') (Join-Path $shared 'theme.cpp') @imguiCore -o $frontendTest
         if($LASTEXITCODE){throw 'The jammer menu frontend fixture did not compile.'}
         & $frontendTest
         if($LASTEXITCODE){throw 'The jammer menu frontend fixture failed.'}
@@ -503,7 +566,7 @@ if($SpendMyResources){
     Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'icon.png'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
-    Copy-StandaloneModSources $out @($src,$shared)
+    Copy-StandaloneModSources $out @($src,$shared) -WithoutDevelopment
     Write-Output "Built standalone mod: $dll"
     if($Test){
         New-Item -ItemType Directory $testOut -Force|Out-Null
