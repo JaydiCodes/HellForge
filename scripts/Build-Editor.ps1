@@ -181,7 +181,7 @@ if($UnbalancePass){
         -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -luser32 -o $dll
     if($LASTEXITCODE){throw 'UnBalance Pass overlay did not compile.'}
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
-    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'hellforge-stats.json'),
+    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'hellforge-stats.json'),(Join-Path $mod 'icon.png'),
         (Join-Path $mod 'README.md'),(Join-Path $mod 'change-list.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
@@ -242,7 +242,7 @@ if($JammerOverhaul){
         -ld3d11 -ld3d12 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -lole32 -luser32 -o $dll
     if($LASTEXITCODE){throw 'Jammer Overhaul overlay did not compile.'}
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
-    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'icon.png'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
     Copy-StandaloneModSources $out @($src,$frontend,$shared)
@@ -500,7 +500,7 @@ if($SpendMyResources){
         }
     }
     Get-ChildItem -LiteralPath $out -Filter '*.lib' | Remove-Item
-    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
+    Copy-Item -LiteralPath (Join-Path $mod 'hellforge-mod.json'),(Join-Path $mod 'icon.png'),(Join-Path $mod 'README.md'),(Join-Path $project 'LICENSE') -Destination $out
     Copy-StandaloneModChangelogs $mod $out
     Copy-Item -LiteralPath (Join-Path $imgui 'LICENSE.txt') -Destination (Join-Path $out 'imgui-LICENSE.txt')
     Copy-StandaloneModSources $out @($src,$shared)

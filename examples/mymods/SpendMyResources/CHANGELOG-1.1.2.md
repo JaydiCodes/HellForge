@@ -19,32 +19,37 @@ Changes since [1.0.1](CHANGELOG-1.0.1.md).
 - **Upgrade loadouts.** Browse upgrades and save loadouts per offline profile from **Upgrades** in the mod menu. Apply
   one at checkout, or choose a default. Use **X** to remove individual upgrades or clear them all on the purchase invoice
   without changing the saved loadout. Purchase is still manual.
+- **Mission time bonus.** Missions pay 100 Requisition per minute remaining by default, prorated and rounded down.
+  Change the rate in **Settings > Mission Rewards**, or set it to zero to disable the bonus. Failed and abandoned
+  missions pay no time bonus.
 - **Steady Spread.** A Plus upgrade for the Orbital Gatling Barrage stabilizes its aim and adjusts its spread. By default,
   both aim steps are 0, salvo scatter is 2, shell scatter is 10, and the upgrade costs 15 Common Samples. Its values and
   price are configurable.
-- **Chaff Targeting prototype.** A Gatling Super upgrade targets the smallest registered enemies within 35 m of the
-  beacon, then larger enemies. Aim moves between targets at 20 m/s; shots retain normal scatter. The cooldown increases
-  by 20%, and normal aim resumes without a target. Radius, tracking speed, cooldown, and price are configurable;
-  co-op is unverified.
-- **Jump Pack upgrades.** Elite options trade 25% recharge time against forward flight tuning. The Super Assault Pack
-  makes a short dash with a 3.5-second base recharge; Elite modifiers stack with it. Flight settings are configurable.
-  Percentage overrides scale the new settings. Actual distance varies.
+- **Gatling targeting upgrade.** Chaff Targeting prioritizes the smallest registered enemies, while Heavy Targeting chooses the
+  largest. Both Super upgrades default to a 35 m search radius, 20 m/s tracking and 20% longer cooldown. Shots retain
+  normal scatter, and normal aim resumes without a target. Their values and prices are configurable.
+- **Jump Pack upgrades.** Elite Rapid Recharge reduces launch duration and recharge by 25%; Extended Range increases
+  both by 25%. The Super Assault Pack makes a short dash with a 3.5-second base recharge before Elite modifiers.
+  Flight settings are configurable; actual distance varies.
+- **Hover Pack upgrades.** Plus Heavy Pack increases hover duration and recharge time by 50%; Light Pack reduces both
+  by 50%. Super Improved Main Engine increases the upper vertical speed range by 50%. These values are configurable.
 
 ## Changed
 
-- **Unified menu.** The exchange and settings now share one menu with a home page, opened with **F2** by default. Browse
-  it during missions, but exchange currency and edit settings on the ship. Your old exchange shortcut
-  remains the menu shortcut; the separate **F3** settings shortcut has been removed.
+- **Shared menu.** The exchange and settings share a home page, opened with **F2** by default. Compatible UnBalance Pass
+  and Jammer Overhaul versions also share this menu. Browse during missions, but exchange currency and edit settings on
+  the ship. Your old exchange shortcut remains the menu shortcut; the separate **F3** settings shortcut has been removed.
 - **Currency exchange.** The exchange is now a centered menu page with clearer balances, currency names on hover, and a
   review of the rate and totals. Plain messages say why an exchange is not possible. It no longer appears in
   **Adjust panel positions**.
-- **Settings.** A sidebar groups pages under General and Gameplay and marks pages with unsaved edits. Files with grouped
-  settings have a group filter. Leaving with unsaved edits asks you to confirm.
+- **Settings.** A sidebar groups pages under General, Gameplay and Upgrades and marks pages with unsaved edits. Files
+  with grouped settings have a group filter. Leaving with unsaved edits asks you to confirm.
 - **Upgrade settings.** Destroyer, Helldiver and Stratagem upgrades use forms with a prices tab and an upgrades tab. Each
   stratagem upgrade option has its own cost and field values, and a blank field inherits the shared value. Eagle
-  follow-ups can set their own flight distance and angle.
-- **Equipment stats.** **Show Stats** lists each field's dotted path and configured value, percentage or cap, such as
-  `damage.standard_damage: 750`.
+  follow-ups can set their own flight distance and angle. Stratagem fields also support individual operations and show
+  current values where available.
+- **Upgrade stats.** Checkout's **Show Stats** lists affected equipment and stratagem fields and their configured
+  operations and values.
 - **Equipment settings migration.** Your `equipment-upgrades.json` is converted to the new format, keeping compatible
   edits. Anything removed is backed up and reported in game. Invalid files are backed up and replaced with the shipped
   defaults.

@@ -4,6 +4,7 @@
   "name": "JedsDead's UnBalance Pass",
   "version": "1.0.5",
   "description": "A broad gameplay balance pass. Open the mod menu to toggle sections (default key: F2).",
+  "icon": "icon.png",
   "gameplay": true,
   "code": { "dll": "unbalance_pass.dll", "sdk": 9, "prebuilt": true }
 }

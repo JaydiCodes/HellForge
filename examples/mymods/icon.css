@@ -1,0 +1,87 @@
+:root {
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  width: 512px;
+  height: 512px;
+  margin: 0;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 512px;
+  height: 512px;
+  overflow: hidden;
+  border: 20px solid #d65248;
+  background:
+    radial-gradient(ellipse at 87% 45%, #41432c55, transparent 57%),
+    repeating-linear-gradient(0deg, #ffffff03 0 1.5px, transparent 1.5px 6px),
+    #101210;
+}
+
+.artwork {
+  position: absolute;
+  inset: 20px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  place-items: center;
+  gap: 12px;
+  opacity: 0.28;
+}
+
+.artwork > img,
+.artwork > .layered {
+  width: 100%;
+  height: 100%;
+}
+
+.artwork > img,
+.layered > img {
+  object-fit: contain;
+}
+
+.layered {
+  position: relative;
+}
+
+.layered > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.layered > .category {
+  filter: brightness(0) saturate(100%) invert(28%) sepia(91%) saturate(2558%) hue-rotate(344deg) brightness(95%) contrast(90%);
+}
+
+.artwork.jammer > img {
+  width: 175%;
+  height: 175%;
+}
+
+.artwork.samples {
+  opacity: 0.38;
+}
+
+.artwork.samples > img {
+  width: 96px;
+  height: 96px;
+}
+
+.initials {
+  position: relative;
+  color: #f1f0e5;
+  font-size: 246px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  text-shadow: 0 2px 6px #000a;
+}

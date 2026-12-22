@@ -4,6 +4,7 @@
   "name": "Spend My Resources",
   "version": "1.1.2",
   "description": "Equipment costs and upgrades, using your currencies. F2 opens the menu by default.",
+  "icon": "icon.png",
   "gameplay": true,
   "coop": "shared",
   "code": {
