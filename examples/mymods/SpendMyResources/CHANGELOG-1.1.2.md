@@ -33,6 +33,7 @@ Changes since [1.0.1](CHANGELOG-1.0.1.md).
   Flight settings are configurable; actual distance varies.
 - **Hover Pack upgrades.** Plus Heavy Pack increases hover duration and recharge time by 50%; Light Pack reduces both
   by 50%. Super Improved Main Engine increases the upper vertical speed range by 50%. These values are configurable.
+- **Mod icon.** Spend My Resources now has an icon on HellForge's Mods page.
 
 ## Changed
 

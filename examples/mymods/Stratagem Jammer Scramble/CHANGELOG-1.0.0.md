@@ -12,3 +12,4 @@ Changes since 0.2.0.
 - **Shared settings.** Open the JedsDead menu with **F2** by default. Change the minimum radius, base range, extra range
   per tower and pulse interval with sliders or number inputs. Compatible Spend My Resources and UnBalance Pass versions
   share the menu; update all installed JedsDead mods to use it together.
+- **Mod icon.** Jammer Overhaul now has an icon on HellForge's Mods page.

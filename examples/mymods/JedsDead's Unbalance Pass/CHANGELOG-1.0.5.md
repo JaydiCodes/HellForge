@@ -27,3 +27,7 @@ Changes since [1.0.4](CHANGELOG-1.0.4.md).
 
 - **Shared settings:** Open the JedsDead menu with **F2** by default. Compatible Spend My Resources and Jammer Overhaul
   versions share the same menu; a saved shortcut may be retained.
+
+## Presentation
+
+- **Mod icon:** UnBalance Pass now has an icon on HellForge's Mods page.
