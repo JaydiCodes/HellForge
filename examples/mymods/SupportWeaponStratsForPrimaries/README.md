@@ -1,2 +1,5 @@
 - **Support weapon strats for primaries:**
 	- Eruptor
+	- Hyena
+	- JAR 5
+	- Evictor

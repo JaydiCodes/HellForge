@@ -1130,15 +1130,17 @@
     },
     "Orbital EMS Strike": {
       "orbital.salvo_interval": 1,
-      "orbital.salvos": 4,
+      "orbital.salvos": 3,
       "orbital.scatter": 25,
-      "orbital.shells_per_salvo": 4
+      "orbital.shells_per_salvo": 3,
+      "stratagem.cooldown": 100
     },
     "Orbital Gas Strike": {
       "orbital.salvo_scatter": 0,
-      "orbital.salvos": 4,
+      "orbital.salvos": 3,
       "orbital.scatter": 25,
-      "orbital.shells_per_salvo": 4
+      "orbital.shells_per_salvo": 3,
+      "stratagem.cooldown": 100
     },
     "Orbital Gatling Barrage": {
       "orbital.salvos": 8,

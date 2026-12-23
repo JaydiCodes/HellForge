@@ -1,8 +1,6 @@
 TODO:
 - Release new version
 - New UI options in F2 menu combination:
-  - Pre select upgrade paths as a tab
-    - Upgrade loadouts?
   - General information on mod as a tab
   - Medal buff purchase and info screen as a tab
     - If you die, you lose 10 medals

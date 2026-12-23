@@ -1448,18 +1448,20 @@ Uses the base game's bomb landing pattern.
 | Change | From | Set to |
 |---|---|---|
 | Time between salvos | **2** s | **1** s |
-| Salvos | **1** | **4** |
+| Salvos | **1** | **3** |
 | Shell spread | **1** | **25** |
-| Shells per salvo | **1** | **4** |
+| Shells per salvo | **1** | **3** |
+| Cooldown | **75** s | **100** s |
 
 ### Orbital Gas Strike
 
 | Change | From | Set to |
 |---|---|---|
 | Spread between salvo centers | **1** | **0** |
-| Salvos | **1** | **4** |
+| Salvos | **1** | **3** |
 | Shell spread | **1** | **25** |
-| Shells per salvo | **1** | **4** |
+| Shells per salvo | **1** | **3** |
+| Cooldown | **75** s | **100** s |
 
 ### Orbital Gatling Barrage
 

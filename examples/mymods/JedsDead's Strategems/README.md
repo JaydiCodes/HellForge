@@ -1,4 +1,12 @@
 **NEW STRATS**
 - High Yield Precision Strike
+  - High yield precision strike
+    - Re-use High yield explosive from SEAF arty
+    - 120s cooldown
 - Hell Strike
-- Destroyer On Station 
+  - Hellbomb precision strike
+    - Re-use mini nuke from SEAF arty
+    - 180s cooldown
+- Eagle Swarm Strike
+  - Fires a swarm of W.A.S.P missiles
+  - 3 uses

@@ -1,5 +1,5 @@
-- Include button on warmap to look for a "Specialized Operation" from the most zoomed out state
-- Button should trigger function to generate an operation
+- Include button on UI when at warmap to look for a "Specialized Operation" from the most zoomed out state
+- Button should trigger function to generate an operation (or re-roll until one close enough is found)
   - Random faction
   - Random available planet
   - Theme based off of faction
