@@ -1,4 +1,5 @@
 # Weapon Programmable Ammunition Types - Code Analysis
+<!-- diataxis: explanation -->
 
 ## Overview
 
