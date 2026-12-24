@@ -1258,7 +1258,7 @@ Vehicle call-in changes are listed under [Vehicles](#vehicles).
 | Capacity | **500** rounds | **250** rounds |
 | Fire rate | **1,600** RPM | **1,000** RPM |
 
-The original magazine pattern is unchanged.
+All five rounds of the magazine pattern, the tracer included, use this projectile.
 
 ### A/LAS-98 Laser Sentry
 
@@ -1275,7 +1275,7 @@ The original magazine pattern is unchanged.
 | Primary projectile | EXO-45 Patriot Exosuit (right gun) | [BR-14 Adjudicator](#br-14-adjudicator) |
 | Fire rate | **630** RPM | **500** RPM |
 
-The original magazine pattern is unchanged.
+All five rounds of the magazine pattern, the tracer included, use this projectile.
 
 ### AX/AR-23 Guard Dog
 

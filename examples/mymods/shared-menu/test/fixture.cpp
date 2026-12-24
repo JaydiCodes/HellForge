@@ -10,6 +10,9 @@ static constexpr const char* name = "UnBalance Pass";
 #elif defined(JD_FAKE_JAMMER)
 static constexpr const char* id = "jedsdead.jammer-overhaul";
 static constexpr const char* name = "Jammer Overhaul";
+#elif defined(JD_FAKE_DEBUG)
+static constexpr const char* id = "jedsdead.debug-menu";
+static constexpr const char* name = "Debug Menu";
 #else
 #error Select a fixture mod.
 #endif

@@ -6,7 +6,7 @@
 #include "imgui_internal.h"
 #include "../overlay/jammer_frontend.cpp"
 
-static JammerSettings active{50, 300, 60, 1000};
+static JammerSettings active{50, 300, 60, 1000, 300};
 static int saves;
 static bool allowSave = true;
 static float windowWidth = 900;
@@ -23,7 +23,7 @@ extern "C" int JammerSaveSettings(const JammerSettings* settings)
 static void Draw()
 {
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(windowWidth, 650), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(windowWidth, 720), ImGuiCond_Always);
     const jdmenu::Theme theme(1.2f);
     ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoSavedSettings);
     JammerMenuDraw();
@@ -73,7 +73,7 @@ static void CheckRanges(const char* minimum, const char* base, const char* extra
     Draw();
     const char* text = GImGui->LogBuffer.c_str();
     assert(std::strstr(text, minimum) && std::strstr(text, base) && std::strstr(text, extra));
-    assert(std::strstr(text, "Pulse interval (min 250, max 5000 ms)"));
+    assert(std::strstr(text, "Pulse interval (min 1000, max 10000 ms)"));
     ImGui::LogFinish();
     ImGui::Render();
 }
@@ -113,6 +113,9 @@ static void CheckNumericInputs()
     io.AddKeyEvent(ImGuiKey_Enter, false);
     Frame();
     EnterNumber("##base-range", "987");
+    assert(draft.block_range == 300);
+    EnterNumber("##block-range", "988");
+    assert(draft.block_range == 987);
     EnterNumber("##extra-range", "125");
     EnterNumber("##pulse-interval", "3750", false);
     assert(draft.minimum_radius == 73 && draft.base_range == 987 && draft.extra_range == 125 && draft.pulse_ms == 3750);
@@ -128,16 +131,17 @@ static void CheckNumericInputs()
     assert(draft.base_range == 1000);
     EnterNumber("##extra-range", "150");
     assert(draft.extra_range == 142);
+    EnterNumber("##block-range", "1000");
     EnterNumber("##minimum-radius", "1001");
     assert(draft.minimum_radius == 1000);
-    EnterNumber("##pulse-interval", "250");
-    assert(draft.pulse_ms == 250);
-    EnterNumber("##pulse-interval", "249");
-    assert(draft.pulse_ms == 250);
-    EnterNumber("##pulse-interval", "5000");
-    assert(draft.pulse_ms == 5000);
-    EnterNumber("##pulse-interval", "5001");
-    assert(draft.pulse_ms == 5000);
+    EnterNumber("##pulse-interval", "1000");
+    assert(draft.pulse_ms == 1000);
+    EnterNumber("##pulse-interval", "999");
+    assert(draft.pulse_ms == 1000);
+    EnterNumber("##pulse-interval", "10000");
+    assert(draft.pulse_ms == 10000);
+    EnterNumber("##pulse-interval", "10001");
+    assert(draft.pulse_ms == 10000);
     CheckRanges("Minimum hard-block radius (min 1, max 1000 m)", "Base range (min 1000, max 1000 m)",
         "Extra range per tower (min 0, max 142 m)");
 
@@ -156,7 +160,7 @@ static void CheckNumericInputs()
 
     EnterNumber("##minimum-radius", "900");
     EnterNumber("##base-range", "100");
-    assert(draft.base_range == 900);
+    assert(draft.base_range == 900 && draft.block_range == 900);
     Frame("Discard");
 
     const ImGuiID slider = window->GetID("##base-range");
@@ -172,6 +176,20 @@ static void CheckNumericInputs()
     assert(draft.base_range != active.base_range);
     Frame("Discard");
     assert(SameSettings(active, draft));
+
+    EnterNumber("##block-range", "200");
+    EnterNumber("##base-range", "450");
+    assert(draft.base_range == 450 && draft.block_range == 200);
+    CheckRanges("Minimum hard-block radius (min 1, max 200 m)", "Maximum hard-block radius (min 73, max 450 m)",
+        "Base range (min 73, max 1000 m)");
+    EnterNumber("##base-range", "150");
+    assert(draft.base_range == 150 && draft.block_range == 150);
+    EnterNumber("##block-range", "10");
+    assert(draft.block_range == draft.minimum_radius);
+    Frame("Discard");
+    EnterNumber("##base-range", "500", false);
+    Frame("Save settings");
+    assert(active.base_range == 500 && active.block_range == 500);
 
     windowWidth = 110;
     Frame();
@@ -228,6 +246,16 @@ int main()
     assert(saves == 4 && active.base_range == JAMMER_DEFAULT_BASE_RANGE &&
         active.extra_range == JAMMER_DEFAULT_EXTRA_RANGE);
     CheckNumericInputs();
+    assert(!active.outward_pulse);
+    Frame("Pulse outward");
+    Frame();
+    assert(draft.outward_pulse == 1 && !active.outward_pulse);
+    Frame("Save settings");
+    assert(active.outward_pulse == 1);
+    Frame("Defaults");
+    assert(draft.outward_pulse == JAMMER_DEFAULT_OUTWARD_PULSE);
+    Frame("Discard");
+    assert(draft.outward_pulse == 1);
     ImGui::DestroyContext();
     return 0;
 }

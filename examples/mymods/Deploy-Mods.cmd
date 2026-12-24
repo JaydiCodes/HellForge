@@ -8,11 +8,14 @@ rem Build prebuilt mods before copying anything, so a failed build cannot deploy
 set "artifacts=%~dp0..\..\artifacts"
 set "unbalanceMod=JedsDead's Unbalance Pass"
 set "jammerMod=Stratagem Jammer Scramble"
+set "debugMod=JedsDead's Debug Menu"
 call :buildPackage "SpendMyResources" -SpendMyResources "%artifacts%\SpendMyResources\spend_my_resources.dll"
 if errorlevel 1 goto :buildFailed
 call :buildPackage "%unbalanceMod%" -UnbalancePass "%artifacts%\UnbalancePass\unbalance_pass.dll"
 if errorlevel 1 goto :buildFailed
 call :buildPackage "%jammerMod%" -JammerOverhaul "%artifacts%\JammerOverhaul\jammer_overhaul.dll"
+if errorlevel 1 goto :buildFailed
+call :buildPackage "%debugMod%" -DebugMenu "%artifacts%\DebugMenu\debug_menu.dll"
 if errorlevel 1 goto :buildFailed
 
 set "deployed="
@@ -26,6 +29,8 @@ for /d %%D in ("%~dp0*") do (
       call :deployPrebuilt "%artifacts%\UnbalancePass" "%%~nxD" "UnbalancePass"
     ) else if /I "%%~nxD"=="%jammerMod%" (
       call :deployPrebuilt "%artifacts%\JammerOverhaul" "%%~nxD" "JammerOverhaul"
+    ) else if /I "%%~nxD"=="%debugMod%" (
+      call :deployPrebuilt "%artifacts%\DebugMenu" "%%~nxD" "DebugMenu"
     ) else (
       call :deployMod "%%~fD" "%%~nxD"
     )
@@ -70,6 +75,10 @@ goto :cleanPackage
 
 :deployPrebuilt
 set "target=%destination%\%~2"
+if /I "%~3"=="UnbalancePass" (
+  call :backupUnbalanceStats
+  if errorlevel 8 exit /b 8
+)
 robocopy "%~1" "%target%" /E /XJ /R:2 /W:1 /XD test tests .* /XF *.pdb *.obj *.lib *.exp *.html thumbnail.png
 if errorlevel 8 exit /b %ERRORLEVEL%
 
@@ -85,6 +94,22 @@ for %%G in ("%target%\src" "%target%\test" "%target%\tests" "%target%\.tests" "%
 if exist "%target%\source\shared-menu\test\" (
   mkdir "%backup%\source\shared-menu" || exit /b 8
   move /Y "%target%\source\shared-menu\test" "%backup%\source\shared-menu\" >nul || exit /b 8
+)
+exit /b 0
+
+:backupUnbalanceStats
+rem The loader reads the legacy file before the DLL can apply or release live changes.
+for %%T in ("%target%") do for %%S in ("%~dp0%unbalanceMod%") do if /I "%%~fT"=="%%~fS" (
+  echo Refusing to deploy UnBalance Pass over its source. 1>&2
+  exit /b 8
+)
+for %%B in ("%destination%\..\HellForge-mod-deploy-backups\UnbalancePass-%RANDOM%-%RANDOM%") do set "backup=%%~fB"
+for %%G in ("hellforge-stats.json" "hellforge-stats.json.ingame.tmp") do (
+  if exist "%target%\%%~G" (
+    if not exist "%backup%\" mkdir "%backup%" || exit /b 8
+    move /Y "%target%\%%~G" "%backup%\" >nul || exit /b 8
+    echo Saved "%%~G" to "%backup%".
+  )
 )
 exit /b 0
 

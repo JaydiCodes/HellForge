@@ -46,6 +46,7 @@ The modding guide, in reading order:
    and difficulties.
    [Projectiles and damage](modding/projectiles.md): projectiles, damage types, explosions, beams, arcs and sprays of a
    mod's own.
+   [Programmable ammunition](weapon_ammunition_analysis.md): how weapons switch projectiles.
    [New enemies](modding/enemies.md): enemies with roster rows and squads of their own, and replacement rules.
    [Patterns](modding/patterns.md): patterns of a mod's own for weapons, vehicles, the hellpod and the Pelican.
    [Warbonds](modding/warbonds.md): warbonds of a mod's own, selling game items and its weapons and stratagems.

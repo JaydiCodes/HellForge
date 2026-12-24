@@ -1,4 +1,3 @@
-- Test unbalance pass mod's menu configs
 - Add upgrades from unbalance mod to SMR where applicable
 - Unbalance mod and SMR mod detection for overlapping upgrades
   - If only unbalance mod is installed, no change
@@ -7,3 +6,4 @@
     - Overlapping upgrades from Unbalance mod are disabled
     - SMR will still have these options
     - Only change is to disable these inherintly, and let SMR handle them
+- Check if we can add aiming to the jump pack in jump pack rework

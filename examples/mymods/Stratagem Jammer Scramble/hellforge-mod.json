@@ -2,7 +2,7 @@
   "format": 1,
   "id": "jedsdead.jammer-overhaul",
   "name": "JedsDead's Strategem Jammer Overhaul",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Automaton jammer towers overhaul with configurable scrambling and hard-block pulses. F2 opens the menu by default.",
   "icon": "icon.png",
   "gameplay": true,

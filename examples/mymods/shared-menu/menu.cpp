@@ -39,6 +39,7 @@ constexpr Candidate candidates[] = {
     {"jedsdead.spend-my-resources", L"spend_my_resources.dll"},
     {"jedsdead.unbalance-pass", L"unbalance_pass.dll"},
     {"jedsdead.jammer-overhaul", L"jammer_overhaul.dll"},
+    {"jedsdead.debug-menu", L"debug_menu.dll"},
 };
 constexpr size_t candidateCount = sizeof candidates / sizeof candidates[0];
 constexpr Layout layout = {IMGUI_VERSION, sizeof(ImGuiIO), sizeof(ImGuiStyle), sizeof(ImVec2),

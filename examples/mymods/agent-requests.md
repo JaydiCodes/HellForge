@@ -31,7 +31,7 @@ Documentation alone, internal cleanup and reverted changes do not warrant a bump
 | Build and test `<mod>` | Run the available mod and shared tests. Report failures and anything requiring in-game verification. |
 | Test the shared menu | Check menu and frontend behavior, including integration with the mods that use it. |
 | Check which mods depend on `<file>` | Trace shared code, assets and packaging inputs to identify affected builds and tests. |
-| Deploy mods to `<mods folder>` | With the game closed, run [Deploy-Mods.cmd](Deploy-Mods.cmd). It builds the three prebuilt mods and deploys **all** manifest mods, including Jump Pack. |
+| Deploy mods to `<mods folder>` | With the game closed, run [Deploy-Mods.cmd](Deploy-Mods.cmd). It builds the four prebuilt mods and deploys **all** manifest mods, including Jump Pack. |
 | Explain how to rebuild HellForge | Summarize [engine rebuild options](rebuild-hellforge.md) for existing backend changes. This is separate from building mods. |
 
 ## Gameplay and configuration

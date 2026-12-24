@@ -2,13 +2,15 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
-#include <vector>
+#include <cctype>
+#include <mutex>
+#include <string>
+#include <string_view>
 #include "imgui.h"
 #include "json.h"
 #include "theme.h"
 #include "unbalance_frontend.h"
 #include "unbalance_pass.h"
-#include "unbalance_stats.inc"
 
 namespace unbalance_menu
 {
@@ -24,25 +26,21 @@ static std::atomic<unsigned> menuHotkey{defaultMenuBinding.key};
 struct Host { const HfApi* api; HfMod* mod; };
 static Host host;
 static std::wstring settingsPath;
-static int saved = UNBALANCE_DEFAULT_MITIGATION, draft = saved;
-static const char* changeTiming;
+static std::mutex settingsMutex;
+static UnbalanceSelection committed, controls, pending;
+static int mitigationDraft;
+static bool requestPending;
+static bool staleStats;
+static const char* submissionError;
 static const char* menuKeyError;
+static char search[64];
 static constexpr const char* settingKey = "knockdown_mitigation_percent";
 static constexpr const char* menuKey = "menu_key";
 static constexpr const char* explicitMenuKey = "menu_key_explicit";
 static constexpr const char* pendingKey = "stats_sync_pending";
 
-/* The menu's switches over the balance pass: every section and entry of the built-in stats, each on by default. */
-struct StatsTarget { std::string name; bool enabled; };
-struct StatsSection { std::string name; bool enabled; std::vector<StatsTarget> targets; };
-static hfjson::Value settings;   /* the settings file's document, written back with every change */
+static hfjson::Value settings;
 static bool settingsLoaded;
-static hfjson::Value master;     /* the full balance pass, as built into the DLL */
-static bool masterParsed;
-static std::vector<StatsSection> sections;
-static bool statsEnabled = true; /* the "all together" switch */
-static bool swapsEnabled = true; /* the gameplay code's projectile swaps, shown under weapons */
-static std::wstring statsPath;
 
 static const MenuBinding* FindBinding(unsigned key)
 {
@@ -51,100 +49,28 @@ static const MenuBinding* FindBinding(unsigned key)
     return nullptr;
 }
 
-static StatsSection* SectionNamed(const std::string& name)
+static bool IncludesName(const hfjson::Value* list, const char* name)
 {
-    for (StatsSection& section : sections)
-        if (section.name == name) return &section;
-    return nullptr;
+    if (list == nullptr) return false;
+    for (const hfjson::Value& item : list->items)
+        if (item.kind == hfjson::Value::String && item.text == name) return true;
+    return false;
 }
 
-static bool SectionOn(const std::string& name)
-{
-    const StatsSection* section = SectionNamed(name);
-    return section == nullptr || section->enabled;
-}
-
-static int EffectiveSwaps() { return statsEnabled && swapsEnabled && SectionOn("weapons"); }
-
-static void LoadMaster()
-{
-    sections.clear();
-    std::string error;
-    masterParsed = hfjson::Parse(kUnbalanceMasterStats, &master, &error);
-    if (!masterParsed)
-    {
-        host.api->log(host.mod, "UnBalance Pass: the built-in stats did not parse: %s.", error.c_str());
-        return;
-    }
-    for (const auto& member : master.members)
-    {
-        if (member.first == "format" || member.second.kind != hfjson::Value::Object) continue;
-        StatsSection section{member.first, true, {}};
-        for (const auto& target : member.second.members) section.targets.push_back({target.first, true});
-        sections.push_back(std::move(section));
-    }
-}
-
-/* The saved switches onto the sections; a name the built-in stats no longer have is dropped. */
 static void LoadToggles()
 {
-    statsEnabled = settings.GetBool("stats_enabled", true);
-    swapsEnabled = settings.GetBool("projectile_swaps_enabled", true);
-    for (StatsSection& section : sections)
-    {
-        section.enabled = true;
-        for (StatsTarget& target : section.targets) target.enabled = true;
-    }
-    const hfjson::Value* off = settings.Find("disabled_sections", hfjson::Value::Array);
-    if (off != nullptr)
-        for (const hfjson::Value& item : off->items)
-            if (StatsSection* section = item.kind == hfjson::Value::String ? SectionNamed(item.text) : nullptr)
-                section->enabled = false;
+    committed.enabled = settings.GetBool("stats_enabled", true);
+    committed.swaps = settings.GetBool("projectile_swaps_enabled", true);
+    const hfjson::Value* offSections = settings.Find("disabled_sections", hfjson::Value::Array);
+    for (size_t section = 0; section < UNBALANCE_SECTION_COUNT; ++section)
+        committed.sections[section] = !IncludesName(offSections, UnbalanceSectionName(section));
     const hfjson::Value* changes = settings.Find("disabled_changes", hfjson::Value::Object);
-    if (changes == nullptr) return;
-    for (const auto& member : changes->members)
+    for (size_t index = 0; index < UNBALANCE_TARGET_COUNT; ++index)
     {
-        StatsSection* section = member.second.kind == hfjson::Value::Array ? SectionNamed(member.first) : nullptr;
-        if (section == nullptr) continue;
-        for (const hfjson::Value& item : member.second.items)
-            if (item.kind == hfjson::Value::String)
-                for (StatsTarget& target : section->targets)
-                    if (target.name == item.text) target.enabled = false;
+        const UnbalanceTarget& target = *UnbalanceTargetInfo(index);
+        const char* name = UnbalanceSectionName(target.section);
+        committed.targets[index] = !changes || !IncludesName(changes->Find(name, hfjson::Value::Array), target.name);
     }
-}
-
-/* Whether hellforge-stats.json would hold the whole pass: then the shipped file is left alone. */
-static bool TogglesDefault()
-{
-    if (!statsEnabled) return false;
-    for (const StatsSection& section : sections)
-    {
-        if (!section.enabled) return false;
-        for (const StatsTarget& target : section.targets)
-            if (!target.enabled) return false;
-    }
-    return true;
-}
-
-/* The stats file with the disabled parts left out; false when nothing of it is on (the file should be gone). */
-static bool DesiredStats(std::string* text)
-{
-    if (!statsEnabled) return false;
-    hfjson::Value document = master;
-    bool any = false;
-    for (const StatsSection& s : sections)
-    {
-        if (!s.enabled) { document.Erase(s.name); continue; }
-        hfjson::Value* section = document.Find(s.name);
-        if (section == nullptr) continue;
-        for (const StatsTarget& target : s.targets)
-            if (!target.enabled) section->Erase(target.name);
-        if (section->members.empty()) document.Erase(s.name);
-        else any = true;
-    }
-    if (!any) return false;
-    *text = hfjson::Write(document);
-    return true;
 }
 
 static bool StoreSettings(hfjson::Value next)
@@ -191,37 +117,13 @@ static bool CreateDefaultSettings()
     return false;
 }
 
-/* Keep pending changes across sessions, even when the unsaved change restores every default switch. */
-static bool SyncStats()
+static bool HasInstalledStats(const char* modFolder)
 {
-    DWORD error = ERROR_SUCCESS;
-    std::string desired, current;
-    if (statsPath.empty()) error = ERROR_PATH_NOT_FOUND;
-    else if (!masterParsed) error = ERROR_INVALID_DATA;
-    else if (!DesiredStats(&desired))
-    {
-        if (!DeleteFileW(statsPath.c_str()))
-        {
-            error = GetLastError();
-            if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-        }
-    }
-    else if (!hfjson::ReadFile(statsPath, &current) || current != desired)
-    {
-        if (!hfjson::WriteAtomically(statsPath, desired)) error = GetLastError();
-    }
-    if (error != ERROR_SUCCESS)
-    {
-        host.api->log(host.mod, "UnBalance Pass: could not update hellforge-stats.json (Windows error %lu).", error);
-        return false;
-    }
-    if (settings.GetBool(pendingKey, false))
-    {
-        hfjson::Value next = settings;
-        next.Erase(pendingKey);
-        if (!StoreSettings(std::move(next)))
-            host.api->log(host.mod, "UnBalance Pass: stats file updated, but could not clear the pending save in settings.");
-    }
+    const std::wstring statsPath = hfjson::Wide(modFolder) + L"\\hellforge-stats.json";
+    if (GetFileAttributesW(statsPath.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    const DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND) return false;
+    host.api->log(host.mod, "UnBalance Pass: cannot check for installed hellforge-stats.json (Windows error %lu).", error);
     return true;
 }
 
@@ -254,23 +156,8 @@ static void LoadMenuKey()
     host.api->log(host.mod, "UnBalance Pass: invalid menu_key; choose F1 through F12. Using %s.", defaultMenuBinding.label);
 }
 
-static void Init(const HfApi* api, HfMod* mod, const char* modFolder)
+static void LoadSettings()
 {
-    host = {api, mod};
-    menuHotkey = defaultMenuBinding.key;
-    settingsPath.clear();
-    statsPath.clear();
-    saved = draft = UNBALANCE_DEFAULT_MITIGATION;
-    changeTiming = nullptr;
-    menuKeyError = nullptr;
-    statsEnabled = swapsEnabled = true;
-    settingsLoaded = false;
-    settings = hfjson::Value();
-    settings.kind = hfjson::Value::Object;
-    LoadMaster();
-    if (modFolder != nullptr && *modFolder) statsPath = hfjson::Wide(modFolder) + L"\\hellforge-stats.json";
-    UnbalanceRequestMitigation(saved);
-    UnbalanceSetProjectileSwaps(1);
     wchar_t local[MAX_PATH];
     DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
     if (!size || size >= MAX_PATH)
@@ -304,74 +191,124 @@ static void Init(const HfApi* api, HfMod* mod, const char* modFolder)
     {
         const double value = mitigation->AsNumber(-1);
         if (value >= 0 && value <= 100 && value == static_cast<int>(value))
-        {
-            saved = draft = static_cast<int>(value);
-            UnbalanceRequestMitigation(saved);
-        }
+            committed.mitigation = static_cast<int>(value);
         else host.api->log(host.mod, "UnBalance Pass: invalid mitigation setting; using the %d%% default.", UNBALANCE_DEFAULT_MITIGATION);
     }
     LoadToggles();
-    UnbalanceSetProjectileSwaps(EffectiveSwaps());
-    if (settings.GetBool(pendingKey, false) || !TogglesDefault()) SyncStats();
+    if (settings.Find(pendingKey))
+    {
+        hfjson::Value next = settings;
+        next.Erase(pendingKey);
+        if (!StoreSettings(std::move(next)))
+            host.api->log(host.mod, "UnBalance Pass: could not clear the obsolete stats-file setting.");
+    }
 }
 
-static bool WriteSettings(bool statsChanged = false)
+static int Init(const HfApi* api, HfMod* mod, const char* modFolder)
 {
+    host = {api, mod};
+    menuHotkey = defaultMenuBinding.key;
+    settingsPath.clear();
+    submissionError = nullptr;
+    menuKeyError = nullptr;
+    settingsLoaded = false;
+    requestPending = false;
+    search[0] = '\0';
+    settings = hfjson::Value();
+    settings.kind = hfjson::Value::Object;
+    UnbalanceDefaultSelection(&committed);
+    staleStats = HasInstalledStats(modFolder);
+    LoadSettings();
+    controls = committed;
+    mitigationDraft = controls.mitigation;
+    const int result = UnbalanceInit(api, mod, &committed, staleStats);
+    if (result != 0) host = {};
+    return result;
+}
+
+static void SetDisabled(hfjson::Value& list, const char* name, bool disabled)
+{
+    if (list.kind != hfjson::Value::Array)
+    {
+        list = hfjson::Value();
+        list.kind = hfjson::Value::Array;
+    }
+    auto matches = [name](const hfjson::Value& item) {
+        return item.kind == hfjson::Value::String && item.text == name;
+    };
+    if (disabled)
+    {
+        if (!IncludesName(&list, name)) list.items.push_back(hfjson::Value::MakeString(name));
+    }
+    else list.items.erase(std::remove_if(list.items.begin(), list.items.end(), matches), list.items.end());
+}
+
+// Run after the game-thread writes succeed so a rejected request never changes saved selections.
+static int PersistSelection(void* user)
+{
+    const auto& selection = *static_cast<const UnbalanceSelection*>(user);
+    const std::lock_guard<std::mutex> lock(settingsMutex);
     hfjson::Value next = settings;
-    next.At(settingKey) = hfjson::Value::MakeNumber(draft, true);
-    next.At("stats_enabled") = hfjson::Value::MakeBool(statsEnabled);
-    next.At("projectile_swaps_enabled") = hfjson::Value::MakeBool(swapsEnabled);
-    if (statsChanged) next.At(pendingKey) = hfjson::Value::MakeBool(true);
-    hfjson::Value offSections, offChanges;
-    offSections.kind = hfjson::Value::Array;
-    offChanges.kind = hfjson::Value::Object;
-    for (const StatsSection& section : sections)
-    {
-        if (!section.enabled) offSections.items.push_back(hfjson::Value::MakeString(section.name));
-        hfjson::Value targets;
-        targets.kind = hfjson::Value::Array;
-        for (const StatsTarget& target : section.targets)
-            if (!target.enabled) targets.items.push_back(hfjson::Value::MakeString(target.name));
-        if (!targets.items.empty()) offChanges.At(section.name) = targets;
-    }
+    next.At(settingKey) = hfjson::Value::MakeNumber(selection.mitigation, true);
+    next.At("stats_enabled") = hfjson::Value::MakeBool(selection.enabled != 0);
+    next.At("projectile_swaps_enabled") = hfjson::Value::MakeBool(selection.swaps != 0);
+    next.Erase(pendingKey);
+    hfjson::Value& offSections = next.At("disabled_sections");
+    for (size_t section = 0; section < UNBALANCE_SECTION_COUNT; ++section)
+        SetDisabled(offSections, UnbalanceSectionName(section), !selection.sections[section]);
     if (offSections.items.empty()) next.Erase("disabled_sections");
-    else next.At("disabled_sections") = std::move(offSections);
+
+    hfjson::Value& offChanges = next.At("disabled_changes");
+    if (offChanges.kind != hfjson::Value::Object)
+    {
+        offChanges = hfjson::Value();
+        offChanges.kind = hfjson::Value::Object;
+    }
+    for (size_t index = 0; index < UNBALANCE_TARGET_COUNT; ++index)
+    {
+        const UnbalanceTarget& target = *UnbalanceTargetInfo(index);
+        const char* section = UnbalanceSectionName(target.section);
+        hfjson::Value& targets = offChanges.At(section);
+        SetDisabled(targets, target.name, !selection.targets[index]);
+        if (targets.items.empty()) offChanges.Erase(section);
+    }
     if (offChanges.members.empty()) next.Erase("disabled_changes");
-    else next.At("disabled_changes") = std::move(offChanges);
-    return StoreSettings(std::move(next));
+    if (!StoreSettings(std::move(next))) return 0;
+    committed = selection;
+    return 1;
 }
 
-/* The slider's save: a failure puts the shown value back. */
-static void Save()
+static void RestoreControls()
 {
-    changeTiming = nullptr;
-    if (!WriteSettings())
-    {
-        host.api->log(host.mod, "UnBalance Pass: could not save the mitigation setting. Previous setting kept.");
-        draft = saved;
-        return;
-    }
-    saved = draft;
-    UnbalanceRequestMitigation(saved);
-    changeTiming = "Applies now.";
+    const std::lock_guard<std::mutex> lock(settingsMutex);
+    controls = committed;
+    mitigationDraft = controls.mitigation;
 }
 
-static void SaveToggles(bool statsChanged)
+static void Submit()
 {
-    changeTiming = nullptr;
-    if (!WriteSettings(statsChanged))
+    pending = controls;
+    requestPending = UnbalanceRequest(&pending, PersistSelection, &pending) != 0;
+    submissionError = requestPending ? nullptr : "The game could not accept this change. Saved settings were kept.";
+    if (!requestPending) RestoreControls();
+}
+
+static UnbalanceState Poll(char* error, size_t capacity)
+{
+    const UnbalanceState state = UnbalanceStatus(error, capacity);
+    if (requestPending && state != UNBALANCE_PENDING)
     {
-        LoadToggles();
-        host.api->log(host.mod, "UnBalance Pass: could not save the mod's settings. Previous settings kept.");
-        return;
+        requestPending = false;
+        RestoreControls();
     }
-    if (!statsChanged || SyncStats()) changeTiming = "Applies on restart.";
+    return state;
 }
 
 static int SetMenuKey(unsigned key)
 {
     const MenuBinding* binding = FindBinding(key);
     if (binding == nullptr || host.api == nullptr) return 0;
+    const std::lock_guard<std::mutex> lock(settingsMutex);
     hfjson::Value next = settings;
     next.At(menuKey) = hfjson::Value::MakeString(binding->label);
     next.At(explicitMenuKey) = hfjson::Value::MakeBool(true);
@@ -386,7 +323,66 @@ static int SetMenuKey(unsigned key)
     return 1;
 }
 
-static void Opened() { draft = saved; changeTiming = nullptr; }
+template <typename T>
+static bool Toggle(const char* label, T& control)
+{
+    bool value = control != 0;
+    if (!ImGui::Checkbox(label, &value)) return false;
+    control = value;
+    return true;
+}
+
+static void TimingTooltip(const UnbalanceTarget& target)
+{
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) return;
+    ImGui::BeginTooltip();
+    if (target.timing & (1u << HF_APPLIES_NOW)) ImGui::TextUnformatted("Applies on the next use or hit.");
+    if (target.timing & (1u << HF_APPLIES_RESPAWN)) ImGui::TextUnformatted("Re-equip, respawn or call in again.");
+    if (target.timing & (1u << HF_APPLIES_MISSION)) ImGui::TextUnformatted("Applies when the next mission loads.");
+    ImGui::EndTooltip();
+}
+
+static bool Matches(std::string_view name)
+{
+    const std::string_view query = search;
+    const auto same = [](unsigned char left, unsigned char right) { return std::tolower(left) == std::tolower(right); };
+    return query.empty() || std::search(name.begin(), name.end(), query.begin(), query.end(), same) != name.end();
+}
+
+// A matching section name lists the whole section.
+static bool SectionMatches(size_t section)
+{
+    const char* name = UnbalanceSectionName(section);
+    if (Matches(jdmenu::SettingName(name))) return true;
+    for (size_t index = 0; index < UNBALANCE_TARGET_COUNT; ++index)
+    {
+        const UnbalanceTarget& target = *UnbalanceTargetInfo(index);
+        if (target.section == section && Matches(jdmenu::SettingName(target.name))) return true;
+    }
+    return std::string_view(name) == "weapons" && Matches("Projectile swaps");
+}
+
+static bool SearchBar()
+{
+    const float clearWidth = ImGui::CalcTextSize("Clear").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SetNextItemWidth(-clearWidth - ImGui::GetStyle().ItemSpacing.x);
+    bool edited = ImGui::InputTextWithHint("##search", "Search changes", search, sizeof search);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(search[0] == '\0');
+    if (ImGui::Button("Clear"))
+    {
+        search[0] = '\0';
+        edited = true;
+    }
+    ImGui::EndDisabled();
+    return edited;
+}
+
+static void Opened()
+{
+    search[0] = '\0';
+    mitigationDraft = controls.mitigation;
+}
 
 static void Draw()
 {
@@ -396,65 +392,100 @@ static void Draw()
     ImGui::PushStyleColor(ImGuiCol_CheckMark, accentText);
     ImGui::PushStyleColor(ImGuiCol_SliderGrab, accent);
     ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, accentText);
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("%s", changeTiming ? changeTiming : "Changes save automatically.");
-    ImGui::PopTextWrapPos();
+    char error[512] = {};
+    const auto state = Poll(error, sizeof error);
+    const bool onShip = host.api->game_state(host.mod) == HF_STATE_SHIP;
+    const bool ready = state != UNBALANCE_BLOCKED && state != UNBALANCE_WAITING && state != UNBALANCE_PENDING;
+    const bool enabled = onShip && ready && settingsLoaded && !staleStats;
+    if (staleStats)
+        ImGui::TextWrapped("Installed hellforge-stats.json may already be active. Back it up outside the installation, remove it from this mod folder and restart the game.");
+    else if (!onShip) ImGui::TextWrapped("Balance changes can only be configured on the Destroyer.");
+    else if (!settingsLoaded) ImGui::TextWrapped("Could not load saved settings. Balance controls are disabled.");
+    else if (state == UNBALANCE_WAITING && error[0] == '\0') ImGui::TextWrapped("Waiting for game data.");
+    else if (state == UNBALANCE_PENDING) ImGui::TextWrapped("Applying changes...");
+    else if (state == UNBALANCE_ACCEPTED) ImGui::TextWrapped("Changes saved.");
+    if (state == UNBALANCE_MISMATCH) ImGui::TextWrapped("Some game values do not match the saved settings.");
+    if (!staleStats && error[0] != '\0') ImGui::TextWrapped("%s", error);
+    if (submissionError != nullptr) ImGui::TextWrapped("%s", submissionError);
     if (menuKeyError != nullptr) ImGui::TextWrapped("%s", menuKeyError);
 
-    const auto state = UnbalanceMitigationStatus();
-    const bool enabled = state == UNBALANCE_SOLO || state == UNBALANCE_REFUSED;
-    if (!enabled) draft = saved;
+    ImGui::BeginDisabled(!enabled);
+    const auto mitigation = UnbalanceMitigationStatus();
+    const bool sliderEnabled = enabled && (mitigation == UNBALANCE_SOLO || mitigation == UNBALANCE_REFUSED);
+    if (!sliderEnabled) mitigationDraft = controls.mitigation;
     ImGui::SeparatorText("Blunt-Force Mitigation");
     ImGui::TextUnformatted("Knockdown mitigation");
-    ImGui::BeginDisabled(!enabled);
+    ImGui::BeginDisabled(!sliderEnabled);
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderInt("##knockdown", &draft, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp) &&
-        enabled && draft != saved) Save();
+    ImGui::SliderInt("##knockdown", &mitigationDraft, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    const bool mitigationChanged = sliderEnabled && ImGui::IsItemDeactivatedAfterEdit() &&
+        mitigationDraft != controls.mitigation;
+    if (mitigationChanged) controls.mitigation = mitigationDraft;
     ImGui::EndDisabled();
-    if (state == UNBALANCE_COOP) ImGui::TextWrapped("Solo only. Co-op uses the balance pass default.");
-    if (state == UNBALANCE_WAITING) ImGui::TextWrapped("Waiting for solo loadout and perk data.");
-    if (state == UNBALANCE_REFUSED) ImGui::TextWrapped("The game could not apply the saved setting.");
-    if (state == UNBALANCE_RESTORE_REFUSED) ImGui::TextWrapped("Could not restore the balance pass default.");
+    if (mitigation == UNBALANCE_COOP) ImGui::TextWrapped("Solo only. Co-op uses the balance pass default.");
+    if (mitigation == UNBALANCE_MITIGATION_OFF) ImGui::TextWrapped("Enable the Blunt-Force Mitigation perk to adjust this value.");
+    if (mitigation == UNBALANCE_MITIGATION_WAITING) ImGui::TextWrapped("Waiting for solo loadout and perk data.");
+    if (mitigation == UNBALANCE_REFUSED) ImGui::TextWrapped("The game refused the saved solo mitigation value.");
+    if (mitigation == UNBALANCE_RESTORE_REFUSED) ImGui::TextWrapped("Could not restore the balance pass mitigation value.");
 
     ImGui::SeparatorText("Balance pass changes");
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("Changes apply on restart.");
-    ImGui::PopTextWrapPos();
-    bool statsChanged = ImGui::Checkbox("All changes", &statsEnabled);
-    bool swapsChanged = false;
-    ImGui::BeginDisabled(!statsEnabled);
+    ImGui::TextWrapped("Some changes need re-equipping, respawning or starting another mission.");
+    bool changed = Toggle("All changes", controls.enabled);
+    ImGui::EndDisabled();
+    // Searching changes nothing, so it stays usable while the toggles are locked.
+    const bool searchEdited = SearchBar();
+    const bool searching = search[0] != '\0';
+    ImGui::BeginDisabled(!enabled || !controls.enabled);
     const float listHeight = std::max(ImGui::GetFrameHeightWithSpacing() * 3.0f, ImGui::GetContentRegionAvail().y);
+    if (searchEdited) ImGui::SetNextWindowScroll(ImVec2(-1, 0));
     if (ImGui::BeginChild("sections", ImVec2(0, listHeight)))
-        for (StatsSection& section : sections)
+    {
+        bool found = false;
+        // Search results keep their own open state, so clearing the search restores the list as it was.
+        if (searching) ImGui::PushID("found");
+        for (size_t section = 0; section < UNBALANCE_SECTION_COUNT; ++section)
         {
-            ImGui::PushID(section.name.c_str());
-            statsChanged |= ImGui::Checkbox("##section", &section.enabled);
+            if (!SectionMatches(section)) continue;
+            found = true;
+            const char* name = UnbalanceSectionName(section);
+            ImGui::PushID(name);
+            changed |= Toggle("##section", controls.sections[section]);
             ImGui::SameLine();
-            const std::string label = jdmenu::SettingName(section.name);
+            const std::string label = jdmenu::SettingName(name);
+            const bool wholeSection = Matches(label);
+            if (searching && searchEdited) ImGui::SetNextItemOpen(true);
             ImGui::PushStyleColor(ImGuiCol_Text, accentText);
-            const bool open = ImGui::TreeNodeEx(section.name.c_str(),
+            const bool open = ImGui::TreeNodeEx(name,
                 ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_SpanAvailWidth, "%s", label.c_str());
             ImGui::PopStyleColor();
             if (open)
             {
-                ImGui::BeginDisabled(!section.enabled);
-                for (StatsTarget& target : section.targets)
+                ImGui::BeginDisabled(!controls.sections[section]);
+                for (size_t index = 0; index < UNBALANCE_TARGET_COUNT; ++index)
                 {
-                    std::string name = jdmenu::SettingName(target.name);
-                    const bool renamed = name != target.name;
-                    if (renamed) name += "###" + target.name;
-                    statsChanged |= ImGui::Checkbox(name.c_str(), &target.enabled);
-                    if (renamed) ImGui::SetItemTooltip("%s", target.name.c_str());
+                    const UnbalanceTarget& target = *UnbalanceTargetInfo(index);
+                    if (target.section != section) continue;
+                    const std::string targetName = jdmenu::SettingName(target.name);
+                    if (!wholeSection && !Matches(targetName)) continue;
+                    changed |= Toggle((targetName + "###" + target.name).c_str(), controls.targets[index]);
+                    TimingTooltip(target);
                 }
-                if (section.name == "weapons") swapsChanged = ImGui::Checkbox("projectile swaps (code)", &swapsEnabled);
+                if (std::string_view(name) == "weapons" && (wholeSection || Matches("Projectile swaps")))
+                {
+                    changed |= Toggle("Projectile swaps", controls.swaps);
+                    ImGui::SetItemTooltip("Re-equip, respawn or call in again.");
+                }
                 ImGui::EndDisabled();
                 ImGui::TreePop();
             }
             ImGui::PopID();
         }
+        if (searching) ImGui::PopID();
+        if (!found) ImGui::TextUnformatted("No changes match.");
+    }
     ImGui::EndChild();
     ImGui::EndDisabled();
-    if (statsChanged || swapsChanged) SaveToggles(statsChanged);
+    if (enabled && (changed || mitigationChanged)) Submit();
     ImGui::PopStyleColor(3);
     ImGui::PopID();
 }
@@ -462,19 +493,17 @@ static void Draw()
 
 int UnbalanceMenuInit(const HfApi* api, HfMod* mod)
 {
-    if (api == nullptr || api->size < offsetof(HfApi, mod_folder) + sizeof api->mod_folder || !api->mod_folder)
+    if (api == nullptr || api->size < offsetof(HfApi, game_state) + sizeof api->game_state ||
+        !api->mod_folder || !api->game_state || !api->log)
         return 1;
     const char* path = api->mod_folder(mod);
     if (path == nullptr || !*path)
     {
-        if (api->log) api->log(mod, "UnBalance Pass: could not locate the mod folder.");
+        api->log(mod, "UnBalance Pass: could not locate the mod folder.");
         return 1;
     }
     const std::string folder(path);
-    const int result = UnbalanceInit(api, mod);
-    if (result != 0) return result;
-    unbalance_menu::Init(api, mod, folder.c_str());
-    return 0;
+    return unbalance_menu::Init(api, mod, folder.c_str());
 }
 
 void UnbalanceMenuOpened() { unbalance_menu::Opened(); }

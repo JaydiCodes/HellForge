@@ -21,7 +21,9 @@ static Slot slots[] = {
     {L"spend_my_resources.dll", "jedsdead.spend-my-resources", nullptr, {0}, nullptr, false},
     {L"unbalance_pass.dll", "jedsdead.unbalance-pass", nullptr, {1}, nullptr, false},
     {L"jammer_overhaul.dll", "jedsdead.jammer-overhaul", nullptr, {2}, nullptr, false},
+    {L"debug_menu.dll", "jedsdead.debug-menu", nullptr, {3}, nullptr, false},
 };
+static constexpr unsigned slotCount = sizeof slots / sizeof slots[0];
 static int failed = -1;
 
 static void Check(bool condition, const char* text)
@@ -46,7 +48,7 @@ static int On(HfMod* mod, HfEvent event, HfEventCallback callback, void*)
 
 static int Mods(HfMod*, uint32_t index, HfModInfo* out)
 {
-    if (index >= sizeof slots / sizeof slots[0]) return 0;
+    if (index >= slotCount) return 0;
     const Slot& slot = slots[index];
     *out = {sizeof *out, HF_MOD_CODE, slot.id, "", "", slot.loaded ? 1u : 0u};
     return 1;
@@ -60,7 +62,7 @@ int main(int argc, char** argv)
     if (argc > 3) failed = std::atoi(argv[3]);
     const int incompatible = argc > 4 ? std::atoi(argv[4]) : -1;
     const int incompatibility = argc > 5 ? std::atoi(argv[5]) : 0;
-    Check(mask > 0 && mask < 8, "invalid mod mask");
+    Check(mask > 0 && mask < (1u << slotCount), "invalid mod mask");
 
     wchar_t exe[MAX_PATH];
     const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -84,9 +86,9 @@ int main(int argc, char** argv)
     using Bind = void (*)(ImGuiContext*, ImGuiMemAllocFunc, ImGuiMemFreeFunc, void*);
     using Invalidate = void (*)(int);
 
-    for (unsigned step = 0; step < 3; ++step)
+    for (unsigned step = 0; step < slotCount; ++step)
     {
-        const unsigned i = reverse ? 2 - step : step;
+        const unsigned i = reverse ? slotCount - 1 - step : step;
         if (!(mask & (1u << i))) continue;
         Slot& slot = slots[i];
         slot.module = LoadLibraryW((folder + slot.dll).c_str());
@@ -102,25 +104,25 @@ int main(int argc, char** argv)
     }
     if (incompatible >= 0)
     {
-        Check(incompatible > 0 && incompatible < 3 && slots[incompatible].loaded, "invalid incompatibility fixture");
+        Check(incompatible > 0 && incompatible < static_cast<int>(slotCount) && slots[incompatible].loaded, "invalid incompatibility fixture");
         Proc<Invalidate>(slots[incompatible].module, "jeds_test_incompatible")(incompatibility);
     }
 
     int owner = -1;
     size_t expectedCount = 0;
-    for (unsigned i = 0; i < 3; ++i)
+    for (unsigned i = 0; i < slotCount; ++i)
         if (slots[i].loaded && !(static_cast<int>(i) == incompatible && incompatibility == 1))
         { if (owner < 0) owner = static_cast<int>(i); ++expectedCount; }
     Check(owner >= 0, "no active fixture remains");
 
-    for (unsigned step = 0; step < 3; ++step)
+    for (unsigned step = 0; step < slotCount; ++step)
     {
-        const unsigned i = reverse ? step : 2 - step;
+        const unsigned i = reverse ? step : slotCount - 1 - step;
         if (slots[i].loaded) slots[i].ready(&slots[i].mod, HF_EVENT_ENTITIES_READY, nullptr);
     }
     for (Slot& slot : slots)
         if (slot.loaded) slot.ready(&slot.mod, HF_EVENT_ENTITIES_READY, nullptr);
-    for (unsigned i = 0; i < 3; ++i)
+    for (unsigned i = 0; i < slotCount; ++i)
         if (slots[i].module)
             Check(Proc<Counter>(slots[i].module, "fixture_starts")() == (static_cast<int>(i) == owner ? 1 : 0),
                 "expected exactly one deterministic menu host");
@@ -129,7 +131,7 @@ int main(int argc, char** argv)
     Check(Proc<Count>(host, "fixture_count")() == expectedCount, "wrong number of registered sections");
     Check(Proc<Counter>(host, "fixture_warning")() == (incompatible >= 0 ? 1 : 0), "wrong compatibility warning");
     size_t position = 0;
-    for (unsigned i = 0; i < 3; ++i)
+    for (unsigned i = 0; i < slotCount; ++i)
         if (slots[i].loaded && !(static_cast<int>(i) == incompatible && incompatibility == 1))
             Check(std::strcmp(Proc<Id>(host, "fixture_id")(position++), slots[i].id) == 0, "wrong section order");
 
@@ -151,7 +153,7 @@ int main(int argc, char** argv)
     Proc<Action>(host, "fixture_draw_all")();
     ImGui::End();
     ImGui::Render();
-    for (unsigned i = 0; i < 3; ++i)
+    for (unsigned i = 0; i < slotCount; ++i)
         if (slots[i].module)
         {
             const bool available = slots[i].loaded && !(static_cast<int>(i) == incompatible && incompatibility == 1);

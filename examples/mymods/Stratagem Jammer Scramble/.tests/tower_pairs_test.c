@@ -68,7 +68,7 @@ static int SetLive(HfMod* mod, HfRef target, const HfField* field, const HfValue
         JammerSettings settings;
         JammerGetSettings(&settings);
         assert(value->type == HF_TYPE_F32 && value->number >= settings.minimum_radius &&
-            value->number <= TowerRange(&settings, pulse_towers));
+            value->number <= BlockRange(&settings, pulse_towers));
         blocker_radius = (float)value->number;
         ++pulse_writes;
     }
@@ -171,13 +171,22 @@ static void CheckRuntimeSettings(HfMod* mod)
     const uint64_t old_next = next_pulse;
     const float old_radius = blocker_radius;
     const unsigned old_writes = pulse_writes;
-    JammerSettings changed = {25, 400, 80, 1500};
+    JammerSettings changed = {25, 400, 80, 1500, 400};
     PublishForTest(&changed);
     Update(mod);
     assert(spawn_calls == 7 && remove_calls == 6 && CloneRadius() == 400);
     assert(base_writes == 0 && base_radius == 50 && pulse_writes == old_writes + 1);
     assert(pulse_rng == old_roll && next_pulse == old_next - 1000 + 1500);
     assert(fabsf(blocker_radius - (25 + (old_radius - 50) * 375 / 250)) < 0.001f);
+
+    const float wide_radius = blocker_radius;
+    changed.block_range = 100;
+    PublishForTest(&changed);
+    clock_ms -= 100;
+    next_poll = 0;
+    Update(mod);
+    assert(CloneRadius() == 400 && pulse_rng == old_roll);
+    assert(fabsf(blocker_radius - (25 + (wide_radius - 25) * 75 / 375)) < 0.001f);
 
     changed.pulse_ms = 250;
     PublishForTest(&changed);
@@ -202,7 +211,7 @@ static void CheckRuntimeSettings(HfMod* mod)
     Update(mod);
     assert(blocker_radius == 50 && base_writes == 0 && idle_clean);
 
-    changed = (JammerSettings){10, 300, 0, 1000};
+    changed = (JammerSettings){10, 300, 0, 1000, 300};
     PublishForTest(&changed);
     refuse_live_update = 1;
     const unsigned previous_attempts = live_attempts;
@@ -214,6 +223,54 @@ static void CheckRuntimeSettings(HfMod* mod)
     clock_ms = next_idle_retry;
     Update(mod);
     assert(live_attempts == previous_attempts + 2 && blocker_radius == 10 && base_writes == 0);
+}
+
+static void CheckOutwardPulse(HfMod* mod)
+{
+    JammerSettings settings = {50, 500, 60, 1000, 300, 1};
+    PublishForTest(&settings);
+    const uint64_t start = 1000000;
+    for (unsigned cycle = 0; cycle < 3; ++cycle)
+    {
+        float previous = 0;
+        for (unsigned step = 0; step < 10; ++step)
+        {
+            /* Late frames must still reach both ends of the range. */
+            const uint64_t late = step ? cycle * 16 : 0;
+            PulseBlocker(mod, start + cycle * 1000 + step * 100 + late, 1, &settings);
+            assert(blocker_radius >= previous);
+            if (!step) assert(blocker_radius == 50);
+            if (step == 4 && !cycle) assert(fabsf(blocker_radius - 175) < 0.001f);
+            previous = blocker_radius;
+        }
+        assert(blocker_radius == 300);
+    }
+    const unsigned held = live_attempts;
+    PulseBlocker(mod, start + 2990, 1, &settings);
+    assert(live_attempts == held);
+    PulseBlocker(mod, start + 2995, 3, &settings);
+    assert(live_attempts == held + 1 && blocker_radius == 420);
+
+    settings.pulse_ms = 10000;
+    PublishForTest(&settings);
+    PulseBlocker(mod, start + 3000, 1, &settings);
+    assert(blocker_radius > 50 && blocker_radius < 80);
+    PulseBlocker(mod, start + 11900, 1, &settings);
+    assert(blocker_radius == 300);
+    PulseBlocker(mod, start + 12000, 1, &settings);
+    assert(blocker_radius == 50);
+
+    settings.outward_pulse = 0;
+    PublishForTest(&settings);
+    PulseBlocker(mod, start + 12100, 1, &settings);
+    assert(next_pulse == start + 22100 && blocker_radius == PulseRadius(&settings, 300, pulse_rng));
+    const unsigned random_writes = live_attempts;
+    PulseBlocker(mod, start + 22000, 1, &settings);
+    assert(live_attempts == random_writes);
+    settings.outward_pulse = 1;
+    PublishForTest(&settings);
+    PulseBlocker(mod, start + 22050, 1, &settings);
+    assert(blocker_radius == 50 && next_pulse == start + 32050);
 }
 
 int main(void)
@@ -373,5 +430,6 @@ int main(void)
     Update(&mod);
     assert(remove_calls == 6 && removed[5] == 86);
     CheckRuntimeSettings(&mod);
+    CheckOutwardPulse(&mod);
     puts("Tower pair tests passed");
 }

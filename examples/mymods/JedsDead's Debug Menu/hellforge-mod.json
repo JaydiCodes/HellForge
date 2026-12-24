@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "jedsdead.debug-menu",
+  "name": "JedsDead's Debug Menu",
+  "version": "0.3.1",
+  "description": "Solo test tool: drop any weapon, add stratagems mid-mission, modded ones included, and check which projectile a weapon really fires. F2 opens the menu by default.",
+  "gameplay": true,
+  "code": { "dll": "debug_menu.dll", "sdk": 16, "prebuilt": true, "game": "25480438" }
+}

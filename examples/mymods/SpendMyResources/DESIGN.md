@@ -1,5 +1,4 @@
 TODO:
-- Release new version
 - New UI options in F2 menu combination:
   - General information on mod as a tab
   - Medal buff purchase and info screen as a tab
@@ -16,13 +15,15 @@ TODO:
       - 250: SEAF reinforcement called from your destroyer to your location every 5 minutes
 - Difficulty modifiers that add reward multipliers
   - No ressuply: + x 0.25
-  - 1 less reinforcement (can be stacked until none remain): + 0.15
-  - 25% less mission time: + x 0.25
-- Extra mission rewards
-  - Samples rewarded for (Dont need to extract)
+  - 1 less reinforcement (can be stacked until none remain): + x0.15
+  - 25% less mission time: + x 0.25 (can be stacked again once)
+- Extra mission rewards:
+  - Must extract for extra mission rewards
+    - If extract fails or abandoned, no extra rewards.
+  - Samples rewarded for
     - Extract samples
     - Defend the flag
-  - Forge credits rewarded for (must extract)
+  - Forge credits rewarded for
     - configurable (default 25 FC)
     - Extract assets
     - Rapid aquisition

@@ -15,11 +15,16 @@
 #define UNIT_RESOURCE_TYPE UINT64_C(0xE0A48D0BE9A7453F)
 #define LOCAL_NETWORK_ID 0x7FFFu
 #define MAX_TOWERS JAMMER_MAX_TOWERS
+#define POLL_MS 100
+/* An outward pulse holds its maximum for two polls, so a late frame cannot skip it. */
+#define PULSE_HOLD_MS (2 * POLL_MS)
 
 static const JammerSettings default_settings = {JAMMER_DEFAULT_MINIMUM_RADIUS, JAMMER_DEFAULT_BASE_RANGE,
-    JAMMER_DEFAULT_EXTRA_RANGE, JAMMER_DEFAULT_PULSE_MS};
+    JAMMER_DEFAULT_EXTRA_RANGE, JAMMER_DEFAULT_PULSE_MS, JAMMER_DEFAULT_BLOCK_RANGE,
+    JAMMER_DEFAULT_OUTWARD_PULSE};
 static JammerSettings live_settings = {JAMMER_DEFAULT_MINIMUM_RADIUS, JAMMER_DEFAULT_BASE_RANGE,
-    JAMMER_DEFAULT_EXTRA_RANGE, JAMMER_DEFAULT_PULSE_MS};
+    JAMMER_DEFAULT_EXTRA_RANGE, JAMMER_DEFAULT_PULSE_MS, JAMMER_DEFAULT_BLOCK_RANGE,
+    JAMMER_DEFAULT_OUTWARD_PULSE};
 static SRWLOCK settings_lock = SRWLOCK_INIT;
 static SRWLOCK settings_save_lock = SRWLOCK_INIT;
 static int settings_initialized;
@@ -86,8 +91,9 @@ static int SettingsValidFor(const JammerSettings* settings, int maximum_minimum,
         settings->minimum_radius >= JAMMER_MINIMUM_RADIUS_MIN && settings->minimum_radius <= maximum_minimum &&
         settings->base_range >= JAMMER_BASE_RANGE_MIN && settings->base_range <= maximum_base &&
         settings->extra_range >= JAMMER_EXTRA_RANGE_MIN && settings->extra_range <= JAMMER_EXTRA_RANGE_MAX &&
+        (settings->outward_pulse == 0 || settings->outward_pulse == 1) &&
         settings->pulse_ms >= minimum_pulse && settings->pulse_ms <= maximum_pulse &&
-        settings->minimum_radius <= settings->base_range &&
+        settings->minimum_radius <= settings->block_range && settings->block_range <= settings->base_range &&
         (int64_t)settings->base_range + (int64_t)(MAX_TOWERS - 1) * settings->extra_range <= JAMMER_MAX_EFFECTIVE_RANGE;
 }
 
@@ -145,11 +151,17 @@ static int ParseSetting(const char** cursor, const char* name, int* value)
 static int ParseSettings(const char* text, JammerSettings* settings)
 {
     int version;
-    return ParseSetting(&text, "version", &version) && version == 1 &&
+    if (!(ParseSetting(&text, "version", &version) && version == 1 &&
         ParseSetting(&text, "minimum_radius", &settings->minimum_radius) &&
         ParseSetting(&text, "base_range", &settings->base_range) &&
         ParseSetting(&text, "extra_range", &settings->extra_range) &&
-        ParseSetting(&text, "pulse_ms", &settings->pulse_ms) && !*text;
+        ParseSetting(&text, "pulse_ms", &settings->pulse_ms))) return 0;
+    /* Older files end early: base_range was the pulse cap, and every pulse was random. */
+    settings->block_range = settings->base_range;
+    settings->outward_pulse = 0;
+    if (*text && !ParseSetting(&text, "block_range", &settings->block_range)) return 0;
+    if (*text && !ParseSetting(&text, "outward_pulse", &settings->outward_pulse)) return 0;
+    return !*text;
 }
 
 static void LoadSettings(JammerSettings* settings)
@@ -192,7 +204,8 @@ static void LoadSettings(JammerSettings* settings)
     {
         if (loaded.base_range > JAMMER_BASE_RANGE_MAX) loaded.base_range = JAMMER_BASE_RANGE_MAX;
         if (loaded.minimum_radius > JAMMER_MINIMUM_RADIUS_MAX) loaded.minimum_radius = JAMMER_MINIMUM_RADIUS_MAX;
-        if (loaded.minimum_radius > loaded.base_range) loaded.minimum_radius = loaded.base_range;
+        if (loaded.block_range > loaded.base_range) loaded.block_range = loaded.base_range;
+        if (loaded.minimum_radius > loaded.block_range) loaded.minimum_radius = loaded.block_range;
         if (loaded.pulse_ms < JAMMER_PULSE_MS_MIN) loaded.pulse_ms = JAMMER_PULSE_MS_MIN;
         if (loaded.pulse_ms > JAMMER_PULSE_MS_MAX) loaded.pulse_ms = JAMMER_PULSE_MS_MAX;
         adjusted = 1;
@@ -243,7 +256,8 @@ static int WriteSettings(const wchar_t* path, const JammerSettings* settings)
 {
     char text[256];
     const int size = snprintf(text, sizeof text, "version=1\nminimum_radius=%d\nbase_range=%d\nextra_range=%d\n"
-        "pulse_ms=%d\n", settings->minimum_radius, settings->base_range, settings->extra_range, settings->pulse_ms);
+        "pulse_ms=%d\nblock_range=%d\noutward_pulse=%d\n", settings->minimum_radius, settings->base_range, settings->extra_range,
+        settings->pulse_ms, settings->block_range, settings->outward_pulse);
     if (size < 0 || (size_t)size >= sizeof text)
     {
         SettingsFailure("cannot format settings; previous values kept", 0);
@@ -386,7 +400,7 @@ static uint64_t next_poll, next_pulse, requested_at;
 static uint32_t pulse_rng;
 static unsigned pulse_towers;
 static JammerSettings pulse_settings;
-static float mount_radius;
+static float mount_radius, outward_radius;
 static const char *last_scan, *last_range, *last_wait;
 static int bind_failed, capacity_reported;
 static int initial_minimum = JAMMER_DEFAULT_MINIMUM_RADIUS, idle_minimum = JAMMER_DEFAULT_MINIMUM_RADIUS;
@@ -482,10 +496,19 @@ static const char* ScanTowers(const HfApi* api, EntityDescriptor* towers, unsign
     return NULL;
 }
 
+static float ExtraRange(const JammerSettings* settings, unsigned count)
+{
+    return count > 1 ? (float)settings->extra_range * (count - 1) : 0;
+}
+
 static float TowerRange(const JammerSettings* settings, unsigned count)
 {
-    const unsigned additional = count > 1 ? count - 1 : 0;
-    return (float)settings->base_range + (float)settings->extra_range * additional;
+    return (float)settings->base_range + ExtraRange(settings, count);
+}
+
+static float BlockRange(const JammerSettings* settings, unsigned count)
+{
+    return (float)settings->block_range + ExtraRange(settings, count);
 }
 
 static float PulseRadius(const JammerSettings* settings, float cap, uint32_t roll)
@@ -494,6 +517,13 @@ static float PulseRadius(const JammerSettings* settings, float cap, uint32_t rol
     /* A triangular draw with its peak at the minimum makes longer pulses rarer. */
     const float minimum = (float)settings->minimum_radius;
     return minimum + (cap - minimum) * (1.0f - sqrtf(1.0f - sample));
+}
+
+static float OutwardRadius(const JammerSettings* settings, float cap, uint64_t elapsed)
+{
+    const float minimum = (float)settings->minimum_radius;
+    const uint64_t travel = (uint64_t)settings->pulse_ms - PULSE_HOLD_MS;
+    return elapsed >= travel ? cap : minimum + (cap - minimum) * ((float)elapsed / (float)travel);
 }
 
 static void IdleBlocker(HfMod* mod, uint64_t now, int minimum)
@@ -528,11 +558,13 @@ static void PulseBlocker(HfMod* mod, uint64_t now, unsigned count, const JammerS
     }
     idle_clean = 0;
     next_idle_retry = 0;
+    if (settings->outward_pulse != pulse_settings.outward_pulse) next_pulse = 0;
     if (next_pulse && settings->pulse_ms != pulse_settings.pulse_ms)
         next_pulse = next_pulse - (uint64_t)pulse_settings.pulse_ms + (uint64_t)settings->pulse_ms;
     int refresh = count != pulse_towers || settings->minimum_radius != pulse_settings.minimum_radius ||
-        settings->base_range != pulse_settings.base_range || settings->extra_range != pulse_settings.extra_range;
-    if (now >= next_pulse)
+        settings->block_range != pulse_settings.block_range || settings->extra_range != pulse_settings.extra_range;
+    const int restarted = now >= next_pulse;
+    if (restarted)
     {
         const uint64_t interval = (uint64_t)settings->pulse_ms;
         const uint64_t late = next_pulse ? (now - next_pulse) % interval : 0;
@@ -548,11 +580,22 @@ static void PulseBlocker(HfMod* mod, uint64_t now, unsigned count, const JammerS
         refresh = 1;
     }
     pulse_settings = *settings;
+    if (settings->outward_pulse)
+    {
+        const uint64_t elapsed = restarted ? 0 : now - (next_pulse - (uint64_t)settings->pulse_ms);
+        const float radius = OutwardRadius(settings, BlockRange(settings, count), elapsed);
+        /* Each live edit writes a log line, so skip the ones that change nothing. */
+        if (!refresh && radius == outward_radius) return;
+        pulse_towers = count;
+        outward_radius = radius;
+        hf_live(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(radius), 0);
+        return;
+    }
     if (!refresh) return;
 
     /* A range or count change rescales the same roll without restarting the pulse. */
     pulse_towers = count;
-    const float radius = PulseRadius(settings, TowerRange(settings, count), pulse_rng);
+    const float radius = PulseRadius(settings, BlockRange(settings, count), pulse_rng);
     hf_live(mod, JAMMER_TOWER, StratagemBlocker, radius, HF_F32(radius), 0);
 }
 
@@ -790,7 +833,7 @@ static void Tick(HfMod* mod, float dt, void* user)
     const HfApi* api = HF_API(mod);
     const uint64_t now = GetTickCount64();
     if (now < next_poll) return;
-    next_poll = now + 100;
+    next_poll = now + POLL_MS;
     FlushSettingsFailures(api, mod);
     JammerSettings settings;
     JammerGetSettings(&settings);
@@ -886,7 +929,8 @@ HF_MOD_EXPORT int hellforge_mod_init(const HfApi* api, HfMod* mod)
         api->log(mod, "Jammer: could not register the tower mount, game-thread callback, or blocker edit.");
         return 1;
     }
-    api->log(mod, "Jammer: %d-%d m hard-block pulse every %d ms and %d m scramble; both caps gain %d m per extra tower.",
-        settings.minimum_radius, settings.base_range, settings.pulse_ms, settings.base_range, settings.extra_range);
+    api->log(mod, "Jammer: %d-%d m %s hard-block pulse every %d ms and %d m scramble; both caps gain %d m per extra tower.",
+        settings.minimum_radius, settings.block_range, settings.outward_pulse ? "outward" : "random", settings.pulse_ms,
+        settings.base_range, settings.extra_range);
     return 0;
 }

@@ -87,7 +87,8 @@ static BOOL WINAPI TestCloseHandle(HANDLE file)
 static int SameSettings(const JammerSettings* a, const JammerSettings* b)
 {
     return a->minimum_radius == b->minimum_radius && a->base_range == b->base_range &&
-        a->extra_range == b->extra_range && a->pulse_ms == b->pulse_ms;
+        a->extra_range == b->extra_range && a->pulse_ms == b->pulse_ms &&
+        a->block_range == b->block_range && a->outward_pulse == b->outward_pulse;
 }
 
 static void ExpectLive(const JammerSettings* expected)
@@ -194,14 +195,18 @@ static void ForceDefaultLive(void)
 static void CheckValidation(const wchar_t* path, const HfApi* api, HfMod* mod, const JammerSettings* saved)
 {
     const JammerSettings invalid[] = {
-        {-1, 300, 60, 1000}, {0, 300, 60, 1000}, {1001, 1000, 0, 1000}, {50, 0, 60, 1000}, {50, 1001, 0, 1000},
-        {50, 300, -1, 1000}, {50, 300, 151, 1000}, {50, 300, 60, 249}, {50, 300, 60, 5001},
-        {301, 300, 60, 1000}, {1, 551, 150, 1000}, {INT_MIN, INT_MAX, INT_MAX, INT_MIN}
+        {-1, 300, 60, 1000, 300}, {0, 300, 60, 1000, 300}, {1001, 1000, 0, 1000, 1000}, {50, 0, 60, 1000, 50},
+        {50, 1001, 0, 1000, 300}, {50, 300, -1, 1000, 300}, {50, 300, 151, 1000, 300}, {50, 300, 60, 999, 300},
+        {50, 300, 60, 10001, 300}, {301, 300, 60, 1000, 300}, {1, 551, 150, 1000, 300},
+        {50, 300, 60, 1000, 301}, {50, 300, 60, 1000, 49}, {50, 300, 60, 1000, 0},
+        {50, 300, 60, 1000, 300, 2}, {50, 300, 60, 1000, 300, -1},
+        {INT_MIN, INT_MAX, INT_MAX, INT_MIN, INT_MAX}
     };
     FailedSave(path, saved, NULL);
     for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) FailedSave(path, saved, &invalid[i]);
 
-    const JammerSettings limits[] = {{1, 1, 0, 250}, {1000, 1000, 0, 5000}, {1, 550, 150, 250}};
+    const JammerSettings limits[] = {{1, 1, 0, 1000, 1}, {1000, 1000, 0, 10000, 1000}, {1, 550, 150, 1000, 550},
+        {50, 300, 60, 1000, 50}, {50, 300, 60, 1000, 120, 1}};
     for (unsigned i = 0; i < sizeof limits / sizeof limits[0]; ++i)
     {
         assert(JammerSaveSettings(&limits[i]));
@@ -210,6 +215,7 @@ static void CheckValidation(const wchar_t* path, const HfApi* api, HfMod* mod, c
         ExpectLive(&limits[i]);
     }
     assert(TowerRange(&limits[2], JAMMER_MAX_TOWERS) == JAMMER_MAX_EFFECTIVE_RANGE);
+    assert(BlockRange(&limits[4], 1) == 120 && BlockRange(&limits[4], 3) == 240 && TowerRange(&limits[4], 3) == 420);
     assert(PulseRadius(&limits[0], TowerRange(&limits[0], 1), 0) == 1);
     for (uint32_t i = 0; i < 4096; ++i)
         assert(PulseRadius(&limits[2], TowerRange(&limits[2], JAMMER_MAX_TOWERS), i << 20) >= 1);
@@ -242,7 +248,13 @@ static void CheckBadFiles(const wchar_t* path, const HfApi* api, HfMod* mod, con
         "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=60001\n",
         "version=1\nminimum_radius=1\nbase_range=551\nextra_range=150\npulse_ms=1000\n",
         "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\n",
-        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nextra=1\n"
+        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nextra=1\n",
+        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nblock_range=301\n",
+        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nblock_range=49\n",
+        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nblock_range=\n",
+        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nblock_range=200\nextra=1\n",
+        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nblock_range=200\noutward_pulse=2\n",
+        "version=1\nminimum_radius=50\nbase_range=300\nextra_range=60\npulse_ms=1000\nblock_range=200\noutward_pulse=1\nx=1\n"
     };
     for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i)
         BadFile(path, api, mod, invalid[i], (DWORD)strlen(invalid[i]));
@@ -258,10 +270,12 @@ static void CheckBadFiles(const wchar_t* path, const HfApi* api, HfMod* mod, con
 static void CheckWiderSavedLimits(const wchar_t* path, const HfApi* api, HfMod* mod, const JammerSettings* saved)
 {
     const struct { const char* text; JammerSettings expected; } cases[] = {
-        {"version=1\nminimum_radius=75\nbase_range=350\nextra_range=55\npulse_ms=249\n", {75, 350, 55, 250}},
-        {"version=1\nminimum_radius=75\nbase_range=350\nextra_range=55\npulse_ms=5001\n", {75, 350, 55, 5000}},
-        {"version=1\nminimum_radius=75\nbase_range=1001\nextra_range=55\npulse_ms=1000\n", {75, 1000, 55, 1000}},
-        {"version=1\nminimum_radius=1200\nbase_range=1500\nextra_range=60\npulse_ms=100\n", {1000, 1000, 60, 250}}
+        {"version=1\nminimum_radius=75\nbase_range=350\nextra_range=55\npulse_ms=249\n", {75, 350, 55, 1000, 350}},
+        {"version=1\nminimum_radius=75\nbase_range=350\nextra_range=55\npulse_ms=10001\n", {75, 350, 55, 10000, 350}},
+        {"version=1\nminimum_radius=75\nbase_range=1001\nextra_range=55\npulse_ms=1000\n", {75, 1000, 55, 1000, 1000}},
+        {"version=1\nminimum_radius=1200\nbase_range=1500\nextra_range=60\npulse_ms=100\n", {1000, 1000, 60, 1000, 1000}},
+        {"version=1\nminimum_radius=75\nbase_range=1500\nextra_range=55\npulse_ms=1000\nblock_range=200\n",
+            {75, 1000, 55, 1000, 200}}
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i)
     {
@@ -278,6 +292,25 @@ static void CheckWiderSavedLimits(const wchar_t* path, const HfApi* api, HfMod* 
         SettingsInitialize(api, mod);
         ExpectLive(&cases[i].expected);
     }
+    assert(JammerSaveSettings(saved));
+}
+
+static void CheckOlderFile(const wchar_t* path, const HfApi* api, HfMod* mod, const JammerSettings* saved)
+{
+    static const char text[] = "version=1\nminimum_radius=75\nbase_range=350\nextra_range=55\npulse_ms=1250\n";
+    const JammerSettings expected = {75, 350, 55, 1250, 350};
+    PutBytes(path, text, sizeof text - 1);
+    const LONG old_logs = logs;
+    SettingsInitialize(api, mod);
+    assert(logs == old_logs);
+    ExpectLive(&expected);
+    static const char random[] =
+        "version=1\nminimum_radius=75\nbase_range=350\nextra_range=55\npulse_ms=1250\nblock_range=200\n";
+    const JammerSettings expected_random = {75, 350, 55, 1250, 200, 0};
+    PutBytes(path, random, sizeof random - 1);
+    SettingsInitialize(api, mod);
+    assert(logs == old_logs);
+    ExpectLive(&expected_random);
     assert(JammerSaveSettings(saved));
 }
 
@@ -453,7 +486,7 @@ int main(void)
     ExpectLive(&default_settings);
     assert(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
 
-    const JammerSettings saved = {75, 350, 55, 1250}, next = {25, 400, 80, 1500};
+    const JammerSettings saved = {75, 350, 55, 1250, 200}, next = {25, 400, 80, 1500, 300, 1};
     assert(JammerSaveSettings(&saved));
     ForceDefaultLive();
     expected_initial = saved;
@@ -464,6 +497,7 @@ int main(void)
     CheckValidation(path, &api, &mod, &saved);
     CheckBadFiles(path, &api, &mod, &saved);
     CheckWiderSavedLimits(path, &api, &mod, &saved);
+    CheckOlderFile(path, &api, &mod, &saved);
     CheckWriteFailures(path, root, &saved, &next);
     CheckWorkerFailure(path, &saved, &next);
 
