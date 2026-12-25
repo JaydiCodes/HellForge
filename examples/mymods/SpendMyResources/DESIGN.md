@@ -1,4 +1,5 @@
 TODO:
+- Add upgrades from unbalance mod to SMR where applicable
 - New UI options in F2 menu combination:
   - General information on mod as a tab
   - Medal buff purchase and info screen as a tab

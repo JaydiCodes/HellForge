@@ -1,0 +1,65 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:HellForgeDownloadManager.App"
+        x:Class="HellForgeDownloadManager.App.MainWindow"
+        x:DataType="app:MainViewModel"
+        Title="JedsDead's HellForge Download Manager"
+        Icon="/Assets/icon.ico"
+        Width="1080" Height="720" MinWidth="1060" MinHeight="480"
+        Background="{StaticResource BackgroundBrush}">
+  <Panel>
+    <DockPanel IsEnabled="{Binding !HasPrompt}">
+    <Border x:Name="Navigation" DockPanel.Dock="Left" Width="160" Background="{StaticResource CardBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="0,0,1,0">
+      <StackPanel Margin="0,20" Spacing="4">
+        <Button Classes="nav" Classes.current="{Binding !IsStorageOpen}" Content="Mods" Command="{Binding ShowMods}" />
+        <Button Classes="nav" Classes.current="{Binding IsStorageOpen}" Content="Storage" Command="{Binding ShowStorage}" />
+        <Border Height="1" Margin="16,8" Background="{StaticResource CardBorderBrush}" />
+        <Button Classes="nav" Command="{Binding Account}" ToolTip.Tip="{Binding AccountDetail}">
+          <StackPanel>
+            <TextBlock Text="Nexus account" />
+            <TextBlock Classes="muted" Text="{Binding AccountDetail}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </Button>
+        <Button Classes="nav" Content="Change folder" ToolTip.Tip="Choose another HellForge folder" Command="{Binding ChangeInstallation}" />
+      </StackPanel>
+    </Border>
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20">
+      <TextBlock Classes="title" Text="Storage" VerticalAlignment="Center" IsVisible="{Binding IsStorageOpen}" />
+      <app:StorageView Grid.Row="2" Margin="0,14,0,0" DataContext="{Binding StoragePage}" IsVisible="{Binding $parent[Window].((app:MainViewModel)DataContext).IsStorageOpen}" />
+
+      <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsStorageOpen}">
+        <StackPanel Spacing="2">
+          <TextBlock Classes="title" Text="{Binding Summary}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="muted" Text="{Binding Installation}" TextTrimming="PathSegmentEllipsis" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Content="Refresh" Command="{Binding Refresh}" />
+          <Button Content="{Binding CheckLabel}" ToolTip.Tip="Look for updates of the selected mods, or of all when none is selected" Command="{Binding Check}" />
+          <Button Content="{Binding UpdateLabel}" Classes="accent" Command="{Binding UpdateSelected}" />
+        </StackPanel>
+      </Grid>
+
+      <Border Grid.Row="1" Classes="card" Padding="12,8" Margin="0,14,0,0" IsVisible="{Binding HasBanner}">
+        <TextBlock Text="{Binding Banner}" TextWrapping="Wrap" Classes.danger="{Binding BannerIsProblem}" />
+      </Border>
+
+      <app:ModListView Grid.Row="2" Margin="0,14,0,0" IsVisible="{Binding !IsStorageOpen}" />
+
+      <StackPanel Grid.Row="3" Margin="0,12,0,0" Spacing="4" IsVisible="{Binding IsBusy}">
+        <TextBlock Classes="muted" Text="{Binding Activity}" />
+        <ProgressBar IsIndeterminate="True" />
+      </StackPanel>
+    </Grid>
+    </DockPanel>
+
+    <Border Background="#B0000000" IsVisible="{Binding HasPrompt}">
+      <Border Classes="card" Padding="24" Margin="24" MaxWidth="680" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Classes="title" Text="{Binding Prompt.Title}" TextWrapping="Wrap" Margin="0,0,0,12" />
+          <TextBlock DockPanel.Dock="Top" Classes="danger" Text="{Binding Banner}" IsVisible="{Binding HasBanner}" TextWrapping="Wrap" Margin="0,0,0,12" />
+          <ContentControl x:Name="PromptHost" Content="{Binding Prompt}" />
+        </DockPanel>
+      </Border>
+    </Border>
+  </Panel>
+</Window>

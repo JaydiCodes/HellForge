@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>HellForgeDownloadManager.Tests</AssemblyName>
+    <RootNamespace>HellForgeDownloadManager.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Headless" Version="11.3.22" />
+    <ProjectReference Include="../src/App/App.csproj" />
+  </ItemGroup>
+  <ItemGroup><None Include="fixtures/**" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+</Project>

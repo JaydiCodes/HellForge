@@ -1,0 +1,111 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:HellForgeDownloadManager.App"
+             x:Class="HellForgeDownloadManager.App.ModListView"
+             x:DataType="app:MainViewModel">
+  <UserControl.Styles>
+    <Style Selector="StackPanel.cell">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="StackPanel.cell > TextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="Margin" Value="0,0,12,0" />
+    </Style>
+    <Style Selector="StackPanel.cell > TextBlock.wrap">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxLines" Value="3" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover Border.card"><Setter Property="BorderBrush" Value="{StaticResource MutedBrush}" /></Style>
+    <Style Selector="ListBoxItem:selected Border.card">
+      <Setter Property="Background" Value="#2A1714" />
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,*">
+    <StackPanel Orientation="Horizontal" Margin="89,0,0,8">
+      <ItemsControl ItemsSource="{Binding Layout.All}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="app:Column">
+            <TextBlock Classes="muted" Text="{Binding Title}" Width="{Binding Width}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+
+    <ScrollViewer Grid.Row="1" x:Name="Scroller" Background="Transparent">
+      <StackPanel Spacing="14" Margin="0,0,10,0">
+        <ListBox x:Name="List" ItemsSource="{Binding Rows}" SelectionMode="Multiple" Background="Transparent" Padding="0"
+                 ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemContainerTheme>
+            <ControlTheme TargetType="ListBoxItem" x:DataType="app:ModRow">
+              <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+              <Setter Property="Template">
+                <ControlTemplate>
+                  <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Background="Transparent" />
+                </ControlTemplate>
+              </Setter>
+            </ControlTheme>
+          </ListBox.ItemContainerTheme>
+          <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="app:ModRow">
+              <Border Classes="card" Padding="12,10">
+                <DockPanel>
+                  <Panel DockPanel.Dock="Right" Width="72">
+                    <Button Content="More" VerticalAlignment="Center" HorizontalAlignment="Right" IsVisible="{Binding CanLink}">
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuItem Header="Check for updates" Command="{Binding CheckThis}" />
+                          <MenuItem Header="Restore previous version" Command="{Binding Restore}" />
+                          <MenuItem Header="Change Nexus link" Command="{Binding Relink}" />
+                          <MenuItem Header="Open Nexus page" Command="{Binding OpenPage}" />
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+                  </Panel>
+                  <Panel DockPanel.Dock="Right" Width="110">
+                    <Button Content="{Binding ActionLabel}" Command="{Binding Action}" IsVisible="{Binding HasAction}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                  </Panel>
+                  <StackPanel Orientation="Horizontal">
+                    <Panel Width="32">
+                      <CheckBox IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
+                                MinWidth="0" AutomationProperties.Name="{Binding Name}" />
+                    </Panel>
+                    <Panel Width="44">
+                      <Image Source="{Binding Icon}" Width="32" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                    </Panel>
+                    <StackPanel Classes="cell" Width="{Binding Layout.Mod.Width}">
+                      <TextBlock Classes="wrap" Text="{Binding Name}" FontWeight="SemiBold" ToolTip.Tip="{Binding Name}" />
+                      <TextBlock Classes="muted" Text="{Binding Subtitle}" ToolTip.Tip="{Binding Source}" />
+                    </StackPanel>
+                    <StackPanel Classes="cell" Width="{Binding Layout.Installed.Width}">
+                      <TextBlock Text="{Binding Installed}" ToolTip.Tip="{Binding Installed}" />
+                    </StackPanel>
+                    <StackPanel Classes="cell" Width="{Binding Layout.Available.Width}">
+                      <TextBlock Classes="gold" Text="{Binding Available}" ToolTip.Tip="{Binding Available}" IsVisible="{Binding HasNews}" />
+                    </StackPanel>
+                    <StackPanel Classes="cell" Width="{Binding Layout.Status.Width}">
+                      <TextBlock Text="{Binding Status}" Classes.gold="{Binding HasNews}" ToolTip.Tip="{Binding Status}" />
+                    </StackPanel>
+                    <StackPanel Classes="cell" Width="{Binding Layout.Details.Width}">
+                      <TextBlock Classes="muted wrap" Text="{Binding Detail}" ToolTip.Tip="{Binding Detail}" />
+                    </StackPanel>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel IsVisible="{Binding HasProblems}" Spacing="4">
+          <TextBlock Text="HellForge reports" FontWeight="SemiBold" />
+          <ItemsControl ItemsSource="{Binding Problems}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String"><TextBlock Classes="muted" Text="{Binding}" TextWrapping="Wrap" Margin="0,2" /></DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

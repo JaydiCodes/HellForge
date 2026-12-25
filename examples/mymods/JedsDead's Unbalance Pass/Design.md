@@ -1,0 +1,3 @@
+- Detect SMR mod
+  - Disable overlapping changes with upgrades.
+    - Upgrades in SMR should take priority

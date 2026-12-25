@@ -1,0 +1,19 @@
+[
+  {
+    "mod": {
+      "mod_id": 500,
+      "name": "Example Gravity"
+    },
+    "file_details": {
+      "file_id": 100,
+      "name": "Example Gravity",
+      "version": "1.0.0",
+      "category_id": 4,
+      "category_name": null,
+      "file_name": "Example Gravity 1.0.0.zip",
+      "size_in_bytes": 1000,
+      "uploaded_timestamp": 1790000000,
+      "is_primary": false
+    }
+  }
+]
