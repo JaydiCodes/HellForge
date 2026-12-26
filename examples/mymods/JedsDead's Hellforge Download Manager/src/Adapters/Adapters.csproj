@@ -1,8 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AssemblyName>HellForgeDownloadManager.Adapters</AssemblyName>
-    <RootNamespace>HellForgeDownloadManager.Adapters</RootNamespace>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-  </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Core/Core.csproj" /></ItemGroup>
-</Project>

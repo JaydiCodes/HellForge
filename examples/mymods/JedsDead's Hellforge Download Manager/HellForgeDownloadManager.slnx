@@ -1,6 +1,0 @@
-<Solution>
-  <Project Path="src/Core/Core.csproj" />
-  <Project Path="src/Adapters/Adapters.csproj" />
-  <Project Path="src/App/App.csproj" />
-  <Project Path="tests/Tests.csproj" />
-</Solution>

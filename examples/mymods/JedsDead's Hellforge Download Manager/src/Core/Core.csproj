@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AssemblyName>HellForgeDownloadManager.Core</AssemblyName>
-    <RootNamespace>HellForgeDownloadManager.Core</RootNamespace>
-  </PropertyGroup>
-</Project>
